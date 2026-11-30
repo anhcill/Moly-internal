@@ -6,6 +6,7 @@ using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Application.Features.HrPayroll.Services;
+using InternalManagement.Application.Features.Integration.Interfaces;
 using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Enums;
@@ -17,15 +18,18 @@ public sealed class EmployeeService : IEmployeeService
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly ILogger<EmployeeService> _logger;
+    private readonly ILmsOutboxDispatcher? _lmsOutboxDispatcher;
 
     public EmployeeService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
-        ILogger<EmployeeService> logger)
+        ILogger<EmployeeService> logger,
+        ILmsOutboxDispatcher? lmsOutboxDispatcher = null)
     {
         _db = db;
         _currentUser = currentUser;
         _logger = logger;
+        _lmsOutboxDispatcher = lmsOutboxDispatcher;
     }
 
     private async Task<Guid> GetCompanyIdAsync(CancellationToken ct)
@@ -439,6 +443,7 @@ public sealed class EmployeeService : IEmployeeService
         _db.Employees.Add(emp);
         await _db.SaveChangesAsync(ct);
         await TrySyncTeacherToLmsAsync(emp, ct);
+        await TryDispatchLmsOutboxAsync(ct);
 
         var deptName = request.DepartmentId.HasValue
             ? (await _db.Departments.AsNoTracking().FirstOrDefaultAsync(d => d.Id == request.DepartmentId.Value, ct))?.Name
@@ -591,7 +596,10 @@ public sealed class EmployeeService : IEmployeeService
             !string.Equals(previousStatus, emp.Status, StringComparison.OrdinalIgnoreCase) ||
             previousBaseSalary != emp.BaseSalary ||
             previousPartTimeUnitRate != emp.PartTimeUnitRate;
-        if (teacherIdentityChanged)
+        if (previousPartTimeUnitRate != emp.PartTimeUnitRate)
+            SyncInheritedClassStaffRates(emp, previousPartTimeUnitRate, linkedTeacherClasses);
+
+        if (teacherIdentityChanged && linkedTeacherClasses.Count > 0)
         {
             var syncError = await QueueTeacherRosterUpdatesAsync(
                 emp,
@@ -603,6 +611,10 @@ public sealed class EmployeeService : IEmployeeService
         }
 
         await _db.SaveChangesAsync(ct);
+        if (teacherIdentityChanged && linkedTeacherClasses.Count == 0)
+            await TrySyncTeacherToLmsAsync(emp, ct);
+        if (teacherIdentityChanged)
+            await TryDispatchLmsOutboxAsync(ct);
 
         var deptName = emp.DepartmentId.HasValue
             ? (await _db.Departments.AsNoTracking().FirstOrDefaultAsync(d => d.Id == emp.DepartmentId.Value, ct))?.Name
@@ -882,5 +894,42 @@ public sealed class EmployeeService : IEmployeeService
             (!excludingEmployeeId.HasValue || employee.Id != excludingEmployeeId.Value), ct);
 
         return alreadyLinked ? null : username;
+    }
+
+    private static void SyncInheritedClassStaffRates(
+        Employee emp,
+        decimal? previousPartTimeUnitRate,
+        IReadOnlyCollection<(CscaClass Class, RevokedTeacherAssignment PreviousAssignment)> linkedTeacherClasses)
+    {
+        var updatedRate = emp.PartTimeUnitRate ?? 0m;
+        foreach (var item in linkedTeacherClasses)
+        {
+            foreach (var assignment in item.Class.Staff)
+            {
+                if (assignment.EmployeeId != emp.Id)
+                    continue;
+                if (assignment.CompensationRate <= 0m ||
+                    (previousPartTimeUnitRate.HasValue && assignment.CompensationRate == previousPartTimeUnitRate.Value))
+                {
+                    assignment.CompensationRate = updatedRate;
+                }
+            }
+        }
+    }
+
+    private async Task TryDispatchLmsOutboxAsync(CancellationToken ct)
+    {
+        if (_lmsOutboxDispatcher is null)
+            return;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            await _lmsOutboxDispatcher.DispatchPendingAsync(10, timeoutCts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Best-effort LMS outbox dispatch after employee sync failed; outbox remains pending for background retry.");
+        }
     }
 }

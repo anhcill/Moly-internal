@@ -185,6 +185,7 @@ public partial class MainWindow : Window, IDisposable
         PayrollSummaryYearCombo.ItemsSource = Enumerable.Range(DateTime.Today.Year - 2, 5).OrderByDescending(year => year).ToList();
         PayrollSummaryYearCombo.SelectedItem = DateTime.Today.Year;
         _isUiReady = true;
+        UpdateThemeButton(ThemeService.Instance.CurrentTheme);
 
         Loaded += MainWindow_Loaded;
         _themeChangedHandler = (_, theme) => UpdateThemeButton(theme);
@@ -203,21 +204,29 @@ public partial class MainWindow : Window, IDisposable
         }
     }
 
-    private void ThemeToggleButton_Click(object sender, RoutedEventArgs e)
-    {
-        ToggleTheme();
-    }
+    private void ThemeLightButton_Click(object sender, RoutedEventArgs e) => ApplySelectedTheme(AppTheme.Light);
+
+    private void ThemeDarkButton_Click(object sender, RoutedEventArgs e) => ApplySelectedTheme(AppTheme.Dark);
 
     private void ToggleTheme()
     {
-        var newTheme = ThemeService.Instance.ToggleTheme();
-        UpdateThemeButton(newTheme);
+        var nextTheme = ThemeService.Instance.IsDark ? AppTheme.Light : AppTheme.Dark;
+        ApplySelectedTheme(nextTheme);
+    }
+
+    private void ApplySelectedTheme(AppTheme theme)
+    {
+        var changed = ThemeService.Instance.CurrentTheme != theme;
+        ThemeService.Instance.SetTheme(theme);
+        UpdateThemeButton(theme);
         ThemeService.SetWindowDarkMode(this, ThemeService.Instance.IsDark);
-        if (ViewDashboardContainer?.Visibility == Visibility.Visible && _currentUser != null)
+        if (changed && ViewDashboardContainer?.Visibility == Visibility.Visible && _currentUser != null)
         {
             _ = LoadDashboardMetricsAsync();
         }
-        ShowToast(ThemeService.Instance.IsDark ? "Đã chuyển sang giao diện Tối." : "Đã chuyển sang giao diện Sáng.");
+        ShowToast(theme == AppTheme.Dark
+            ? "Đã chuyển và lưu giao diện Tối."
+            : "Đã chuyển và lưu giao diện Sáng.");
     }
 
     private void UpdateThemeButton(AppTheme theme)
@@ -240,21 +249,21 @@ public partial class MainWindow : Window, IDisposable
             return;
         }
 
-        if (ThemeToggleIcon != null && ThemeToggleText != null)
+        if (ThemeLightButton == null || ThemeDarkButton == null)
         {
-            if (theme == AppTheme.Dark)
-            {
-                ThemeToggleIcon.Text = "\uE706";
-                ThemeToggleText.Text = "Giao diện sáng";
-                ThemeToggleButton.ToolTip = "Chuyển sang giao diện Sáng (Phím tắt: F10)";
-            }
-            else
-            {
-                ThemeToggleIcon.Text = "\uE708";
-                ThemeToggleText.Text = "Giao diện tối";
-                ThemeToggleButton.ToolTip = "Chuyển sang giao diện Tối (Phím tắt: F10)";
-            }
+            return;
         }
+
+        var isDark = theme == AppTheme.Dark;
+        var activeBg = ThemeService.GetBrush("PrimaryBrush", "#4F46E5");
+        var activeFg = Brushes.White;
+        var inactiveBg = Brushes.Transparent;
+        var inactiveFg = ThemeService.GetBrush("TextMutedBrush", "#64748B");
+
+        ThemeLightButton.Background = isDark ? inactiveBg : activeBg;
+        ThemeLightButton.Foreground = isDark ? inactiveFg : activeFg;
+        ThemeDarkButton.Background = isDark ? activeBg : inactiveBg;
+        ThemeDarkButton.Foreground = isDark ? activeFg : inactiveFg;
     }
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
@@ -573,7 +582,7 @@ public partial class MainWindow : Window, IDisposable
                    $"• Trạng thái máy chủ: {(isHealthy ? "Đang hoạt động (Trực tuyến)" : "Chưa kết nối / Đang kiểm tra")}\n" +
                    "• Giao thức bảo mật: JWT Bearer Token + AES-256 GCM\n" +
                    "• Phân hệ: EdTech, Fashion, HRM, Finance\n" +
-                   "• Phiên bản: v2.7.1 (Windows x64 Enterprise Edition)";
+                   "• Phiên bản: v2.7.2 (Windows x64 Enterprise Edition)";
         MessageBox.Show(info, "Thông tin hệ thống MOLY", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 

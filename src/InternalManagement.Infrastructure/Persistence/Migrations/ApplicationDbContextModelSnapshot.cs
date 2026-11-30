@@ -4690,6 +4690,26 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("amount");
 
+                    b.Property<string>("BankAccountHolderSnapshot")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("bank_account_holder_snapshot");
+
+                    b.Property<string>("BankAccountNumberSnapshot")
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("bank_account_number_snapshot");
+
+                    b.Property<string>("BankNameSnapshot")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("bank_name_snapshot");
+
+                    b.Property<decimal>("BonusSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("bonus_snapshot");
+
                     b.Property<Guid?>("BusinessUnitId")
                         .HasColumnType("uuid")
                         .HasColumnName("business_unit_id");
@@ -4706,6 +4726,11 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("created_by");
 
+                    b.Property<decimal>("DeductionSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("deduction_snapshot");
+
                     b.Property<string>("Description")
                         .IsRequired()
                         .HasColumnType("text")
@@ -4719,13 +4744,98 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("finance_transaction_id");
 
+                    b.Property<decimal>("GrossEarnedSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("gross_earned_snapshot");
+
                     b.Property<string>("IdempotencyKey")
                         .HasColumnType("text")
                         .HasColumnName("idempotency_key");
 
+                    b.Property<string>("LmsSyncError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("lms_sync_error");
+
+                    b.Property<string>("LmsSyncStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("NotLinked")
+                        .HasColumnName("lms_sync_status");
+
+                    b.Property<DateTime?>("LmsSyncedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lms_synced_at");
+
+                    b.Property<decimal>("NetPayableSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("net_payable_snapshot");
+
                     b.Property<DateTime>("PaidAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("paid_at");
+
+                    b.Property<string>("PaymentMethod")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("BankTransfer")
+                        .HasColumnName("payment_method");
+
+                    b.Property<string>("PeriodLabel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasDefaultValue("")
+                        .HasColumnName("period_label");
+
+                    b.Property<Guid?>("ProofDocumentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("proof_document_id");
+
+                    b.Property<string>("ProofFileName")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("proof_file_name");
+
+                    b.Property<string>("ProofUrl")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("proof_url");
+
+                    b.Property<string>("ReceiptCode")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("receipt_code");
+
+                    b.Property<decimal>("RemainingAfterThis")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("remaining_after_this");
+
+                    b.Property<decimal>("SettledBeforeThis")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("settled_before_this");
+
+                    b.Property<string>("SettlementStatusAfter")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasDefaultValue("paid")
+                        .HasColumnName("settlement_status_after");
+
+                    b.Property<string>("TransferReference")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("transfer_reference");
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -4864,6 +4974,24 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("accrued_amount");
 
+                    b.Property<int?>("ActualDurationMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("actual_duration_minutes");
+
+                    b.Property<string>("AdminOverrideNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("admin_override_note");
+
+                    b.Property<string>("AdminOverrideStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("admin_override_status");
+
+                    b.Property<bool?>("AttendanceRequired")
+                        .HasColumnType("boolean")
+                        .HasColumnName("attendance_required");
+
                     b.Property<decimal>("BonusAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
@@ -4872,6 +5000,24 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("BusinessUnitId")
                         .HasColumnType("uuid")
                         .HasColumnName("business_unit_id");
+
+                    b.Property<DateTime?>("CheckInAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("check_in_at");
+
+                    b.Property<string>("CheckInStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("check_in_status");
+
+                    b.Property<DateTime?>("CheckOutAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("check_out_at");
+
+                    b.Property<string>("CheckOutStatus")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("check_out_status");
 
                     b.Property<long>("ClassLmsId")
                         .HasColumnType("bigint")
@@ -4913,6 +5059,10 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(10,2)")
                         .HasColumnName("duration_hours");
 
+                    b.Property<int?>("EarlyLeaveMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("early_leave_minutes");
+
                     b.Property<decimal>("EffectiveHourlyRate")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
@@ -4934,6 +5084,10 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_current");
 
+                    b.Property<int?>("LateMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("late_minutes");
+
                     b.Property<int>("LocalSettlementVersion")
                         .IsConcurrencyToken()
                         .HasColumnType("integer")
@@ -4949,6 +5103,10 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
                         .HasColumnName("payment_status");
+
+                    b.Property<bool?>("PayrollEligible")
+                        .HasColumnType("boolean")
+                        .HasColumnName("payroll_eligible");
 
                     b.Property<decimal?>("ProjectedAmount")
                         .HasPrecision(18, 2)

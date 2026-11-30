@@ -52,13 +52,16 @@ public sealed partial class CscaService
             return Result<CscaStaffDto>.Failure($"Không thể phân công nhân sự đang ở trạng thái '{employee.Status}'.");
         }
 
+        var effectiveCompensationRate = request.CompensationRate > 0m
+            ? request.CompensationRate
+            : (employee.PartTimeUnitRate ?? 0m);
         var existingStaff = cls.Staff.FirstOrDefault(s => s.EmployeeId == request.EmployeeId);
         RevokedTeacherAssignment[]? revokedAssignments = null;
         if (existingStaff != null)
         {
             var previousTeachingRole = LmsTeacherRosterSync.ResolveTeachingRole(cls, existingStaff);
             existingStaff.RoleInClass = request.RoleInClass.Trim();
-            existingStaff.CompensationRate = request.CompensationRate;
+            existingStaff.CompensationRate = effectiveCompensationRate;
             existingStaff.Notes = request.Notes?.Trim();
             existingStaff.UpdatedAt = DateTime.UtcNow;
             existingStaff.UpdatedBy = _currentUser.Username ?? "System";
@@ -75,7 +78,7 @@ public sealed partial class CscaService
                 EmployeeId = request.EmployeeId,
                 Employee = employee,
                 RoleInClass = request.RoleInClass.Trim(),
-                CompensationRate = request.CompensationRate,
+                CompensationRate = effectiveCompensationRate,
                 Notes = request.Notes?.Trim(),
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = _currentUser.Username ?? "System"
@@ -89,6 +92,7 @@ public sealed partial class CscaService
         if (syncError is not null)
             return Result<CscaStaffDto>.Failure(syncError);
         await _db.SaveChangesAsync(ct);
+        await TryDispatchLmsCalendarOutboxAsync(ct);
 
         var dto = new CscaStaffDto
         {
@@ -133,8 +137,11 @@ public sealed partial class CscaService
         var previousTeachingRole = staff.Class is null
             ? null
             : LmsTeacherRosterSync.ResolveTeachingRole(staff.Class, staff);
+        var effectiveCompensationRate = request.CompensationRate > 0m
+            ? request.CompensationRate
+            : (staff.Employee?.PartTimeUnitRate ?? 0m);
         staff.RoleInClass = request.RoleInClass.Trim();
-        staff.CompensationRate = request.CompensationRate;
+        staff.CompensationRate = effectiveCompensationRate;
         staff.Notes = request.Notes?.Trim();
         staff.UpdatedAt = DateTime.UtcNow;
         staff.UpdatedBy = _currentUser.Username ?? "System";
@@ -154,6 +161,7 @@ public sealed partial class CscaService
         }
 
         await _db.SaveChangesAsync(ct);
+        await TryDispatchLmsCalendarOutboxAsync(ct);
         return Result<CscaStaffDto>.Success(new CscaStaffDto
         {
             Id = staff.Id,

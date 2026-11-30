@@ -228,14 +228,15 @@
                         <Button Content="+ Phân công giáo viên" Click="AddTeacher_Click" Style="{StaticResource PrimaryButton}" />
                         <Button Content="✎ Sửa phân công" Click="EditTeacher_Click" Style="{StaticResource ToolbarButton}" />
                         <Button Content="Hủy phân công" Click="RemoveTeacher_Click" Style="{StaticResource DangerButton}" />
-                        <TextBlock Text="Bấm đúp để sửa vai trò và ghi chú. Chi phí lấy từ CSCA Course/LMS, không nhập tại đây." VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Margin="8,0,0,0" TextWrapping="Wrap" />
+                        <TextBlock Text="Tự lấy mức lương giờ từ hồ sơ nhân sự Internal (có thể sửa riêng theo lớp nếu cần) và đồng bộ sang Website LMS." VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Margin="8,0,0,0" TextWrapping="Wrap" />
                     </StackPanel>
                     <DataGrid Grid.Row="1" x:Name="TeachersDataGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" RowHeight="44" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" MouseDoubleClick="TeachersDataGrid_MouseDoubleClick">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="HỌ VÀ TÊN" Binding="{Binding EmployeeName}" Width="1.7*" />
-                            <DataGridTextColumn Header="MÃ NHÂN SỰ" Binding="{Binding EmployeeCode}" Width="130" />
-                            <DataGridTextColumn Header="VAI TRÒ" Binding="{Binding RoleInClass}" Width="1.2*" />
-                            <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Notes}" Width="2*" />
+                            <DataGridTextColumn Header="HỌ VÀ TÊN" Binding="{Binding EmployeeName}" Width="1.6*" />
+                            <DataGridTextColumn Header="MÃ NHÂN SỰ" Binding="{Binding EmployeeCode}" Width="125" />
+                            <DataGridTextColumn Header="VAI TRÒ" Binding="{Binding RoleInClass}" Width="1*" />
+                            <DataGridTextColumn Header="MỨC LƯƠNG / GIỜ" Binding="{Binding CompensationRateDisplay}" Width="145" FontWeight="SemiBold" />
+                            <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Notes}" Width="1.8*" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </Grid>

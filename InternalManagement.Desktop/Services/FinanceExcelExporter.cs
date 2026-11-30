@@ -27,7 +27,7 @@ public sealed record ClassTuitionExportRow(
 /// with proper VND currency formatting, real SUM formulas, frozen headers,
 /// AutoFilter, A4 print fit-to-width setup, and Vietnamese signatory blocks.
 /// </summary>
-public static class FinanceExcelExporter
+public static partial class FinanceExcelExporter
 {
     private const string DefaultCompany = "MOLY INTERNAL MANAGEMENT";
 
@@ -47,6 +47,7 @@ public static class FinanceExcelExporter
     private const uint StyleSigTitle = 13;
     private const uint StyleSigNote = 14;
     private const uint StyleKpiWords = 15;
+    private const uint StyleDecimalCenter = 16;
 
     public static byte[] BuildFinanceWorkspaceWorkbook(
         ApiClient.FinanceWorkspaceReportItem report,
@@ -67,6 +68,11 @@ public static class FinanceExcelExporter
             ("Sổ Thu Chi", BuildCashMovementsSheet(report, companyTitle, meta, vnNow)),
             ("Kế hoạch Thu Chi", BuildPlansSheet(report, companyTitle, meta, vnNow))
         };
+
+        if (report.TeacherSessionDetails is { Count: > 0 })
+        {
+            sheets.Insert(2, ("Chi tiết lương Moly", BuildMolyTeacherSessionsSheet(report.TeacherSessionDetails, companyTitle, meta, vnNow)));
+        }
 
         if (cashAccounts is { Count: > 0 })
         {
@@ -561,7 +567,8 @@ public static class FinanceExcelExporter
         var numberFormats = new NumberingFormats(
             new NumberingFormat { NumberFormatId = 164U, FormatCode = "#,##0 \"đ\"" },
             new NumberingFormat { NumberFormatId = 165U, FormatCode = "0.0%" },
-            new NumberingFormat { NumberFormatId = 166U, FormatCode = "#,##0" });
+            new NumberingFormat { NumberFormatId = 166U, FormatCode = "#,##0" },
+            new NumberingFormat { NumberFormatId = 167U, FormatCode = "#,##0.##" });
 
         var cellFormats = new CellFormats(
             Fmt(0, 0, 0, HorizontalAlignmentValues.Left),              // 0 Default
@@ -579,7 +586,8 @@ public static class FinanceExcelExporter
             Fmt(0, 0, 1, HorizontalAlignmentValues.Center),            // 12 Text Center
             Fmt(6, 0, 0, HorizontalAlignmentValues.Center),            // 13 Sig Title
             Fmt(2, 0, 0, HorizontalAlignmentValues.Center),            // 14 Sig Note
-            Fmt(2, 3, 1, HorizontalAlignmentValues.Left));             // 15 KPI Words
+            Fmt(2, 3, 1, HorizontalAlignmentValues.Left),              // 15 KPI Words
+            Fmt(0, 0, 1, HorizontalAlignmentValues.Center, 167U));     // 16 Decimal Center
 
         return new Stylesheet(numberFormats, fonts, fills, borders, cellFormats);
     }

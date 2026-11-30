@@ -325,17 +325,17 @@
             </Setter>
         </Style>
 
-        <!-- Theme Toggle Button Style (Sleek modern pill button for Light/Dark switch) -->
+        <!-- Theme Toggle Button Style (Sleek compact pill button for Light/Dark switch) -->
         <Style x:Key="ThemeToggleButtonStyle" TargetType="Button">
             <Setter Property="FontFamily" Value="{StaticResource MainFont}" />
-            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontSize" Value="11" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{DynamicResource ButtonOutlineTextBrush}" />
             <Setter Property="Background" Value="{DynamicResource ButtonOutlineBgBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ButtonOutlineBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Height" Value="36" />
-            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -344,7 +344,7 @@
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="18"
+                                CornerRadius="6"
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
@@ -352,6 +352,36 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="btnBorder" Property="Background" Value="{DynamicResource ButtonOutlineHoverBgBrush}" />
                                 <Setter TargetName="btnBorder" Property="BorderBrush" Value="{DynamicResource BorderMediumBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact segmented tab option inside the TopBar Theme Switcher -->
+        <Style x:Key="ThemeSegmentOptionButtonStyle" TargetType="Button">
+            <Setter Property="FontFamily" Value="{StaticResource MainFont}" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="7,0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="segBorder"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Opacity" Value="0.92" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

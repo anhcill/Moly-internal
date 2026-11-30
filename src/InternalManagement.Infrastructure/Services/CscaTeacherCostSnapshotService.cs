@@ -1,11 +1,13 @@
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
+using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Application.Features.HrPayroll.Services;
 using InternalManagement.Application.Features.Integration.Interfaces;
 using InternalManagement.Application.Features.Integration.Models;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Entities.CscaInterview;
+using InternalManagement.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -14,22 +16,25 @@ namespace InternalManagement.Infrastructure.Services;
 public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotService
 {
     private const string SourceSystem = "CSCA_COURSE";
-    private static readonly string[] SettlementStatuses = ["pending", "processing", "paid", "hold"];
+    private static readonly string[] SettlementStatuses = ["pending", "processing", "partial", "paid", "hold"];
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly ICscaCourseLmsClient _lmsClient;
     private readonly ILogger<CscaTeacherCostSnapshotService> _logger;
+    private readonly ILmsOutboxDispatcher? _lmsOutboxDispatcher;
 
     public CscaTeacherCostSnapshotService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
         ICscaCourseLmsClient lmsClient,
-        ILogger<CscaTeacherCostSnapshotService> logger)
+        ILogger<CscaTeacherCostSnapshotService> logger,
+        ILmsOutboxDispatcher? lmsOutboxDispatcher = null)
     {
         _db = db;
         _currentUser = currentUser;
         _lmsClient = lmsClient;
         _logger = logger;
+        _lmsOutboxDispatcher = lmsOutboxDispatcher;
     }
 
     public async Task<Result<CscaTeacherCostSyncResultDto>> SyncAsync(
@@ -43,6 +48,8 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         var companyId = await GetCompanyIdAsync(ct);
         if (companyId == Guid.Empty)
             return Result<CscaTeacherCostSyncResultDto>.Failure("Không xác định được công ty để đồng bộ chi phí giảng viên.");
+
+        await TryDispatchLmsOutboxAsync(ct);
 
         LmsTeacherCostReport report;
         var correlationId = Guid.NewGuid().ToString("N");
@@ -67,6 +74,117 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
 
         if (!string.Equals(report.SourceSystem, SourceSystem, StringComparison.OrdinalIgnoreCase))
             return Result<CscaTeacherCostSyncResultDto>.Failure("Nguồn báo cáo lương không phải CSCA Course.");
+
+        var companyEmployees = await _db.Employees.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && !x.IsDeleted)
+            .Select(x => new
+            {
+                x.Id,
+                x.EmployeeCode,
+                x.Email,
+                Username = x.User != null ? x.User.Username : null,
+                x.PartTimeUnitRate,
+                x.EmploymentType,
+                x.PartTimeCalculationMethod
+            })
+            .ToListAsync(ct);
+
+        var validEmployeeIds = companyEmployees.Select(x => x.Id).ToHashSet();
+        var employeeByCode = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var employeeByEmail = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var employeeByUsername = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var employeeRatesById = new Dictionary<Guid, (decimal? Rate, EmploymentType Type, PartTimeCalculationMethod? Method)>();
+        foreach (var emp in companyEmployees)
+        {
+            employeeRatesById[emp.Id] = (emp.PartTimeUnitRate, emp.EmploymentType, emp.PartTimeCalculationMethod);
+            if (!string.IsNullOrWhiteSpace(emp.EmployeeCode))
+                employeeByCode.TryAdd(emp.EmployeeCode.Trim(), emp.Id);
+            if (!string.IsNullOrWhiteSpace(emp.Email))
+                employeeByEmail.TryAdd(emp.Email.Trim(), emp.Id);
+            if (!string.IsNullOrWhiteSpace(emp.Username))
+                employeeByUsername.TryAdd(emp.Username.Trim(), emp.Id);
+        }
+
+        var employeeIdsToPushToWeb = new HashSet<Guid>();
+        var employeeRatesToBackfill = new Dictionary<Guid, decimal>();
+        foreach (var item in report.Items)
+        {
+            var matchedEmployeeId = ResolveEmployeeId(
+                item,
+                validEmployeeIds,
+                employeeByCode,
+                employeeByEmail,
+                employeeByUsername);
+            if (!matchedEmployeeId.HasValue || !employeeRatesById.TryGetValue(matchedEmployeeId.Value, out var empMeta))
+                continue;
+
+            if (item.TeacherHourlyRate == 0m && (empMeta.Rate ?? 0m) > 0m)
+            {
+                employeeIdsToPushToWeb.Add(matchedEmployeeId.Value);
+            }
+            else if (item.TeacherHourlyRate is > 0m &&
+                     empMeta.Type == EmploymentType.PART_TIME &&
+                     empMeta.Method != PartTimeCalculationMethod.OUTPUT &&
+                     (!empMeta.Rate.HasValue || empMeta.Rate <= 0m))
+            {
+                employeeRatesToBackfill[matchedEmployeeId.Value] = item.TeacherHourlyRate.Value;
+            }
+        }
+
+        if (_lmsOutboxDispatcher is not null && employeeIdsToPushToWeb.Count > 0)
+        {
+            var queuedRateUpserts = await LmsTeacherRosterSync.QueueTeacherRateUpsertsAsync(
+                _db,
+                _currentUser,
+                companyId,
+                employeeIdsToPushToWeb,
+                correlationId,
+                ct);
+            if (queuedRateUpserts > 0)
+            {
+                await _db.SaveChangesAsync(ct);
+                await TryDispatchLmsOutboxAsync(ct);
+                try
+                {
+                    var reconciledReport = await _lmsClient.QueryTeacherCostsAsync(
+                        new LmsTeacherCostQuery(
+                            request.From,
+                            request.To,
+                            Normalize(request.CourseSourceId),
+                            Normalize(request.ClassSourceId),
+                            Normalize(request.TeacherSourceId),
+                            request.IncludeProjected),
+                        new LmsOutboundRequestContext($"payroll-query:{correlationId}:reconciled", correlationId),
+                        ct);
+                    if (string.Equals(reconciledReport.SourceSystem, SourceSystem, StringComparison.OrdinalIgnoreCase))
+                        report = reconciledReport;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Re-querying CSCA Course teacher costs after syncing teacher rates failed; using initial report.");
+                }
+            }
+        }
+
+        if (employeeRatesToBackfill.Count > 0)
+        {
+            var targetIds = employeeRatesToBackfill.Keys.ToList();
+            var trackedEmployees = await _db.Employees
+                .Where(x => x.CompanyId == companyId && !x.IsDeleted && targetIds.Contains(x.Id))
+                .ToListAsync(ct);
+            var backfillNow = DateTime.UtcNow;
+            var actor = _currentUser.Username ?? "System";
+            foreach (var trackedEmp in trackedEmployees)
+            {
+                if ((!trackedEmp.PartTimeUnitRate.HasValue || trackedEmp.PartTimeUnitRate <= 0m) &&
+                    employeeRatesToBackfill.TryGetValue(trackedEmp.Id, out var webRate))
+                {
+                    trackedEmp.PartTimeUnitRate = webRate;
+                    trackedEmp.UpdatedAt = backfillNow;
+                    trackedEmp.UpdatedBy = actor;
+                }
+            }
+        }
 
         var scopeQuery = _db.CscaTeacherCostSnapshots
             .Where(x => x.CompanyId == companyId && x.SourceSystem == SourceSystem && x.IsCurrent);
@@ -95,31 +213,6 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
                 .Where(x => x.CompanyId == companyId && x.SourceSystem == SourceSystem && keys.Contains(x.SourceKey))
                 .ToListAsync(ct);
         var byKey = existing.ToDictionary(x => x.SourceKey, StringComparer.Ordinal);
-
-        var companyEmployees = await _db.Employees.AsNoTracking()
-            .Where(x => x.CompanyId == companyId && !x.IsDeleted)
-            .Select(x => new
-            {
-                x.Id,
-                x.EmployeeCode,
-                x.Email,
-                Username = x.User != null ? x.User.Username : null
-            })
-            .ToListAsync(ct);
-
-        var validEmployeeIds = companyEmployees.Select(x => x.Id).ToHashSet();
-        var employeeByCode = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        var employeeByEmail = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        var employeeByUsername = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
-        foreach (var emp in companyEmployees)
-        {
-            if (!string.IsNullOrWhiteSpace(emp.EmployeeCode))
-                employeeByCode.TryAdd(emp.EmployeeCode.Trim(), emp.Id);
-            if (!string.IsNullOrWhiteSpace(emp.Email))
-                employeeByEmail.TryAdd(emp.Email.Trim(), emp.Id);
-            if (!string.IsNullOrWhiteSpace(emp.Username))
-                employeeByUsername.TryAdd(emp.Username.Trim(), emp.Id);
-        }
 
         var classSourceIds = report.Items
             .Select(x => x.ClassSourceId)
@@ -255,18 +348,47 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         if (snapshot is null)
             return Result<CscaTeacherCostSummaryDto>.Failure("Không tìm thấy bảng lương MolyCourse của giáo viên này.");
 
+        var teacherSnapshots = await _db.CscaTeacherCostSnapshots.AsNoTracking()
+            .Where(x => x.CompanyId == companyId && x.SourceSystem == SourceSystem && x.IsCurrent && x.EmployeeId == employeeId)
+            .ToListAsync(ct);
+        var activeFacts = teacherSnapshots
+            .Where(x => !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase) && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var netEarnedWithAdjustment = Math.Max(0m, activeFacts.Sum(x => x.AccruedAmount) + request.BonusAmount - request.DeductionAmount);
+        var localCashAndAdvancePaid = 0m;
+        var openAdvancesOffset = 0m;
+        if (_db is IFinanceDbContext financeDb)
+        {
+            localCashAndAdvancePaid = await financeDb.TeacherPayments.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.EmployeeId == employeeId)
+                .SumAsync(x => x.Amount + x.AdvanceAppliedAmount, ct);
+            openAdvancesOffset = await financeDb.TeacherAdvances.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.EmployeeId == employeeId && x.Status != "Cancelled")
+                .SumAsync(x => x.Amount - x.ReturnedAmount - x.AppliedAmount, ct);
+        }
+        var effectivePaid = Math.Min(netEarnedWithAdjustment, localCashAndAdvancePaid + Math.Min(Math.Max(0m, openAdvancesOffset), Math.Max(0m, netEarnedWithAdjustment - localCashAndAdvancePaid)));
+        var effectiveRemaining = Math.Max(0m, netEarnedWithAdjustment - effectivePaid);
+        var syncedStatus = status;
+        if (status != "hold" && localCashAndAdvancePaid > 0m)
+            syncedStatus = effectiveRemaining == 0m ? "paid" : "partial";
+
         var correlationId = Guid.NewGuid().ToString("N");
         try
         {
             await _lmsClient.UpdateTeacherSettlementAsync(
                 new LmsTeacherSettlementUpdate(
-                    snapshot.TeacherLmsId,
-                    request.BonusAmount,
-                    request.DeductionAmount,
-                    status,
-                    Normalize(request.Notes),
-                    request.PaidAt,
-                    period),
+                    TeacherLmsId: snapshot.TeacherLmsId,
+                    BonusAmount: request.BonusAmount,
+                    DeductionAmount: request.DeductionAmount,
+                    PaymentStatus: syncedStatus,
+                    Notes: Normalize(request.Notes),
+                    PaidAt: request.PaidAt,
+                    Period: "all",
+                    PaidAmount: effectivePaid,
+                    AdvanceAppliedAmount: null,
+                    RemainingAmount: effectiveRemaining,
+                    SourceSystem: "internal_management",
+                    SourceUpdatedAt: DateTime.UtcNow),
                 new LmsOutboundRequestContext($"payroll-settlement:{correlationId}", correlationId),
                 ct);
         }
@@ -454,6 +576,33 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         entity.SourceCalculatedAt = calculatedAt;
         entity.SyncedAt = syncedAt;
         entity.IsCurrent = true;
+        entity.ActualDurationMinutes = item.ActualDurationMinutes;
+        if (item.Attendance is { } attendance)
+        {
+            entity.AttendanceRequired = attendance.Required;
+            entity.CheckInAt = attendance.CheckInAt;
+            entity.CheckInStatus = Normalize(attendance.CheckInStatus);
+            entity.LateMinutes = attendance.LateMinutes;
+            entity.CheckOutAt = attendance.CheckOutAt;
+            entity.CheckOutStatus = Normalize(attendance.CheckOutStatus);
+            entity.EarlyLeaveMinutes = attendance.EarlyLeaveMinutes;
+            entity.PayrollEligible = attendance.PayrollEligible;
+            entity.AdminOverrideStatus = Normalize(attendance.AdminOverrideStatus);
+            entity.AdminOverrideNote = Normalize(attendance.AdminOverrideNote);
+        }
+        else
+        {
+            entity.AttendanceRequired = null;
+            entity.CheckInAt = null;
+            entity.CheckInStatus = null;
+            entity.LateMinutes = null;
+            entity.CheckOutAt = null;
+            entity.CheckOutStatus = null;
+            entity.EarlyLeaveMinutes = null;
+            entity.PayrollEligible = null;
+            entity.AdminOverrideStatus = null;
+            entity.AdminOverrideNote = null;
+        }
     }
 
     private static CscaTeacherCostSnapshotDto Map(CscaTeacherCostSnapshot x) => new(
@@ -462,7 +611,10 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         x.SessionSourceId, x.SessionTitle, x.StartTime, x.EndTime, x.Status,
         x.IsCompleted, x.DurationHours, x.EffectiveHourlyRate, x.AccruedAmount,
         x.ProjectedAmount, x.BonusAmount, x.DeductionAmount, x.PaymentStatus,
-        x.PaidAt, x.SourceUpdatedAt, x.SyncedAt);
+        x.PaidAt, x.SourceUpdatedAt, x.SyncedAt,
+        x.ActualDurationMinutes, x.AttendanceRequired, x.CheckInAt, x.CheckInStatus,
+        x.LateMinutes, x.CheckOutAt, x.CheckOutStatus, x.EarlyLeaveMinutes,
+        x.PayrollEligible, x.AdminOverrideStatus, x.AdminOverrideNote);
 
     private static string BuildSourceKey(LmsTeacherCostItem item) =>
         $"{item.TeacherLmsId}:{item.ClassLmsId}:{item.SessionLmsId}";
@@ -546,5 +698,21 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         }
 
         await _db.SaveChangesAsync(ct);
+    }
+
+    private async Task TryDispatchLmsOutboxAsync(CancellationToken ct)
+    {
+        if (_lmsOutboxDispatcher is null)
+            return;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(15));
+            await _lmsOutboxDispatcher.DispatchPendingAsync(10, timeoutCts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Best-effort LMS outbox dispatch before teacher payroll sync failed; continuing with remote state.");
+        }
     }
 }

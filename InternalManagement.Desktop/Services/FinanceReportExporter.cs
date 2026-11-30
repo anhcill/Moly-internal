@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace InternalManagement.Desktop.Services;
 
-public static class FinanceReportExporter
+public static partial class FinanceReportExporter
 {
     private const string DefaultCompanyTitle = "MOLY INTERNAL MANAGEMENT";
     private static readonly CultureInfo Vi = CultureInfo.GetCultureInfo("vi-VN");
@@ -200,91 +200,6 @@ public static class FinanceReportExporter
             ("Người lập biểu", "(Ký, ghi rõ họ tên)"),
             ("Kế toán trưởng", "(Ký, ghi rõ họ tên)"),
             ("Giám đốc", "(Ký, đóng dấu)"));
-    }
-
-    public static string BuildTeacherStatementHtml(ApiClient.FinanceTeacherCostItem teacher, DateTime? asOf = null)
-    {
-        ArgumentNullException.ThrowIfNull(teacher);
-
-        var reportDate = asOf.HasValue ? ToDisplayTime(asOf.Value) : DateTime.Now;
-        var docCode = $"PL-{reportDate:yyyyMMdd}-{Math.Abs(teacher.EmployeeId.GetHashCode()) % 10000:D4}";
-        var lmsSuffix = teacher.TeacherLmsId.HasValue ? $" &nbsp;|&nbsp; Mã LMS: #{teacher.TeacherLmsId.Value}" : string.Empty;
-        var periodMeta = $"Số phiếu: <strong>{Enc(docCode)}</strong> &nbsp;|&nbsp; Ngày lập: {FormatDateTime(reportDate)} &nbsp;|&nbsp; Trạng thái: {Enc(teacher.PaymentStatusLabel)}{lmsSuffix}";
-
-        var body = new StringBuilder();
-
-        body.AppendLine("<section class=\"highlight-banner\">");
-        body.Append("<div><div class=\"hl-label\">Giáo viên</div><div class=\"hl-name\">")
-            .Append(Enc(teacher.TeacherName))
-            .AppendLine("</div></div>");
-        body.Append("<div class=\"hl-right\"><div class=\"hl-label\">Tiền mặt còn phải chuyển</div><div class=\"hl-amount\">")
-            .Append(Enc(Money(teacher.UnpaidEarned)))
-            .AppendLine("</div></div>");
-        body.AppendLine("</section>");
-
-        body.Append("<div class=\"words-line\"><strong>Số tiền còn chuyển (bằng chữ):</strong> <em>")
-            .Append(Enc(VietnameseNumberToWords.ToVndWords(teacher.UnpaidEarned)))
-            .AppendLine("</em></div>");
-
-        body.AppendLine("<section class=\"section\">");
-        body.AppendLine("<h2>1. Bảng quyết toán thù lao &amp; tạm ứng</h2>");
-        body.AppendLine("<table class=\"kv-table\"><thead><tr><th>Khoản mục</th><th class=\"num\">Số tiền</th></tr></thead><tbody>");
-        AppendKvRow(body, "Tên giáo viên", Enc(teacher.TeacherName), isMoney: false);
-        AppendKvRow(body, "Công buổi đã dạy", Money(teacher.GrossEarnedAmount));
-        AppendKvRow(body, "Thưởng", Money(teacher.BonusAmount), valueClass: teacher.BonusAmount > 0 ? "val-pos" : null);
-        AppendKvRow(body, "Khấu trừ", Money(teacher.DeductionAmount), valueClass: teacher.DeductionAmount > 0 ? "val-neg" : null);
-        AppendKvRow(body, "Công thực tế ròng", Money(teacher.EarnedAmount), rowClass: "row-subtle", valueClass: "bold");
-        AppendKvRow(body, "Đã quyết toán", Money(teacher.SettledAmount));
-        AppendKvRow(body, "Đã ứng", Money(teacher.AdvancesIssued));
-        AppendKvRow(body, "Đã hoàn", Money(teacher.AdvancesReturned));
-        if (teacher.AdvancesApplied > 0)
-            AppendKvRow(body, "Đã cấn trừ ứng", Money(teacher.AdvancesApplied));
-        AppendKvRow(body, "Ứng còn dư", Money(teacher.RemainingAdvance), valueClass: teacher.RemainingAdvance > 0 ? "val-warn bold" : null);
-        AppendKvRow(body, "Tiền mặt còn phải chuyển", Money(teacher.UnpaidEarned), rowClass: "row-highlight", valueClass: "val-pos bold");
-        body.AppendLine("</tbody></table></section>");
-
-        body.AppendLine("<section class=\"section\">");
-        body.AppendLine("<h2>2. Sao kê chi tiết các khoản tạm ứng</h2>");
-        if (teacher.Advances is { Count: > 0 })
-        {
-            body.AppendLine("<table><thead><tr>");
-            body.AppendLine("<th>Ngày ứng</th><th>Diễn giải</th><th class=\"num\">Số tiền ứng</th><th class=\"num\">Đã hoàn</th><th class=\"num\">Đã cấn trừ</th><th class=\"num\">Còn dư</th>");
-            body.AppendLine("</tr></thead><tbody>");
-            foreach (var adv in teacher.Advances)
-            {
-                body.Append("<tr>")
-                    .Append("<td>").Append(Enc(FormatDate(ToDisplayTime(adv.IssuedAt)))).Append("</td>")
-                    .Append("<td>").Append(Enc(string.IsNullOrWhiteSpace(adv.Description) ? "Tạm ứng thù lao" : adv.Description)).Append("</td>")
-                    .Append("<td class=\"num\">").Append(Enc(Money(adv.Amount))).Append("</td>")
-                    .Append("<td class=\"num\">").Append(Enc(Money(adv.ReturnedAmount))).Append("</td>")
-                    .Append("<td class=\"num\">").Append(Enc(Money(adv.AppliedAmount))).Append("</td>")
-                    .Append("<td class=\"num bold\">").Append(Enc(Money(adv.RemainingAmount))).Append("</td>")
-                    .AppendLine("</tr>");
-            }
-            body.AppendLine("</tbody><tfoot><tr>");
-            body.Append("<td colspan=\"2\">Tổng tạm ứng</td>")
-                .Append("<td class=\"num\">").Append(Enc(Money(teacher.Advances.Sum(x => x.Amount)))).Append("</td>")
-                .Append("<td class=\"num\">").Append(Enc(Money(teacher.Advances.Sum(x => x.ReturnedAmount)))).Append("</td>")
-                .Append("<td class=\"num\">").Append(Enc(Money(teacher.Advances.Sum(x => x.AppliedAmount)))).Append("</td>")
-                .Append("<td class=\"num\">").Append(Enc(Money(teacher.Advances.Sum(x => x.RemainingAmount)))).Append("</td>");
-            body.AppendLine("</tr></tfoot></table>");
-        }
-        else
-        {
-            body.AppendLine("<p class=\"empty-note\">Không phát sinh khoản tạm ứng nào.</p>");
-        }
-        body.AppendLine("</section>");
-
-        return BuildDocument(
-            $"Quyết toán thù lao - {teacher.TeacherName}",
-            DefaultCompanyTitle,
-            "PHIẾU QUYẾT TOÁN THÙ LAO & SAO KÊ TẠM ỨNG GIÁO VIÊN",
-            periodMeta,
-            body.ToString(),
-            reportDate,
-            ("Giáo viên xác nhận", "(Ký, ghi rõ họ tên)"),
-            ("Kế toán", "(Ký, ghi rõ họ tên)"),
-            ("Giám đốc duyệt", "(Ký, đóng dấu)"));
     }
 
     public static string BuildStudentReceiptHtml(ApiClient.FinanceReceivableItem receivable, DateTime? asOf = null)

@@ -22,11 +22,23 @@ public partial class CscaClassDetailWindow
         }
 
         var assignedIds = _detail?.Staff.Select(item => item.EmployeeId).ToHashSet() ?? [];
-        var options = activeEmployees
+        var unassignedEmployees = activeEmployees
             .Where(employee => !assignedIds.Contains(employee.Id))
-            .Select(employee => new PromptOption(
-                employee.Id.ToString(),
-                $"{employee.FullName} — {employee.EmployeeCode}" + (string.IsNullOrWhiteSpace(employee.DepartmentName) ? string.Empty : $" ({employee.DepartmentName})")))
+            .ToList();
+        var employeeById = unassignedEmployees.ToDictionary(employee => employee.Id.ToString(), StringComparer.OrdinalIgnoreCase);
+        var options = unassignedEmployees
+            .Select(employee =>
+            {
+                var rateText = employee.PartTimeUnitRate.GetValueOrDefault() > 0m
+                    ? $" · {employee.PartTimeUnitRate.GetValueOrDefault():N0} đ/h"
+                    : string.Empty;
+                var deptText = string.IsNullOrWhiteSpace(employee.DepartmentName)
+                    ? string.Empty
+                    : $" ({employee.DepartmentName})";
+                return new PromptOption(
+                    employee.Id.ToString(),
+                    $"{employee.FullName} — {employee.EmployeeCode}{rateText}{deptText}");
+            })
             .ToList();
         if (options.Count == 0)
         {
@@ -38,7 +50,13 @@ public partial class CscaClassDetailWindow
         {
             new PromptField("employeeId", "Nhân sự", Options: options),
             new PromptField("role", "Vai trò", "Teacher", Options: RoleOptions()),
-            new PromptField("rate", "Thù lao lớp / giờ (VND; để 0 sẽ lấy theo hồ sơ NV hoặc LMS)", "0"),
+            new PromptField(
+                "rate",
+                "Mức lương lớp / giờ (VND — tự lấy theo hệ thống Internal)",
+                ValueDependOnKey: "employeeId",
+                ValueFactory: empId => employeeById.TryGetValue(empId, out var emp) && emp.PartTimeUnitRate.GetValueOrDefault() > 0m
+                    ? emp.PartTimeUnitRate!.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                    : "0"),
             new PromptField("notes", "Ghi chú", IsRequired: false)
         }, out var values)) return;
 
@@ -66,10 +84,22 @@ public partial class CscaClassDetailWindow
             return;
         }
 
+        var initialRate = teacher.CompensationRate;
+        if (initialRate <= 0m)
+        {
+            try
+            {
+                var emp = await _apiClient.GetEmployeeAsync(teacher.EmployeeId);
+                if (emp?.PartTimeUnitRate is > 0m)
+                    initialRate = emp.PartTimeUnitRate.Value;
+            }
+            catch { }
+        }
+
         if (!PromptDialog.TryShow(this, $"Sửa phân công — {teacher.EmployeeName}", new[]
         {
             new PromptField("role", "Vai trò", teacher.RoleInClass, Options: RoleOptions()),
-            new PromptField("rate", "Thù lao lớp / giờ (VND; 0 = theo hồ sơ NV hoặc LMS)", teacher.CompensationRate.ToString("0", System.Globalization.CultureInfo.InvariantCulture)),
+            new PromptField("rate", "Mức lương lớp / giờ (VND; 0 = dùng theo hồ sơ NV Internal)", initialRate.ToString("0", System.Globalization.CultureInfo.InvariantCulture)),
             new PromptField("notes", "Ghi chú", teacher.Notes, IsRequired: false)
         }, out var values)) return;
 

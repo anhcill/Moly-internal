@@ -3,6 +3,7 @@ using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Entities.Integration;
 using InternalManagement.Domain.Enums;
+using InternalManagement.Infrastructure.Integration;
 using Microsoft.EntityFrameworkCore;
 
 namespace InternalManagement.Infrastructure.Services;
@@ -95,7 +96,7 @@ internal static class LmsTeacherRosterSync
         {
             QueueAssignmentEvent(db, currentUser, link, cls.Id, assignment.EmployeeId,
                 lead is not null && assignment.Id == lead.Id ? "lead" : MapTeachingRole(assignment.RoleInClass)!,
-                "active", now, correlationId);
+                "active", now, correlationId, ResolveHourlyRateOverride(db, assignment));
         }
 
         if (lead?.Employee is not null)
@@ -224,6 +225,20 @@ internal static class LmsTeacherRosterSync
         _ => null
     };
 
+    private static decimal? ResolveHourlyRateOverride(
+        IApplicationDbContext db,
+        CscaClassStaff assignment)
+    {
+        if (assignment.CompensationRate <= 0m)
+            return null;
+        var baseRate = assignment.Employee?.PartTimeUnitRate
+            ?? db.Employees.Local.FirstOrDefault(item => item.Id == assignment.EmployeeId)?.PartTimeUnitRate
+            ?? 0m;
+        if (baseRate > 0m && assignment.CompensationRate == baseRate)
+            return null;
+        return assignment.CompensationRate;
+    }
+
     private static void QueueAssignmentEvent(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
@@ -233,13 +248,15 @@ internal static class LmsTeacherRosterSync
         string teachingRole,
         string status,
         DateTime now,
-        string correlationId) =>
+        string correlationId,
+        decimal? hourlyRateOverride = null) =>
         LmsManagementOutboxQueue.Queue(db, currentUser, link, "class.teacher.assigned", new
         {
             ClassSourceId = classId.ToString("N"),
             TeacherSourceId = employeeId.ToString("N"),
             TeachingRole = teachingRole,
             Status = status,
+            HourlyRateOverride = hourlyRateOverride,
             SourceUpdatedAt = now
         }, now, correlationId);
 
@@ -351,4 +368,49 @@ internal static class LmsTeacherRosterSync
                 ? "INDEPENDENT"
                 : "MIRROR"
             : null;
+
+    internal static async Task<int> QueueTeacherRateUpsertsAsync(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        Guid companyId,
+        IReadOnlyCollection<Guid> employeeIds,
+        string correlationId,
+        CancellationToken ct)
+    {
+        if (employeeIds.Count == 0)
+            return 0;
+
+        var link = await db.LmsCourseLinks.FirstOrDefaultAsync(l =>
+                l.CompanyId == companyId &&
+                l.SourceSystem == LmsIntegrationSourceSystems.CscaCourseLms &&
+                l.Status != IntegrationStatus.Pending, ct)
+            ?? await db.LmsCourseLinks.FirstOrDefaultAsync(l =>
+                l.CompanyId == companyId &&
+                l.SourceSystem == LmsIntegrationSourceSystems.CscaCourseLms, ct);
+        if (link is null)
+            return 0;
+
+        var teachers = await db.Employees
+            .Include(e => e.Department)
+            .Where(e => e.CompanyId == companyId && !e.IsDeleted && employeeIds.Contains(e.Id))
+            .ToListAsync(ct);
+        if (teachers.Count == 0)
+            return 0;
+
+        var legacyTeacherSourceIds = await LoadLegacyTeacherSourceIdsAsync(db, companyId, teachers, ct);
+        var now = DateTime.UtcNow;
+        foreach (var teacher in teachers)
+        {
+            QueueTeacherUpsertEvent(
+                db,
+                currentUser,
+                link,
+                teacher,
+                legacyTeacherSourceIds.GetValueOrDefault(teacher.Id, []),
+                now,
+                correlationId);
+        }
+
+        return teachers.Count;
+    }
 }

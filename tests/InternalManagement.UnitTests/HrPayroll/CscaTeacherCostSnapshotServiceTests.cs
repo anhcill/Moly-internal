@@ -3,7 +3,11 @@ using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Application.Features.Integration.Interfaces;
 using InternalManagement.Application.Features.Integration.Models;
+using InternalManagement.Domain.Entities.EdTech;
 using InternalManagement.Domain.Entities.HrPayroll;
+using InternalManagement.Domain.Entities.Identity;
+using InternalManagement.Domain.Entities.Integration;
+using InternalManagement.Domain.Enums;
 using InternalManagement.Infrastructure.Persistence;
 using InternalManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
@@ -146,6 +150,88 @@ public sealed class CscaTeacherCostSnapshotServiceTests
         lmsClient.VerifyAll();
     }
 
+    [Fact]
+    public async Task SyncAsync_DispatchesPendingOutboxFirstAndReconcilesZeroWebHourlyRateFromInternal()
+    {
+        using var db = CreateInMemoryDb();
+        var company = new Company { Code = "MOLI", Name = "MOLI Group" };
+        var course = new Course { CompanyId = company.Id, CourseSourceId = "course-rate-sync", Title = "CSCA Sync" };
+        var link = new LmsCourseLink
+        {
+            CompanyId = company.Id,
+            Course = course,
+            ExternalCourseId = course.CourseSourceId,
+            Status = IntegrationStatus.Success
+        };
+        var teacher = new Employee
+        {
+            CompanyId = company.Id,
+            EmployeeCode = "GV-RECON-01",
+            FullName = "Giảng viên đồng bộ lương",
+            Email = "recon@example.com",
+            EmploymentType = EmploymentType.PART_TIME,
+            PartTimeCalculationMethod = PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate = 250_000m,
+            Status = "Active"
+        };
+        db.AddRange(company, course, link, teacher);
+        await db.SaveChangesAsync();
+
+        var sequence = new List<string>();
+        var outboxDispatcher = new Mock<ILmsOutboxDispatcher>();
+        outboxDispatcher
+            .Setup(x => x.DispatchPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                var pendingCount = db.IntegrationOutboxes.Count();
+                sequence.Add($"dispatch:{pendingCount}");
+            })
+            .ReturnsAsync(new LmsOutboxDispatchResult(1, 1, 0, 0));
+
+        var callCount = 0;
+        var lmsClient = new Mock<ICscaCourseLmsClient>();
+        lmsClient
+            .Setup(x => x.QueryTeacherCostsAsync(
+                It.IsAny<LmsTeacherCostQuery>(),
+                It.IsAny<LmsOutboundRequestContext>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                sequence.Add($"query:{callCount}");
+                var rate = callCount == 1 ? 0m : 250_000m;
+                return new LmsTeacherCostReport(
+                    "CSCA_COURSE",
+                    new DateTime(2026, 11, 30, 8, 0, 0, DateTimeKind.Utc),
+                    true,
+                    [new LmsTeacherCostItem(
+                        teacher.Id.ToString("N"), 15, teacher.FullName, "recon",
+                        course.CourseSourceId, course.Title, "class-rate", 22, "Lớp A", "lead",
+                        "session-rate", 33, "Buổi 1",
+                        new DateTime(2026, 11, 10, 11, 0, 0, DateTimeKind.Utc),
+                        new DateTime(2026, 11, 10, 13, 0, 0, DateTimeKind.Utc),
+                        "ended", true, 2m, rate, rate * 2m, rate * 2m,
+                        0m, 0m, "pending", null,
+                        new DateTime(2026, 11, 30, 7, 55, 0, DateTimeKind.Utc))
+                    {
+                        TeacherHourlyRate = rate
+                    }]);
+            });
+
+        var service = CreateService(db, company.Id, lmsClient.Object, outboxDispatcher.Object);
+
+        var result = await service.SyncAsync(new SyncCscaTeacherCostsRequest(), CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        sequence.Should().Equal("dispatch:0", "query:1", "dispatch:1", "query:2");
+        var queued = await db.IntegrationOutboxes.SingleAsync();
+        queued.PayloadJson.Should().Contain("teacher.upserted").And.Contain("250000");
+
+        var snapshot = await db.CscaTeacherCostSnapshots.SingleAsync();
+        snapshot.EffectiveHourlyRate.Should().Be(250_000m);
+        snapshot.AccruedAmount.Should().Be(500_000m);
+    }
+
     private static ApplicationDbContext CreateInMemoryDb()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -157,7 +243,8 @@ public sealed class CscaTeacherCostSnapshotServiceTests
     private static CscaTeacherCostSnapshotService CreateService(
         ApplicationDbContext db,
         Guid companyId,
-        ICscaCourseLmsClient? lmsClient = null)
+        ICscaCourseLmsClient? lmsClient = null,
+        ILmsOutboxDispatcher? outboxDispatcher = null)
     {
         var currentUser = new Mock<ICurrentUserService>();
         currentUser.SetupGet(x => x.CompanyId).Returns(companyId);
@@ -165,7 +252,8 @@ public sealed class CscaTeacherCostSnapshotServiceTests
             db,
             currentUser.Object,
             lmsClient ?? Mock.Of<ICscaCourseLmsClient>(),
-            NullLogger<CscaTeacherCostSnapshotService>.Instance);
+            NullLogger<CscaTeacherCostSnapshotService>.Instance,
+            outboxDispatcher);
     }
 
     private static CscaTeacherCostSnapshot Snapshot(

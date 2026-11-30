@@ -27,7 +27,10 @@ public partial class MainWindow
         ApiHealthBorder.SetResourceReference(Border.BorderBrushProperty, isHealthy ? "SurfaceSuccessBorderBrush" : "SurfaceDangerBorderBrush");
         ApiHealthDot.Fill = isHealthy ? new SolidColorBrush(Color.FromRgb(16, 185, 129)) : new SolidColorBrush(Color.FromRgb(239, 68, 68));
         ApiHealthText.SetResourceReference(TextBlock.ForegroundProperty, isHealthy ? "SurfaceSuccessTextBrush" : "SurfaceDangerTextBrush");
-        ApiHealthText.Text = isHealthy ? "API Trực Tuyến" : "API Không Khả Dụng";
+        ApiHealthText.Text = isHealthy ? "API Online" : "API Offline";
+        ApiHealthBorder.ToolTip = isHealthy
+            ? "Máy chủ API đang hoạt động trực tuyến"
+            : "Không thể kết nối tới máy chủ API";
     }
 
     private void DashboardScopeChanged(object? sender, DashboardScopeChangedEventArgs e)

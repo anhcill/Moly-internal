@@ -132,6 +132,36 @@
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
 
+        <Style x:Key="DataGridCenterTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridTextCellStyle}">
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0" />
+        </Style>
+
+        <Style x:Key="DataGridRightTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridTextCellStyle}">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="TextAlignment" Value="Right" />
+            <Setter Property="Margin" Value="0,0,2,0" />
+        </Style>
+        <Style x:Key="DataGridRightBoldTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridRightTextCellStyle}">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="DataGridRightMutedTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridRightTextCellStyle}">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+        </Style>
+        <Style x:Key="DataGridRightEmeraldTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridRightTextCellStyle}">
+            <Setter Property="Foreground" Value="#10B981" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="DataGridRightAmberTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridRightTextCellStyle}">
+            <Setter Property="Foreground" Value="#F59E0B" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style x:Key="DataGridRightRedTextCellStyle" TargetType="TextBlock" BasedOn="{StaticResource DataGridRightTextCellStyle}">
+            <Setter Property="Foreground" Value="#EF4444" />
+            <Setter Property="FontWeight" Value="Bold" />
+        </Style>
+
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="{DynamicResource TableHeaderBgBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource TableHeaderTextBrush}" />

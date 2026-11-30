@@ -46,4 +46,17 @@ public sealed class CscaTeacherCostSnapshot : BaseEntity, ITenantScoped
     public bool IsCurrent { get; set; } = true;
     // Local settlement writes use this token without changing LMS-owned cost facts.
     public int LocalSettlementVersion { get; set; }
+
+    // Attendance / Face ID verification facts synced from CSCA Course LMS.
+    public int? ActualDurationMinutes { get; set; }
+    public bool? AttendanceRequired { get; set; }
+    public DateTime? CheckInAt { get; set; }
+    public string? CheckInStatus { get; set; }
+    public int? LateMinutes { get; set; }
+    public DateTime? CheckOutAt { get; set; }
+    public string? CheckOutStatus { get; set; }
+    public int? EarlyLeaveMinutes { get; set; }
+    public bool? PayrollEligible { get; set; }
+    public string? AdminOverrideStatus { get; set; }
+    public string? AdminOverrideNote { get; set; }
 }

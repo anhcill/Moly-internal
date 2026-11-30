@@ -18,7 +18,8 @@ public sealed partial class FinanceWorkspaceService(
     IFinanceDbContext db,
     ICurrentUserService? currentUser = null,
     ILmsAccessLifecycleService? lmsAccess = null,
-    ICscaCourseLmsClient? lmsClient = null) : IFinanceWorkspaceService
+    ICscaCourseLmsClient? lmsClient = null,
+    IFileStorageService? fileStorage = null) : IFinanceWorkspaceService
 {
     private async Task<Guid?> CompanyAsync(CancellationToken ct)
     {
@@ -201,7 +202,11 @@ public sealed partial class FinanceWorkspaceService(
         return Result<StudentReceivableDto>.Success(ReceivableDto(row, student));
     }
 
-    private async Task<List<TeacherCostWorkspaceDto>> GetTeacherCostsForCompany(Guid company, CancellationToken ct)
+    private async Task<List<TeacherCostWorkspaceDto>> GetTeacherCostsForCompany(
+        Guid company,
+        CancellationToken ct,
+        DateTime? periodStart = null,
+        DateTime? periodEnd = null)
     {
         var snapshotQuery = db.CscaTeacherCostSnapshots.AsNoTracking()
             .Where(x => x.CompanyId == company && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent && x.EmployeeId != null);
@@ -224,14 +229,16 @@ public sealed partial class FinanceWorkspaceService(
         {
             var facts = snapshots.Where(x => x.EmployeeId == id).ToList();
             var issued = advances.Where(x => x.EmployeeId == id && x.Status != "Cancelled").ToList();
+            var teacherPayments = payments.Where(x => x.EmployeeId == id).ToList();
             var latest = facts.OrderByDescending(x => x.SourceUpdatedAt ?? x.SourceCalculatedAt).FirstOrDefault();
             var grossEarned = facts.Sum(x => x.AccruedAmount);
             var bonus = latest?.BonusAmount ?? 0;
             var deduction = latest?.DeductionAmount ?? 0;
             var earned = Math.Max(0, grossEarned + bonus - deduction);
             var teachingSettled = facts.Sum(x => Math.Max(IsSourcePaid(x.PaymentStatus, x.PaidAt) ? x.AccruedAmount : 0, allocations.Where(a => a.TeacherCostSnapshotId == x.Id).Sum(a => a.Amount)));
-            var sourceSettled = latest is not null && IsSourcePaid(latest.PaymentStatus, latest.PaidAt) ? earned : 0;
-            var localPayments = payments.Where(x => x.EmployeeId == id).Sum(x => x.Amount + x.AdvanceAppliedAmount);
+            var allCompletedFactsPaid = facts.Any(x => x.IsCompleted) && facts.Where(x => x.IsCompleted).All(x => IsSourcePaid(x.PaymentStatus, x.PaidAt));
+            var sourceSettled = allCompletedFactsPaid ? earned : 0;
+            var localPayments = teacherPayments.Sum(x => x.Amount + x.AdvanceAppliedAmount);
             var settledBeforeOpenAdvance = Math.Min(earned, Math.Max(sourceSettled, Math.Max(teachingSettled, localPayments)));
             var rawRemainingAdvance = issued.Sum(x => x.Amount - x.ReturnedAmount - x.AppliedAmount);
             var automaticAdvanceOffset = Math.Min(rawRemainingAdvance, Math.Max(0, earned - settledBeforeOpenAdvance));
@@ -248,7 +255,41 @@ public sealed partial class FinanceWorkspaceService(
                 return new TeacherAdvanceDto(x.Id, x.Amount, x.ReturnedAmount, x.AppliedAmount + automaticApplied,
                     available - automaticApplied, x.IssuedAt, x.Description);
             }).ToList();
-            var teacherName = employees.TryGetValue(id, out var employee) ? employee.FullName : snapshotNames[id];
+            var paymentHistory = teacherPayments
+                .OrderByDescending(x => x.PaidAt)
+                .ThenByDescending(x => x.CreatedAt)
+                .Select(x => new TeacherPaymentHistoryDto(x.Id, x.Amount, x.AdvanceAppliedAmount, x.PaidAt, x.Description)
+                {
+                    ReceiptCode = x.ReceiptCode,
+                    PeriodLabel = x.PeriodLabel,
+                    PaymentMethod = x.PaymentMethod,
+                    TransferReference = x.TransferReference,
+                    RemainingAfterThis = x.RemainingAfterThis,
+                    SettlementStatusAfter = x.SettlementStatusAfter,
+                    ProofDocumentId = x.ProofDocumentId,
+                    ProofUrl = x.ProofUrl,
+                    ProofFileName = x.ProofFileName,
+                    LmsSyncStatus = x.LmsSyncStatus,
+                    LmsSyncError = x.LmsSyncError,
+                    LmsSyncedAt = x.LmsSyncedAt
+                })
+                .ToList();
+            var latestPayment = teacherPayments
+                .OrderByDescending(x => x.PaidAt)
+                .ThenByDescending(x => x.CreatedAt)
+                .FirstOrDefault();
+            var derivedPaymentStatus = string.Equals(latest?.PaymentStatus, "hold", StringComparison.OrdinalIgnoreCase)
+                ? "hold"
+                : unpaidEarned == 0 && (settled > 0 || string.Equals(latest?.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase))
+                    ? "paid"
+                    : settled > 0 && unpaidEarned > 0
+                        ? "partial"
+                        : (latest?.PaymentStatus ?? "pending");
+            var periodFacts = periodStart.HasValue && periodEnd.HasValue
+                ? facts.Where(x => x.StartTime >= periodStart.Value && x.StartTime < periodEnd.Value).ToList()
+                : facts;
+            var hasEmployee = employees.TryGetValue(id, out var employee);
+            var teacherName = hasEmployee ? employee!.FullName : snapshotNames[id];
             return new TeacherCostWorkspaceDto(id, teacherName, earned, Math.Max(0, totalProjected - grossEarned), settled,
                 issued.Sum(x => x.Amount), issued.Sum(x => x.ReturnedAmount), remainingAdvance, unpaidEarned,
                 advanceRows, issued.Sum(x => x.AppliedAmount) + automaticAdvanceOffset)
@@ -257,8 +298,31 @@ public sealed partial class FinanceWorkspaceService(
                 FutureProjectedAmount = Math.Max(0, totalProjected - grossEarned),
                 BonusAmount = bonus,
                 DeductionAmount = deduction,
-                PaymentStatus = latest?.PaymentStatus ?? "pending",
-                TeacherLmsId = latest?.TeacherLmsId
+                PaymentStatus = derivedPaymentStatus,
+                PaymentNotes = latestPayment?.Description,
+                PaidAt = latestPayment?.PaidAt ?? latest?.PaidAt,
+                ProofUrl = teacherPayments.OrderByDescending(x => x.PaidAt).Select(x => x.ProofUrl).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u)),
+                ProofFileName = teacherPayments.OrderByDescending(x => x.PaidAt).Select(x => x.ProofFileName).FirstOrDefault(f => !string.IsNullOrWhiteSpace(f)),
+                LatestPaymentId = latestPayment?.Id,
+                TeacherLmsId = latest?.TeacherLmsId,
+                EmployeeCode = employee?.EmployeeCode,
+                TeacherUsername = latest?.TeacherUsername,
+                Email = employee?.Email,
+                Phone = employee?.Phone,
+                Position = employee?.Position,
+                BankName = employee?.BankName,
+                BankAccountNumber = employee?.BankAccountNumber,
+                BankAccountHolder = employee?.BankAccountHolder,
+                CompletedSessionCount = facts.Count(x => x.IsCompleted),
+                TotalSessionCount = facts.Count,
+                CompletedHours = facts.Where(x => x.IsCompleted).Sum(x => x.DurationHours),
+                ProjectedTotalHours = facts.Sum(x => x.DurationHours),
+                PeriodSessionCount = periodFacts.Count,
+                PeriodCompletedSessionCount = periodFacts.Count(x => x.IsCompleted),
+                PeriodCompletedHours = periodFacts.Where(x => x.IsCompleted).Sum(x => x.DurationHours),
+                PeriodEarnedAmount = periodFacts.Sum(x => x.AccruedAmount),
+                PeriodProjectedAmount = periodFacts.Sum(x => Math.Max(0, (x.ProjectedAmount ?? x.AccruedAmount) - x.AccruedAmount)),
+                Payments = paymentHistory
             };
         }).OrderBy(x => x.TeacherName).ToList();
     }
@@ -306,7 +370,10 @@ public sealed partial class FinanceWorkspaceService(
 
     public async Task<Result<TeacherCostWorkspaceDto>> PayTeacherAsync(PayTeacherRequest request, CancellationToken ct)
     {
-        if (request.Amount < 0 || request.ApplyAdvanceAmount < 0 || request.Amount + request.ApplyAdvanceAmount <= 0 || !ValidKey(request.IdempotencyKey)) return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền thanh toán/khấu trừ ứng hợp lệ và IdempotencyKey.");
+        if (request.Amount < 0 || request.ApplyAdvanceAmount < 0 || request.Amount + request.ApplyAdvanceAmount <= 0 || !ValidKey(request.IdempotencyKey))
+            return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền thanh toán/khấu trừ ứng hợp lệ và IdempotencyKey.");
+        if (request.BonusAmount is < 0 || request.DeductionAmount is < 0)
+            return Result<TeacherCostWorkspaceDto>.Failure("Tiền thưởng và khấu trừ không được âm.");
         var company = await CompanyAsync(ct); if (company is null) return Result<TeacherCostWorkspaceDto>.Failure("Không xác định được công ty hiện tại.");
         var employee = await Scope(db.Employees, company.Value).FirstOrDefaultAsync(x => x.Id == request.EmployeeId && !x.IsDeleted, ct);
         var unit = request.BusinessUnitId ?? employee?.BusinessUnitId ?? currentUser?.BusinessUnitId;
@@ -314,19 +381,75 @@ public sealed partial class FinanceWorkspaceService(
         var existing = await Scope(db.TeacherPayments, company.Value).FirstOrDefaultAsync(x => x.IdempotencyKey == Key(request.IdempotencyKey), ct);
         if (existing is not null) return existing.EmployeeId == request.EmployeeId && existing.BusinessUnitId == unit && SameCashRequest(existing.Amount, request.Amount, existing.PaidAt, request.PaidAt, existing.Description, request.Description) && existing.AdvanceAppliedAmount == request.ApplyAdvanceAmount ? Result<TeacherCostWorkspaceDto>.Success(await Teacher(company.Value, employee.Id, ct)) : Result<TeacherCostWorkspaceDto>.Failure("IdempotencyKey đã dùng cho giao dịch khác.");
         var costs = (await GetTeacherCostsForCompany(company.Value, ct)).FirstOrDefault(x => x.EmployeeId == employee.Id);
-        if (costs is null || request.Amount > costs.UnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tiền thanh toán vượt số tiền mặt còn phải trả sau khi trừ ứng.");
-        var advances = await Scope(db.TeacherAdvances, company.Value).Where(x => x.EmployeeId == employee.Id && x.Status == "Open").OrderBy(x => x.IssuedAt).ThenBy(x => x.Id).ToListAsync(ct);
-        if (request.ApplyAdvanceAmount > costs.RemainingAdvance) return Result<TeacherCostWorkspaceDto>.Failure("Phần trừ ứng vượt số ứng còn lại sau khi tự động cấn công đã dạy.");
-        if (request.Amount + request.ApplyAdvanceAmount > costs.UnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tổng tiền và phần trừ ứng vượt công giáo viên còn phải trả.");
-        var toApply = request.ApplyAdvanceAmount;
-        foreach (var advance in advances) { var applied = Math.Min(toApply, advance.Amount - advance.ReturnedAmount - advance.AppliedAmount); advance.AppliedAmount += applied; toApply -= applied; advance.Status = advance.Amount == advance.ReturnedAmount + advance.AppliedAmount ? "Settled" : "Open"; }
-        var payment = new TeacherPayment { CompanyId = company.Value, BusinessUnitId = unit, EmployeeId = employee.Id, Amount = request.Amount, AdvanceAppliedAmount = request.ApplyAdvanceAmount, PaidAt = Utc(request.PaidAt), Description = Text(request.Description, $"Thanh toán công giáo viên {employee.FullName}"), IdempotencyKey = Key(request.IdempotencyKey) };
+        if (costs is null) return Result<TeacherCostWorkspaceDto>.Failure("Chưa có dữ liệu công giảng dạy cho giáo viên này.");
+
         var factsQuery = db.CscaTeacherCostSnapshots
             .Where(x => x.CompanyId == company.Value && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent && x.EmployeeId == employee.Id);
         if (currentUser?.BusinessUnitId is { } snapshotUnit)
             factsQuery = factsQuery.Where(x => x.BusinessUnitId == snapshotUnit || x.BusinessUnitId == null);
         var facts = (await factsQuery.OrderBy(x => x.StartTime).ThenBy(x => x.Id).ToListAsync(ct))
             .Where(x => !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase) && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        var effectiveBonus = request.BonusAmount ?? costs.BonusAmount;
+        var effectiveDeduction = request.DeductionAmount ?? costs.DeductionAmount;
+        if (facts.Count > 0 && (request.BonusAmount.HasValue || request.DeductionAmount.HasValue))
+        {
+            foreach (var fact in facts)
+            {
+                fact.BonusAmount = effectiveBonus;
+                fact.DeductionAmount = effectiveDeduction;
+                fact.SourceUpdatedAt = DateTime.UtcNow;
+                fact.LocalSettlementVersion++;
+            }
+        }
+
+        var adjustedNetEarned = Math.Max(0m, costs.GrossEarnedAmount + effectiveBonus - effectiveDeduction);
+        var settledBeforeTransfer = Math.Min(adjustedNetEarned, costs.SettledAmount);
+        var effectiveUnpaidEarned = Math.Max(0m, adjustedNetEarned - settledBeforeTransfer);
+        if (request.Amount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tiền thanh toán vượt số tiền mặt còn phải trả sau khi trừ ứng.");
+        var advances = await Scope(db.TeacherAdvances, company.Value).Where(x => x.EmployeeId == employee.Id && x.Status == "Open").OrderBy(x => x.IssuedAt).ThenBy(x => x.Id).ToListAsync(ct);
+        if (request.ApplyAdvanceAmount > costs.RemainingAdvance) return Result<TeacherCostWorkspaceDto>.Failure("Phần trừ ứng vượt số ứng còn lại sau khi tự động cấn công đã dạy.");
+        if (request.Amount + request.ApplyAdvanceAmount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tổng tiền và phần trừ ứng vượt công giáo viên còn phải trả.");
+
+        var toApply = request.ApplyAdvanceAmount;
+        foreach (var advance in advances) { var applied = Math.Min(toApply, advance.Amount - advance.ReturnedAmount - advance.AppliedAmount); advance.AppliedAmount += applied; toApply -= applied; advance.Status = advance.Amount == advance.ReturnedAmount + advance.AppliedAmount ? "Settled" : "Open"; }
+
+        var paidAtUtc = Utc(request.PaidAt);
+        var remainingAfterThis = Math.Max(0m, effectiveUnpaidEarned - request.Amount - request.ApplyAdvanceAmount);
+        var settlementStatusAfter = remainingAfterThis == 0m ? "paid" : "partial";
+        var paymentMethod = !string.IsNullOrWhiteSpace(request.PaymentMethod)
+            ? request.PaymentMethod.Trim()
+            : (request.Amount == 0m && request.ApplyAdvanceAmount > 0m ? "AdvanceOffset" : "BankTransfer");
+        var periodLabel = !string.IsNullOrWhiteSpace(request.PeriodLabel)
+            ? request.PeriodLabel.Trim()
+            : $"T{paidAtUtc.AddHours(7):MM/yyyy}";
+        var payment = new TeacherPayment
+        {
+            CompanyId = company.Value,
+            BusinessUnitId = unit,
+            EmployeeId = employee.Id,
+            Amount = request.Amount,
+            AdvanceAppliedAmount = request.ApplyAdvanceAmount,
+            GrossEarnedSnapshot = costs.GrossEarnedAmount,
+            BonusSnapshot = effectiveBonus,
+            DeductionSnapshot = effectiveDeduction,
+            NetPayableSnapshot = adjustedNetEarned,
+            SettledBeforeThis = settledBeforeTransfer,
+            RemainingAfterThis = remainingAfterThis,
+            SettlementStatusAfter = settlementStatusAfter,
+            PeriodLabel = periodLabel,
+            PaymentMethod = paymentMethod,
+            BankNameSnapshot = employee.BankName,
+            BankAccountNumberSnapshot = employee.BankAccountNumber,
+            BankAccountHolderSnapshot = employee.BankAccountHolder,
+            TransferReference = string.IsNullOrWhiteSpace(request.TransferReference) ? null : request.TransferReference.Trim(),
+            PaidAt = paidAtUtc,
+            Description = Text(request.Description, $"Thanh toán lương giáo viên {employee.FullName}"),
+            IdempotencyKey = Key(request.IdempotencyKey),
+            LmsSyncStatus = costs.TeacherLmsId is > 0 ? "Pending" : "NotLinked",
+            CreatedBy = currentUser?.Username ?? "System"
+        };
+        payment.ReceiptCode = $"CL-{paidAtUtc.AddHours(7):yyyyMMdd}-{payment.Id.ToString("N")[..6].ToUpperInvariant()}";
 
         // Guard against double-paying snapshots already included in an Approved/Paid/Published payroll period.
         if (facts.Count > 0)
@@ -365,7 +488,18 @@ public sealed partial class FinanceWorkspaceService(
                 fact.PaymentStatus = "paid";
                 fact.PaidAt = payment.PaidAt;
             }
+            else if (alreadySettled + allocated > 0 && remainingAfterThis > 0)
+            {
+                fact.PaymentStatus = "partial";
+            }
             toAllocate -= allocated;
+        }
+        if (remainingAfterThis > 0m)
+        {
+            foreach (var unpaidFact in facts.Where(x => x.IsCompleted && !IsSourcePaid(x.PaymentStatus, x.PaidAt)))
+            {
+                unpaidFact.PaymentStatus = "partial";
+            }
         }
         // Bonus/penalty adjustments belong to the teacher settlement rather than
         // a specific lesson, so only the teaching-cost portion receives session allocations.
@@ -374,31 +508,8 @@ public sealed partial class FinanceWorkspaceService(
         await db.SaveChangesAsync(ct);
 
         var updatedWorkspace = await Teacher(company.Value, employee.Id, ct);
-        if (lmsClient is not null && updatedWorkspace.UnpaidEarned == 0 && updatedWorkspace.TeacherLmsId is { } teacherLmsId && teacherLmsId > 0)
-        {
-            try
-            {
-                var correlationId = Guid.NewGuid().ToString("N");
-                var latestPeriod = facts.Count > 0 ? $"{facts.Max(f => f.StartTime):yyyy-MM}" : "all";
-                await lmsClient.UpdateTeacherSettlementAsync(
-                    new LmsTeacherSettlementUpdate(
-                        teacherLmsId,
-                        updatedWorkspace.BonusAmount,
-                        updatedWorkspace.DeductionAmount,
-                        "paid",
-                        payment.Description,
-                        payment.PaidAt,
-                        latestPeriod),
-                    new LmsOutboundRequestContext($"finance-pay:{payment.Id:N}", correlationId),
-                    ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Local finance transaction is already committed; LMS status can be re-synced later.
-                System.Diagnostics.Debug.WriteLine($"Unable to push teacher payment status to LMS: {ex.Message}");
-            }
-        }
-
+        await TryPushPaymentSettlementToLmsAsync(payment, updatedWorkspace, ct);
+        updatedWorkspace = await Teacher(company.Value, employee.Id, ct);
         return Result<TeacherCostWorkspaceDto>.Success(updatedWorkspace);
     }
 

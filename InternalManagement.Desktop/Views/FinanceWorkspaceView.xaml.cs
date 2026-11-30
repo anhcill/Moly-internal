@@ -23,9 +23,9 @@ public partial class FinanceWorkspaceView : UserControl
     public FinanceWorkspaceView()
     {
         InitializeComponent();
-        ForecastFromMonthPicker.SelectedDate = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1);
-        ForecastHorizonCombo.ItemsSource = new[] { 3, 6, 9, 12, 24 };
-        ForecastHorizonCombo.SelectedItem = 6;
+        InitializePeriodPreferences();
+        if (OpeningCashBox is not null)
+            PromptDialog.AttachCurrencyFormatting(OpeningCashBox);
         ThemeService.Instance.ThemeChanged += OnThemeChanged;
         Unloaded += (_, _) => ThemeService.Instance.ThemeChanged -= OnThemeChanged;
     }
@@ -101,31 +101,31 @@ public partial class FinanceWorkspaceView : UserControl
         TeacherAdvanceOpenMetric.Text = $"Ứng còn dư: {report.TotalTeacherAdvancesOpen:N0} đ";
 
         // Teacher payroll summary bar
-        TeacherTotalEarnedText.Text = $"{report.TotalTeacherEarned:N0} đ";
-        TeacherTotalAdvanceText.Text = $"{report.TotalTeacherAdvancesOpen:N0} đ";
-        TeacherTotalSettledText.Text = $"{report.TotalTeacherSettled:N0} đ";
-        TeacherTotalUnpaidText.Text = $"{report.TeacherPayable:N0} đ";
+        TeacherTotalEarnedText.Text = string.Format(Vi, "{0:N0} đ", report.TotalTeacherEarned);
+        TeacherTotalAdvanceText.Text = string.Format(Vi, "{0:N0} đ", report.TotalTeacherAdvancesOpen);
+        TeacherTotalSettledText.Text = string.Format(Vi, "{0:N0} đ", report.TotalTeacherSettled);
+        TeacherTotalUnpaidText.Text = string.Format(Vi, "{0:N0} đ", report.TeacherPayable);
+
+        var periodEarnedTotal = report.TeacherCosts.Sum(x => x.PeriodEarnedAmount);
+        var advancesIssuedTotal = report.TeacherCosts.Sum(x => x.AdvancesIssued);
+        var unpaidTeacherCount = report.TeacherCosts.Count(x => x.UnpaidEarned > 0);
+        if (TeacherPeriodEarnedHintText is not null)
+            TeacherPeriodEarnedHintText.Text = string.Format(Vi, "Trong T{0:MM/yyyy}: {1:N0} đ", FromMonth, periodEarnedTotal);
+        if (TeacherAdvancesIssuedHintText is not null)
+            TeacherAdvancesIssuedHintText.Text = string.Format(Vi, "Tổng đã ứng: {0:N0} đ", advancesIssuedTotal);
+        if (TeacherUnpaidCountHintText is not null)
+            TeacherUnpaidCountHintText.Text = unpaidTeacherCount > 0
+                ? $"{unpaidTeacherCount} GV còn cần chuyển lương"
+                : "Đã thanh toán hết lương phát sinh";
 
         MonthlyRowsGrid.ItemsSource = report.Months;
         PlanItemsGrid.ItemsSource = report.PlannedMovements;
         ApplyTeacherFilter();
+        ApplyMolyDetailFilter();
+        ApplyPayoutHistoryFilter();
         ApplyReceivablesFilter();
         ApplyLedgerFilter();
         DrawAllCharts();
-    }
-
-    private void ApplyTeacherFilter()
-    {
-        if (_report is null || TeacherCostsGrid is null) return;
-        var q = TeacherSearchBox?.Text?.Trim() ?? string.Empty;
-        if (TeacherSearchPlaceholder is not null)
-            TeacherSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
-
-        IEnumerable<ApiClient.FinanceTeacherCostItem> items = _report.TeacherCosts;
-        if (!string.IsNullOrWhiteSpace(q))
-            items = items.Where(x => x.TeacherName.Contains(q, StringComparison.OrdinalIgnoreCase));
-
-        TeacherCostsGrid.ItemsSource = items.OrderByDescending(x => x.UnpaidEarned).ThenBy(x => x.TeacherName).ToList();
     }
 
     private void ApplyReceivablesFilter()
@@ -198,9 +198,7 @@ public partial class FinanceWorkspaceView : UserControl
 
     private static decimal Number(string? text, string label, decimal min, decimal max)
     {
-        if ((!decimal.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out var value)
-             && !decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
-            || value < min || value > max)
+        if (!PromptDialog.TryParseVnd(text, min, max, out var value))
         {
             throw new InvalidOperationException($"{label} phải là số từ {min:N0} đến {max:N0}.");
         }
@@ -324,7 +322,14 @@ public partial class FinanceWorkspaceView : UserControl
         }
         try
         {
-            var html = FinanceReportExporter.BuildTeacherStatementHtml(row, _report?.AsOf);
+            var sessions = GetTeacherAllSessions(row);
+            var (periodStart, periodEnd) = GetStatementPeriodRange();
+            var html = FinanceReportExporter.BuildTeacherStatementHtml(
+                row,
+                _report?.AsOf,
+                sessions,
+                periodStart,
+                periodEnd);
             await FinanceReportExporter.SaveAndOpenHtmlReportAsync($"phieu-luong-{row.TeacherName}", html);
         }
         catch (Exception ex) { ShowError(ex.Message); }
@@ -543,53 +548,113 @@ public partial class FinanceWorkspaceView : UserControl
         if (advances.Count == 0) { ShowError("Không có khoản ứng còn dư để hoàn."); return; }
         var selected = advances[0];
         var choices = advances.Select(x => new PromptOption(x.Id.ToString(), $"{x.IssuedAt:dd/MM/yyyy} · dư {x.RemainingAmount:N0} đ · {x.Description}")).ToArray();
-        if (!CashPrompt($"Hoàn ứng · {row.TeacherName}", selected.RemainingAmount, decimal.MaxValue, out var amount, out var date, out var notes, new[] { new PromptField("advance", "Khoản ứng", selected.Id.ToString(), Options: choices) }, values => selected = advances.First(x => x.Id.ToString() == values["advance"]))) return;
-        if (amount > selected.RemainingAmount) { ShowError("Số tiền hoàn vượt dư của khoản ứng đã chọn."); return; }
-        await ExecuteAsync(Fingerprint("return", selected.Id, amount, date, notes), key => _apiClient!.ReturnTeacherAdvanceAsync(selected.Id, amount, BusinessUtc(date), notes, key));
+        var advanceFields = new[]
+        {
+            new PromptField("advance", "Khoản ứng", selected.Id.ToString(), Options: choices),
+            new PromptField(
+                "amount",
+                "Số tiền hoàn ứng (VNĐ)",
+                selected.RemainingAmount.ToString(CultureInfo.InvariantCulture),
+                ValueDependOnKey: "advance",
+                ValueFactory: selectedId =>
+                {
+                    var match = advances.FirstOrDefault(x => x.Id.ToString() == selectedId) ?? advances[0];
+                    return match.RemainingAmount.ToString(CultureInfo.InvariantCulture);
+                }),
+            new PromptField("date", "Ngày hoàn ứng", DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Kind: PromptFieldKind.Date),
+            new PromptField("notes", "Diễn giải", "Hoàn ứng giáo viên", IsRequired: false)
+        };
+        if (!PromptDialog.TryShow(DialogOwner, $"Hoàn ứng · {row.TeacherName}", advanceFields, out var values)) return;
+        try
+        {
+            selected = advances.First(x => x.Id.ToString() == values["advance"]);
+            var amount = Number(values["amount"], "Số tiền hoàn ứng", 1, selected.RemainingAmount);
+            if (!DateTime.TryParseExact(values["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                throw new InvalidOperationException("Ngày hoàn ứng không hợp lệ.");
+            if (date.Date > DateTime.Today)
+                throw new InvalidOperationException("Giao dịch thực tế không dùng ngày tương lai.");
+            var notes = values["notes"];
+            await ExecuteAsync(Fingerprint("return", selected.Id, amount, date, notes), key => _apiClient!.ReturnTeacherAdvanceAsync(selected.Id, amount, BusinessUtc(date), notes, key));
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
     }
 
     private async void PayTeacher_Click(object sender, RoutedEventArgs e)
     {
         var row = SelectedTeacher(); if (row is null) return;
-        if (row.UnpaidEarned <= 0)
+        if (row.UnpaidEarned <= 0 && row.RemainingAdvance <= 0)
         {
-            ShowError("Giáo viên này không còn số tiền phải chuyển sau khi cấn trừ ứng.");
+            ShowError("Giáo viên này đã thanh toán sạch công nợ. Nếu cần thưởng thêm, hãy bấm 'Thưởng / Khấu trừ' trước.");
             return;
         }
 
-        var fields = new List<PromptField>
-        {
-            new("amount", $"Tiền mặt chuyển trả (tối đa {row.UnpaidEarned:N0} đ)", row.UnpaidEarned.ToString(CultureInfo.InvariantCulture)),
-            new("date", "Ngày chuyển lương", DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Kind: PromptFieldKind.Date),
-            new("notes", "Diễn giải chuyển khoản", $"Thanh toán lương {row.TeacherName}", IsRequired: false)
-        };
-        if (row.RemainingAdvance > 0)
-        {
-            fields.Insert(1, new PromptField("applyAdvance", $"Cấn trừ thêm từ ứng dư (tối đa {Math.Min(row.RemainingAdvance, row.UnpaidEarned):N0} đ)", "0", IsRequired: false));
-        }
+        if (!TeacherPayoutDialog.TryShow(DialogOwner, row, FromMonth, out var draft))
+            return;
 
-        if (!PromptDialog.TryShow(DialogOwner, $"Chuyển lương · {row.TeacherName}", fields, out var values)) return;
+        if (_working || _apiClient is null) return;
+        _working = true;
+        WorkspaceTabs.IsEnabled = false;
         try
         {
-            var cashAmount = Number(values["amount"], "Tiền mặt chuyển trả", 0, row.UnpaidEarned);
-            var applyAdvance = values.TryGetValue("applyAdvance", out var rawApply) && !string.IsNullOrWhiteSpace(rawApply)
-                ? Number(rawApply, "Tiền cấn trừ ứng", 0, Math.Min(row.RemainingAdvance, row.UnpaidEarned))
-                : 0m;
-            if (cashAmount + applyAdvance <= 0)
-                throw new InvalidOperationException("Tổng tiền chuyển và cấn ứng phải lớn hơn 0.");
-            if (cashAmount + applyAdvance > row.UnpaidEarned)
-                throw new InvalidOperationException($"Tổng tiền chuyển + cấn ứng không được vượt {row.UnpaidEarned:N0} đ.");
-            if (!DateTime.TryParseExact(values["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-                throw new InvalidOperationException("Ngày chuyển lương không hợp lệ.");
-            if (date.Date > DateTime.Today)
-                throw new InvalidOperationException("Ngày chuyển lương không dùng ngày tương lai.");
+            var idempotencyKey = $"pay-{row.EmployeeId:N}-{draft.PaidDate:yyyyMMdd}-{draft.CashAmount:0}-{draft.ApplyAdvanceAmount:0}-{Guid.NewGuid().ToString("N")[..8]}";
+            var updatedTeacher = await _apiClient.PayTeacherAsync(
+                employeeId: row.EmployeeId,
+                amount: draft.CashAmount,
+                occurredAt: BusinessUtc(draft.PaidDate),
+                notes: draft.Notes,
+                idempotencyKey: idempotencyKey,
+                applyAdvanceAmount: draft.ApplyAdvanceAmount,
+                paymentMethod: draft.PaymentMethod,
+                transferReference: draft.TransferReference,
+                periodLabel: draft.PeriodLabel,
+                bonusAmount: draft.BonusAmount != row.BonusAmount ? draft.BonusAmount : null,
+                deductionAmount: draft.DeductionAmount != row.DeductionAmount ? draft.DeductionAmount : null);
 
-            var notes = values["notes"];
-            await ExecuteAsync(
-                Fingerprint($"payment-{applyAdvance}", row.EmployeeId, cashAmount, date, notes),
-                key => _apiClient!.PayTeacherAsync(row.EmployeeId, cashAmount, BusinessUtc(date), notes, key, applyAdvance));
+            string? proofWarning = null;
+            var createdPaymentId = updatedTeacher?.LatestPaymentId;
+            if (!string.IsNullOrWhiteSpace(draft.ProofFilePath) && createdPaymentId.HasValue)
+            {
+                try
+                {
+                    await _apiClient.UploadTeacherPaymentProofAsync(createdPaymentId.Value, draft.ProofFilePath);
+                }
+                catch (Exception proofEx)
+                {
+                    proofWarning = $"Giao dịch chuyển lương đã hạch toán & đồng bộ thành công, nhưng chưa tải được ảnh bill lên Cloudinary:\n{proofEx.Message}\n\nBạn có thể tải bổ sung ảnh bill bất cứ lúc nào tại tab 'Lịch sử chuyển lương'.";
+                }
+            }
+
+            await LoadAsync(_apiClient);
+            FinancialDataChanged?.Invoke(this, new RoutedEventArgs());
+
+            if (!string.IsNullOrWhiteSpace(proofWarning))
+            {
+                MessageBox.Show(DialogOwner, proofWarning, "Đã chuyển lương · Chờ ảnh bill", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else
+            {
+                var statusMsg = (updatedTeacher?.UnpaidEarned ?? 0m) == 0m
+                    ? "Đã thanh toán sạch công nợ và đồng bộ sang Website CSCA Course."
+                    : $"Đã ghi nhận thanh toán một phần (còn nợ {updatedTeacher!.UnpaidEarned:N0} đ) và đồng bộ sang Website CSCA Course.";
+                MessageBox.Show(DialogOwner, statusMsg, "Chuyển lương thành công", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+
+            if (draft.OpenPayslipAfterSave && createdPaymentId.HasValue)
+            {
+                var historyItem = _report?.TeacherPaymentHistories.FirstOrDefault(x => x.Id == createdPaymentId.Value);
+                if (historyItem is not null)
+                    OpenPayoutVoucherPreview(historyItem);
+            }
         }
         catch (Exception ex) { ShowError(ex.Message); }
+        finally { _working = false; WorkspaceTabs.IsEnabled = true; }
+    }
+
+    private async void EditTeacherSettlement_Click(object sender, RoutedEventArgs e)
+    {
+        var row = SelectedTeacher();
+        if (row is null) return;
+        await OpenEditTeacherSettlementDialogAsync(row);
     }
 
     private async void SyncMolyCoursePayroll_Click(object sender, RoutedEventArgs e)
@@ -617,27 +682,34 @@ public partial class FinanceWorkspaceView : UserControl
             $"Đã quyết toán/cấn ứng: {row.SettledAmount:N0} đ\n" +
             $"Ứng còn dư: {row.RemainingAdvance:N0} đ\n" +
             $"Còn phải chuyển: {row.UnpaidEarned:N0} đ\n" +
-            $"Trạng thái LMS: {row.PaymentStatusLabel}";
+            $"Trạng thái LMS: {row.DisplayStatusLabel}";
         if (!_canManage)
         {
             MessageBox.Show(DialogOwner, detail, "Chi tiết lương giáo viên", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        if (MessageBox.Show(DialogOwner, detail + "\n\nSửa thưởng / khấu trừ / trạng thái trên MolyCourse?", "Chi tiết lương giáo viên", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(DialogOwner, detail + "\n\nSửa thưởng / khấu trừ / trạng thái quyết toán và đồng bộ sang CSCA Course?", "Chi tiết lương giáo viên", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes) return;
+        await OpenEditTeacherSettlementDialogAsync(row);
+    }
 
+    private async Task OpenEditTeacherSettlementDialogAsync(ApiClient.FinanceTeacherCostItem row)
+    {
         var statuses = new[]
         {
             new PromptOption("pending", "Chờ thanh toán"),
             new PromptOption("processing", "Đang xử lý"),
+            new PromptOption("partial", "Thanh toán 1 phần"),
             new PromptOption("paid", "Đã thanh toán"),
             new PromptOption("hold", "Tạm giữ")
         };
+        var currentStatus = row.PaymentStatus.ToLowerInvariant();
+        if (!statuses.Any(s => s.Value == currentStatus)) currentStatus = "pending";
         var fields = new[]
         {
-            new PromptField("bonusAmount", "Tiền thưởng", row.BonusAmount.ToString(CultureInfo.InvariantCulture)),
-            new PromptField("deductionAmount", "Tiền khấu trừ", row.DeductionAmount.ToString(CultureInfo.InvariantCulture)),
-            new PromptField("paymentStatus", "Trạng thái LMS", row.PaymentStatus.ToLowerInvariant(), Options: statuses),
-            new PromptField("notes", "Ghi chú quyết toán", IsRequired: false, IsMultiline: true)
+            new PromptField("bonusAmount", "Tiền thưởng (VNĐ · 000.000)", row.BonusAmount.ToString(CultureInfo.InvariantCulture)),
+            new PromptField("deductionAmount", "Tiền khấu trừ (VNĐ · 000.000)", row.DeductionAmount.ToString(CultureInfo.InvariantCulture)),
+            new PromptField("paymentStatus", "Trạng thái LMS", currentStatus, Options: statuses),
+            new PromptField("notes", "Ghi chú quyết toán", row.PaymentNotes ?? string.Empty, IsRequired: false, IsMultiline: true)
         };
         if (!PromptDialog.TryShow(DialogOwner, $"Sửa quyết toán · {row.TeacherName}", fields, out var values)) return;
         try

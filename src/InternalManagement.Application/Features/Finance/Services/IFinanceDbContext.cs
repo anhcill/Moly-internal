@@ -38,6 +38,7 @@ public interface IFinanceDbContext
     DbSet<TeacherAdvanceReturn> TeacherAdvanceReturns { get; }
     DbSet<TeacherPayment> TeacherPayments { get; }
     DbSet<TeacherPaymentAllocation> TeacherPaymentAllocations { get; }
+    DbSet<Document> Documents { get; }
     DbSet<StudentReceivable> StudentReceivables { get; }
     DbSet<StudentReceipt> StudentReceipts { get; }
     DbSet<StudentRefund> StudentRefunds { get; }

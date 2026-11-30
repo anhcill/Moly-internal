@@ -305,11 +305,7 @@ public partial class CashAccountsAndAuditView : UserControl
 
     private static decimal ParseDecimal(string? text, string label, decimal min, decimal max)
     {
-        var cleaned = text?.Trim() ?? string.Empty;
-        if ((!decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.CurrentCulture, out var value)
-             && !decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.GetCultureInfo("vi-VN"), out value)
-             && !decimal.TryParse(cleaned, NumberStyles.Number, CultureInfo.InvariantCulture, out value))
-            || value < min || value > max)
+        if (!PromptDialog.TryParseVnd(text, min, max, out var value))
         {
             throw new InvalidOperationException($"{label} phải là số hợp lệ.");
         }

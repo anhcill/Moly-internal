@@ -41,7 +41,18 @@ public sealed record CscaTeacherCostSnapshotDto(
     string PaymentStatus,
     DateTime? PaidAt,
     DateTime? SourceUpdatedAt,
-    DateTime SyncedAt);
+    DateTime SyncedAt,
+    int? ActualDurationMinutes = null,
+    bool? AttendanceRequired = null,
+    DateTime? CheckInAt = null,
+    string? CheckInStatus = null,
+    int? LateMinutes = null,
+    DateTime? CheckOutAt = null,
+    string? CheckOutStatus = null,
+    int? EarlyLeaveMinutes = null,
+    bool? PayrollEligible = null,
+    string? AdminOverrideStatus = null,
+    string? AdminOverrideNote = null);
 
 public sealed record CscaTeacherCostSummaryDto(
     int ItemCount,

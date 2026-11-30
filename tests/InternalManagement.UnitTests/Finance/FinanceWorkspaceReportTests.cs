@@ -144,6 +144,57 @@ public sealed class FinanceWorkspaceReportTests
         teacher.UnpaidEarned.Should().Be(0);
     }
 
+    [Fact]
+    public async Task WorkspaceReport_IncludesMolySessionDetailsAttendanceAndSelectedPeriodStats()
+    {
+        await using var db = CreateDb();
+        var company = Guid.NewGuid();
+        var employee = new Employee
+        {
+            CompanyId = company,
+            EmployeeCode = "GV-100",
+            FullName = "Cô Hà Chi",
+            BankName = "Techcombank",
+            BankAccountNumber = "1900112233",
+            BankAccountHolder = "HOANG HA CHI"
+        };
+        var octSession = Snapshot(company, employee.Id, "oct-1", new DateTime(2026, 10, 12, 12, 0, 0, DateTimeKind.Utc), 1_500_000m, 1_500_000m, true);
+        octSession.CheckInAt = new DateTime(2026, 10, 12, 11, 55, 0, DateTimeKind.Utc);
+        octSession.CheckInStatus = "on_time";
+        octSession.PayrollEligible = true;
+        var novSession = Snapshot(company, employee.Id, "nov-1", new DateTime(2026, 11, 5, 12, 0, 0, DateTimeKind.Utc), 2_000_000m, 2_000_000m, true);
+
+        db.AddRange(
+            employee,
+            octSession,
+            novSession,
+            new TeacherPayment
+            {
+                CompanyId = company,
+                EmployeeId = employee.Id,
+                Amount = 1_500_000m,
+                AdvanceAppliedAmount = 0m,
+                PaidAt = new DateTime(2026, 10, 30, 8, 0, 0, DateTimeKind.Utc),
+                Description = "Thanh toán tháng 10"
+            });
+        await db.SaveChangesAsync();
+
+        var report = (await Service(db, company).GetWorkspaceAsync(new DateTime(2026, 10, 1), 3, 100, 1, 0, default)).Value!;
+
+        var teacher = report.TeacherCosts.Should().ContainSingle().Subject;
+        teacher.EmployeeCode.Should().Be("GV-100");
+        teacher.BankName.Should().Be("Techcombank");
+        teacher.BankAccountNumber.Should().Be("1900112233");
+        teacher.PeriodEarnedAmount.Should().Be(1_500_000m);
+        teacher.PeriodCompletedSessionCount.Should().Be(1);
+        teacher.Payments.Should().ContainSingle(p => p.Description == "Thanh toán tháng 10");
+
+        report.TeacherSessionDetails.Should().HaveCount(2);
+        var octDetail = report.TeacherSessionDetails.Single(s => s.SessionSourceId == "oct-1");
+        octDetail.CheckInStatus.Should().Be("on_time");
+        octDetail.PayrollEligible.Should().BeTrue();
+    }
+
     private static CscaTeacherCostSnapshot Snapshot(Guid company, Guid? employee, string key, DateTime date, decimal accrued, decimal projected, bool completed) => new()
     {
         CompanyId = company, EmployeeId = employee, SourceKey = key, TeacherLmsId = 5,

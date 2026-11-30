@@ -45,13 +45,26 @@ public sealed class CscaCourseLmsPayrollClientTests
                       "isCompleted": true,
                       "durationHours": 2,
                       "effectiveHourlyRate": 200000,
+                      "teacherHourlyRate": 200000,
+                      "classHourlyRateOverride": null,
                       "accruedAmount": 400000,
                       "projectedAmount": 400000,
                       "bonusAmount": 50000,
                       "deductionAmount": 0,
                       "paymentStatus": "pending",
                       "paidAt": null,
-                      "sourceUpdatedAt": "2026-10-02T01:00:00Z"
+                      "sourceUpdatedAt": "2026-10-02T01:00:00Z",
+                      "actualDurationMinutes": 115,
+                      "attendance": {
+                        "required": true,
+                        "checkInAt": "2026-10-01T01:05:00Z",
+                        "checkInStatus": "late",
+                        "lateMinutes": 5,
+                        "checkOutAt": "2026-10-01T03:00:00Z",
+                        "checkOutStatus": "completed",
+                        "earlyLeaveMinutes": 0,
+                        "payrollEligible": true
+                      }
                     }]
                   }
                 }
@@ -78,6 +91,13 @@ public sealed class CscaCourseLmsPayrollClientTests
         result.SourceSystem.Should().Be("CSCA_COURSE");
         result.Items.Should().ContainSingle();
         result.Items[0].AccruedAmount.Should().Be(400000);
+        result.Items[0].TeacherHourlyRate.Should().Be(200000m);
+        result.Items[0].ClassHourlyRateOverride.Should().BeNull();
+        result.Items[0].ActualDurationMinutes.Should().Be(115);
+        result.Items[0].Attendance.Should().NotBeNull();
+        result.Items[0].Attendance!.CheckInStatus.Should().Be("late");
+        result.Items[0].Attendance!.LateMinutes.Should().Be(5);
+        result.Items[0].Attendance!.PayrollEligible.Should().BeTrue();
         captured.Should().NotBeNull();
         captured!.RequestUri!.AbsolutePath.Should().Be("/api/integrations/v1/payroll/teacher-costs/query");
         captured.Headers.Should().ContainKey("X-Signature");

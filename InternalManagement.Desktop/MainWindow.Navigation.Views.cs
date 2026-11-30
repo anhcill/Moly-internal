@@ -49,8 +49,8 @@ public partial class MainWindow
         HideAllViews();
         MainContentScrollViewer?.ScrollToTop();
         QuickSyncButton.Content = sender == NavLms
-            ? "↻ Đồng bộ khóa đã chọn"
-            : "↻ Nhập khóa học từ Website";
+            ? "↻ Đồng bộ khóa"
+            : "↻ Đồng bộ Web";
 
         if (sender == NavDashboard)
         {

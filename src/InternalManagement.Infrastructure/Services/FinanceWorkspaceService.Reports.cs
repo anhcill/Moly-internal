@@ -36,7 +36,7 @@ public sealed partial class FinanceWorkspaceService
                 && x.PlannedDate < end)
             .OrderBy(x => x.PlannedDate).ToListAsync(ct);
         var students = await GetReceivablesForCompany(company.Value, ct);
-        var teachers = await GetTeacherCostsForCompany(company.Value, ct);
+        var teachers = await GetTeacherCostsForCompany(company.Value, ct, start, start.AddMonths(1));
         var snapshots = await db.CscaTeacherCostSnapshots.AsNoTracking()
             .Where(x => x.CompanyId == company.Value && (!unit.HasValue || x.BusinessUnitId == unit || x.BusinessUnitId == null)
                 && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent)
@@ -130,6 +130,50 @@ public sealed partial class FinanceWorkspaceService
             warnings.Add("Có tháng thiếu tiền theo kịch bản. Kiểm tra lịch thu nợ, lịch trả giáo viên và kế hoạch chi.");
         var unmappedPayable = snapshots.Where(x => !x.EmployeeId.HasValue && !IsSettledLmsSession(x.PaymentStatus)
             && !IsCancelledSession(x.Status)).Sum(x => x.AccruedAmount);
+        var sessionDetails = snapshots
+            .Where(x => !IsCancelledSession(x.Status))
+            .OrderByDescending(x => x.StartTime)
+            .ThenBy(x => x.TeacherName)
+            .Select(x => new FinanceMolyTeacherSessionDto(
+                x.Id,
+                x.EmployeeId,
+                x.TeacherLmsId,
+                x.TeacherName,
+                x.TeacherUsername,
+                x.CourseTitle,
+                x.ClassSourceId,
+                x.ClassLmsId,
+                x.ClassTitle,
+                x.TeachingRole,
+                x.SessionSourceId,
+                x.SessionLmsId,
+                x.SessionTitle,
+                x.StartTime,
+                x.EndTime,
+                x.Status,
+                x.IsCompleted,
+                x.DurationHours,
+                x.EffectiveHourlyRate,
+                x.AccruedAmount,
+                x.ProjectedAmount,
+                x.BonusAmount,
+                x.DeductionAmount,
+                x.PaymentStatus,
+                x.PaidAt,
+                x.SyncedAt,
+                x.ActualDurationMinutes,
+                x.AttendanceRequired,
+                x.CheckInAt,
+                x.CheckInStatus,
+                x.LateMinutes,
+                x.CheckOutAt,
+                x.CheckOutStatus,
+                x.EarlyLeaveMinutes,
+                x.PayrollEligible,
+                x.AdminOverrideStatus,
+                x.AdminOverrideNote))
+            .ToList();
+        var payoutHistories = await BuildPayoutHistoryItemsAsync(company.Value, teachers, ct);
         return Result<FinanceWorkspaceReportDto>.Success(new(start, end, cash,
             students.Sum(x => x.OutstandingAmount), teachers.Sum(x => x.UnpaidEarned) + unmappedPayable,
             balance, rows, students, teachers, plans.Select(ToDto).ToList(),
@@ -139,7 +183,11 @@ public sealed partial class FinanceWorkspaceService
                     x.TransactionType == TransactionType.Expense ? x.Amount : 0,
                     x.Description, x.ReferenceType, x.ReferenceId)).ToList())
         {
-            AsOf = now, Warnings = warnings, CurrentCashIsReconciled = false
+            AsOf = now,
+            Warnings = warnings,
+            CurrentCashIsReconciled = false,
+            TeacherSessionDetails = sessionDetails,
+            TeacherPaymentHistories = payoutHistories
         });
 
         void AddTeacherCash(DateTime date, decimal liability, ref decimal advanceCredit, bool estimated = false)

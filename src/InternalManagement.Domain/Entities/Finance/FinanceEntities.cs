@@ -140,6 +140,26 @@ public class TeacherPayment : BaseEntity, IAuditableEntity, ITenantScoped
     public Guid EmployeeId { get; set; }
     public decimal Amount { get; set; }
     public decimal AdvanceAppliedAmount { get; set; }
+    public decimal GrossEarnedSnapshot { get; set; }
+    public decimal BonusSnapshot { get; set; }
+    public decimal DeductionSnapshot { get; set; }
+    public decimal NetPayableSnapshot { get; set; }
+    public decimal SettledBeforeThis { get; set; }
+    public decimal RemainingAfterThis { get; set; }
+    public string SettlementStatusAfter { get; set; } = "paid";
+    public string PeriodLabel { get; set; } = string.Empty;
+    public string PaymentMethod { get; set; } = "BankTransfer";
+    public string? BankNameSnapshot { get; set; }
+    public string? BankAccountNumberSnapshot { get; set; }
+    public string? BankAccountHolderSnapshot { get; set; }
+    public string? TransferReference { get; set; }
+    public string? ReceiptCode { get; set; }
+    public Guid? ProofDocumentId { get; set; }
+    public string? ProofUrl { get; set; }
+    public string? ProofFileName { get; set; }
+    public string LmsSyncStatus { get; set; } = "NotLinked";
+    public string? LmsSyncError { get; set; }
+    public DateTime? LmsSyncedAt { get; set; }
     public DateTime PaidAt { get; set; } = DateTime.UtcNow;
     public string Description { get; set; } = string.Empty;
     public string? IdempotencyKey { get; set; }

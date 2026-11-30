@@ -33,6 +33,10 @@ public sealed class CscaTeacherCostSnapshotConfiguration : IEntityTypeConfigurat
         builder.Property(x => x.BonusAmount).HasPrecision(18, 2);
         builder.Property(x => x.DeductionAmount).HasPrecision(18, 2);
         builder.Property(x => x.PaymentStatus).HasMaxLength(40).IsRequired();
+        builder.Property(x => x.CheckInStatus).HasMaxLength(40);
+        builder.Property(x => x.CheckOutStatus).HasMaxLength(40);
+        builder.Property(x => x.AdminOverrideStatus).HasMaxLength(40);
+        builder.Property(x => x.AdminOverrideNote).HasMaxLength(500);
         builder.Property(x => x.LocalSettlementVersion).IsConcurrencyToken();
         builder.Property(x => x.AccruedAmount).IsConcurrencyToken();
         builder.Property(x => x.PaymentStatus).IsConcurrencyToken();

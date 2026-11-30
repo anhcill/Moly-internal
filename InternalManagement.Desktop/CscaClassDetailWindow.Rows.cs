@@ -59,6 +59,9 @@ public partial class CscaClassDetailWindow
         public string? EmployeeCode { get; init; }
         public string RoleInClass { get; init; } = string.Empty;
         public decimal CompensationRate { get; init; }
+        public string CompensationRateDisplay => CompensationRate > 0m
+            ? string.Format(System.Globalization.CultureInfo.GetCultureInfo("vi-VN"), "{0:N0} đ/h", CompensationRate)
+            : "Theo hệ thống";
         public string CostSource => "CSCA Course/LMS";
         public string? Notes { get; init; }
 

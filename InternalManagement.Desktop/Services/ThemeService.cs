@@ -29,11 +29,14 @@ public sealed class ThemeService
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
-    private readonly string _settingsFilePath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "MOLY",
-        "InternalManagement",
-        "theme-settings.json");
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        WriteIndented = true
+    };
+
+    private readonly object _syncRoot = new();
+    private readonly string _settingsFilePath;
 
     private AppTheme _currentTheme = AppTheme.Light;
     public AppTheme CurrentTheme => _currentTheme;
@@ -53,8 +56,21 @@ public sealed class ThemeService
     private sealed record ThemeConfig(string Theme);
 
     private ThemeService()
+        : this(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MOLY",
+            "InternalManagement",
+            "theme-settings.json"))
     {
     }
+
+    private ThemeService(string settingsFilePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(settingsFilePath);
+        _settingsFilePath = settingsFilePath;
+    }
+
+    public static ThemeService CreateForTests(string settingsFilePath) => new(settingsFilePath);
 
     public void Initialize()
     {
@@ -124,7 +140,7 @@ public sealed class ThemeService
                 }
             }
 
-            merged.Add(newThemeDict);
+            merged.Insert(0, newThemeDict);
 
             // Cập nhật trực tiếp các key trong Application.Current.Resources để kích hoạt DynamicResource
             foreach (var key in newThemeDict.Keys)
@@ -185,42 +201,50 @@ public sealed class ThemeService
 
     private AppTheme LoadSavedTheme()
     {
-        try
+        lock (_syncRoot)
         {
-            if (File.Exists(_settingsFilePath))
+            try
             {
-                var json = File.ReadAllText(_settingsFilePath);
-                var config = JsonSerializer.Deserialize<ThemeConfig>(json);
-                if (config != null && Enum.TryParse<AppTheme>(config.Theme, ignoreCase: true, out var parsed))
+                if (File.Exists(_settingsFilePath))
                 {
-                    return parsed;
+                    var json = File.ReadAllText(_settingsFilePath);
+                    var config = JsonSerializer.Deserialize<ThemeConfig>(json, JsonOptions);
+                    if (config != null && Enum.TryParse<AppTheme>(config.Theme, ignoreCase: true, out var parsed))
+                    {
+                        return parsed;
+                    }
                 }
             }
-        }
-        catch
-        {
-            // Dùng mặc định nếu lỗi đọc file
-        }
+            catch
+            {
+                // Dùng mặc định nếu lỗi đọc file
+            }
 
-        return AppTheme.Light;
+            return AppTheme.Light;
+        }
     }
 
     private void SaveTheme(AppTheme theme)
     {
-        try
+        lock (_syncRoot)
         {
-            var directory = Path.GetDirectoryName(_settingsFilePath);
-            if (!string.IsNullOrWhiteSpace(directory))
+            try
             {
-                Directory.CreateDirectory(directory);
-            }
+                var directory = Path.GetDirectoryName(_settingsFilePath);
+                if (!string.IsNullOrWhiteSpace(directory))
+                {
+                    Directory.CreateDirectory(directory);
+                }
 
-            var json = JsonSerializer.Serialize(new ThemeConfig(theme.ToString()));
-            File.WriteAllText(_settingsFilePath, json);
-        }
-        catch
-        {
-            // Không làm gián đoạn ứng dụng nếu không ghi được cấu hình
+                var json = JsonSerializer.Serialize(new ThemeConfig(theme.ToString()), JsonOptions);
+                var temporaryPath = $"{_settingsFilePath}.{Environment.ProcessId}.tmp";
+                File.WriteAllText(temporaryPath, json);
+                File.Move(temporaryPath, _settingsFilePath, overwrite: true);
+            }
+            catch
+            {
+                // Không làm gián đoạn ứng dụng nếu không ghi được cấu hình
+            }
         }
     }
 }

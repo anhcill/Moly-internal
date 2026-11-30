@@ -34,13 +34,49 @@ public sealed record LmsTeacherCostItem(
     decimal DeductionAmount,
     string PaymentStatus,
     DateTime? PaidAt,
-    DateTime? SourceUpdatedAt);
+    DateTime? SourceUpdatedAt)
+{
+    public int? ActualDurationMinutes { get; init; }
+    public LmsTeacherAttendanceDetail? Attendance { get; init; }
+    public decimal? TeacherHourlyRate { get; init; }
+    public decimal? ClassHourlyRateOverride { get; init; }
+}
+
+public sealed record LmsTeacherAttendanceDetail(
+    bool Required,
+    DateTime? CheckInAt,
+    string? CheckInStatus,
+    int? LateMinutes,
+    DateTime? CheckOutAt,
+    string? CheckOutStatus,
+    int? EarlyLeaveMinutes,
+    bool PayrollEligible,
+    string? AdminOverrideStatus = null,
+    string? AdminOverrideNote = null);
 
 public sealed record LmsTeacherCostReport(
     string SourceSystem,
     DateTime CalculatedAt,
     bool IncludeProjected,
     IReadOnlyList<LmsTeacherCostItem> Items);
+
+public sealed record LmsTeacherSettlementPaymentEvent(
+    string ExternalPaymentId,
+    string Period,
+    decimal CashAmount,
+    decimal AdvanceAppliedAmount,
+    decimal TotalSettledAmount,
+    decimal BonusAmount,
+    decimal DeductionAmount,
+    decimal RemainingAfter,
+    string PaymentStatus,
+    string? PaymentMethod,
+    string? TransferReference,
+    string? ReceiptCode,
+    string? Notes,
+    string? ProofUrl,
+    string? ProofFileName,
+    DateTime PaidAt);
 
 public sealed record LmsTeacherSettlementUpdate(
     long TeacherLmsId,
@@ -49,4 +85,13 @@ public sealed record LmsTeacherSettlementUpdate(
     string PaymentStatus,
     string? Notes = null,
     DateTime? PaidAt = null,
-    string Period = "all");
+    string Period = "all",
+    decimal? PaidAmount = null,
+    decimal? AdvanceAppliedAmount = null,
+    decimal? RemainingAmount = null,
+    string? ProofUrl = null,
+    string? ProofFileName = null,
+    string? LastPaymentReference = null,
+    string? SourceSystem = "internal_management",
+    DateTime? SourceUpdatedAt = null,
+    LmsTeacherSettlementPaymentEvent? PaymentEvent = null);

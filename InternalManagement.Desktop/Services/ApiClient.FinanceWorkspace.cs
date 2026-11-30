@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.IO;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 
 namespace InternalManagement.Desktop.Services;
@@ -76,8 +78,80 @@ public sealed partial class ApiClient
     public Task<bool> ReturnTeacherAdvanceAsync(Guid advanceId, decimal amount, DateTime occurredAt, string? notes, string idempotencyKey, CancellationToken ct = default)
         => FinanceWorkspacePostAsync($"api/v1/finance/workspace/teacher-advances/{advanceId:D}/returns", new { Amount = amount, ReturnedAt = occurredAt, Description = notes, IdempotencyKey = idempotencyKey }, ct);
 
-    public Task<bool> PayTeacherAsync(Guid employeeId, decimal amount, DateTime occurredAt, string? notes, string idempotencyKey, decimal applyAdvanceAmount = 0, CancellationToken ct = default)
-        => FinanceWorkspacePostAsync("api/v1/finance/workspace/teacher-payments", new { EmployeeId = employeeId, Amount = amount, PaidAt = occurredAt, Description = notes, IdempotencyKey = idempotencyKey, ApplyAdvanceAmount = applyAdvanceAmount }, ct);
+    public async Task<FinanceTeacherCostItem?> PayTeacherAsync(
+        Guid employeeId,
+        decimal amount,
+        DateTime occurredAt,
+        string? notes,
+        string idempotencyKey,
+        decimal applyAdvanceAmount = 0,
+        string? paymentMethod = null,
+        string? transferReference = null,
+        string? periodLabel = null,
+        decimal? bonusAmount = null,
+        decimal? deductionAmount = null,
+        CancellationToken ct = default)
+    {
+        var body = new
+        {
+            EmployeeId = employeeId,
+            Amount = amount,
+            PaidAt = occurredAt,
+            Description = notes,
+            IdempotencyKey = idempotencyKey,
+            ApplyAdvanceAmount = applyAdvanceAmount,
+            PaymentMethod = paymentMethod,
+            TransferReference = transferReference,
+            PeriodLabel = periodLabel,
+            BonusAmount = bonusAmount,
+            DeductionAmount = deductionAmount
+        };
+        using var response = await SendFinanceWorkspaceAsync(HttpMethod.Post, "api/v1/finance/workspace/teacher-payments", body, ct);
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<FinanceTeacherCostItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
+    public async Task<FinanceTeacherPaymentProofItem?> UploadTeacherPaymentProofAsync(
+        Guid paymentId,
+        string filePath,
+        CancellationToken ct = default)
+    {
+        using var response = await SendWithRefreshAsync(async () =>
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"api/v1/finance/workspace/teacher-payments/{paymentId:D}/proof");
+            var cscaBusinessUnitId = CurrentSession?.User.AccessibleBusinessUnits?
+                .FirstOrDefault(unit => string.Equals(unit.Code, "CSCA", StringComparison.OrdinalIgnoreCase))?.Id;
+            if (cscaBusinessUnitId.HasValue)
+                request.Headers.Add("X-Business-Unit-ID", cscaBusinessUnitId.Value.ToString("D"));
+
+            using var form = new MultipartFormDataContent();
+            await using var fileStream = File.OpenRead(filePath);
+            using var streamContent = new StreamContent(fileStream);
+            streamContent.Headers.ContentType = new MediaTypeHeaderValue(GetContentType(filePath));
+            form.Add(streamContent, "file", Path.GetFileName(filePath));
+            request.Content = form;
+            return await _httpClient.SendAsync(request, ct);
+        }, ct);
+
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<FinanceTeacherPaymentProofItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
+    public async Task<FinanceTeacherPayoutHistoryItem?> RetryTeacherPaymentLmsSyncAsync(
+        Guid paymentId,
+        CancellationToken ct = default)
+    {
+        using var response = await SendFinanceWorkspaceAsync(
+            HttpMethod.Post,
+            $"api/v1/finance/workspace/teacher-payments/{paymentId:D}/retry-lms-sync",
+            new { },
+            ct);
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<FinanceTeacherPayoutHistoryItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
 
     public Task<bool> CreateFinancePlanAsync(DateTime plannedDate, string type, string title, decimal amount, string recurrence, string? notes, string idempotencyKey, int recurrenceCount = 1, CancellationToken ct = default)
         => FinanceWorkspacePostAsync("api/v1/finance/workspace/planned-movements", new { PlannedDate = plannedDate, TransactionType = type, Title = title, Amount = amount, Recurrence = recurrence, Notes = notes, IdempotencyKey = idempotencyKey, RecurrenceCount = recurrenceCount }, ct);

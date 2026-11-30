@@ -179,7 +179,9 @@ public sealed partial class CscaService
                 EmployeeName = st.Employee != null ? st.Employee.FullName : string.Empty,
                 EmployeeCode = st.Employee?.EmployeeCode,
                 RoleInClass = st.RoleInClass,
-                CompensationRate = st.CompensationRate,
+                CompensationRate = st.CompensationRate > 0m
+                    ? st.CompensationRate
+                    : (st.Employee?.PartTimeUnitRate ?? 0m),
                 Notes = st.Notes
             }).ToList(),
             Schedules = cls.Schedules.OrderBy(s => s.DayOfWeek).ThenBy(s => s.StartTime)

@@ -46,6 +46,24 @@ public sealed class FinanceWorkspaceController(IFinanceWorkspaceService service)
     [HasPermission(Permissions.FinanceTransactionsManage)]
     public async Task<IActionResult> PayTeacher([FromBody] PayTeacherRequest request, CancellationToken ct) => Wrap(await service.PayTeacherAsync(request, ct));
 
+    [HttpPost("teacher-payments/{id:guid}/proof")]
+    [HasPermission(Permissions.FinanceTransactionsManage)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(15 * 1024 * 1024)]
+    public async Task<IActionResult> UploadTeacherPaymentProof(Guid id, [FromForm] IFormFile? file, CancellationToken ct)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(ApiResponse<TeacherPaymentProofDto>.Fail("Hãy chọn ảnh hoặc PDF chứng từ chuyển khoản để tải lên."));
+
+        await using var stream = file.OpenReadStream();
+        return Wrap(await service.UploadTeacherPaymentProofAsync(id, stream, file.FileName, file.ContentType, file.Length, ct));
+    }
+
+    [HttpPost("teacher-payments/{id:guid}/retry-lms-sync")]
+    [HasPermission(Permissions.FinanceTransactionsManage)]
+    public async Task<IActionResult> RetryTeacherPaymentLmsSync(Guid id, CancellationToken ct)
+        => Wrap(await service.RetryTeacherPaymentLmsSyncAsync(id, ct));
+
     [HttpGet("planned-movements")]
     [HasPermission(Permissions.FinanceReportsView)]
     public async Task<IActionResult> Planned(CancellationToken ct) => Wrap(await service.GetPlannedMovementsAsync(ct));

@@ -102,6 +102,24 @@ public sealed class FinanceEntityConfigurations :
         builder.HasIndex(x => new { x.CompanyId, x.IdempotencyKey }).IsUnique().HasFilter("idempotency_key IS NOT NULL");
         builder.Property(x => x.Amount).HasPrecision(18, 2);
         builder.Property(x => x.AdvanceAppliedAmount).HasPrecision(18, 2);
+        builder.Property(x => x.GrossEarnedSnapshot).HasPrecision(18, 2);
+        builder.Property(x => x.BonusSnapshot).HasPrecision(18, 2);
+        builder.Property(x => x.DeductionSnapshot).HasPrecision(18, 2);
+        builder.Property(x => x.NetPayableSnapshot).HasPrecision(18, 2);
+        builder.Property(x => x.SettledBeforeThis).HasPrecision(18, 2);
+        builder.Property(x => x.RemainingAfterThis).HasPrecision(18, 2);
+        builder.Property(x => x.SettlementStatusAfter).HasMaxLength(30).HasDefaultValue("paid");
+        builder.Property(x => x.PeriodLabel).HasMaxLength(60).HasDefaultValue("");
+        builder.Property(x => x.PaymentMethod).HasMaxLength(40).HasDefaultValue("BankTransfer");
+        builder.Property(x => x.BankNameSnapshot).HasMaxLength(150);
+        builder.Property(x => x.BankAccountNumberSnapshot).HasMaxLength(80);
+        builder.Property(x => x.BankAccountHolderSnapshot).HasMaxLength(150);
+        builder.Property(x => x.TransferReference).HasMaxLength(120);
+        builder.Property(x => x.ReceiptCode).HasMaxLength(50);
+        builder.Property(x => x.ProofUrl).HasMaxLength(1000);
+        builder.Property(x => x.ProofFileName).HasMaxLength(300);
+        builder.Property(x => x.LmsSyncStatus).HasMaxLength(30).HasDefaultValue("NotLinked");
+        builder.Property(x => x.LmsSyncError).HasMaxLength(500);
         builder.HasOne<Employee>().WithMany().HasForeignKey(x => x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
     }
 

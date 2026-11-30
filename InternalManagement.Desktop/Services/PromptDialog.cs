@@ -29,7 +29,9 @@ public sealed record PromptField(
     string? OptionsDependOnKey = null,
     Func<string, IReadOnlyList<PromptOption>>? OptionsFactory = null,
     string? RequiredWhenKey = null,
-    string? RequiredWhenValue = null);
+    string? RequiredWhenValue = null,
+    string? ValueDependOnKey = null,
+    Func<string, string>? ValueFactory = null);
 
 public static class PromptDialog
 {
@@ -170,9 +172,9 @@ public static class PromptDialog
             {
                 var isMoney = IsMoneyField(field);
                 var initial = field.InitialValue ?? string.Empty;
-                if (isMoney && decimal.TryParse(initial, NumberStyles.Number, CultureInfo.InvariantCulture, out var initNum))
+                if (isMoney && TryParseVnd(initial, decimal.MinValue, decimal.MaxValue, out var initNum))
                 {
-                    initial = string.Format(new CultureInfo("vi-VN"), "{0:N0}", initNum);
+                    initial = string.Format(ViCulture, "{0:N0}", Math.Round(initNum, 0, MidpointRounding.AwayFromZero));
                 }
 
                 var textBox = new TextBox
@@ -189,6 +191,8 @@ public static class PromptDialog
 
                 if (isMoney && !field.IsMultiline)
                 {
+                    textBox.TextAlignment = TextAlignment.Right;
+                    textBox.ToolTip = "Định dạng tiền tệ tự động 000.000 VNĐ";
                     AttachCurrencyFormatting(textBox);
                 }
 
@@ -241,6 +245,41 @@ public static class PromptDialog
             }
 
             RefreshOptions();
+        }
+
+        foreach (var field in fields.Where(item => item.ValueFactory is not null))
+        {
+            if (controls[field.Key] is not TextBox targetTextBox ||
+                string.IsNullOrWhiteSpace(field.ValueDependOnKey) ||
+                !controls.TryGetValue(field.ValueDependOnKey, out var dependencyControl))
+            {
+                continue;
+            }
+
+            var dependencyField = fields.FirstOrDefault(item => item.Key == field.ValueDependOnKey);
+            if (dependencyField is null) continue;
+
+            void RefreshTextValue()
+            {
+                var dependencyValue = ReadControlValue(dependencyField, dependencyControl);
+                var rawValue = field.ValueFactory!(dependencyValue) ?? string.Empty;
+                if (IsMoneyField(field) && !field.IsMultiline &&
+                    TryParseVnd(rawValue, decimal.MinValue, decimal.MaxValue, out var numericValue))
+                {
+                    targetTextBox.Text = string.Format(ViCulture, "{0:N0}", Math.Round(numericValue, 0, MidpointRounding.AwayFromZero));
+                }
+                else
+                {
+                    targetTextBox.Text = rawValue;
+                }
+            }
+
+            if (dependencyControl is ComboBox dependencyCombo)
+            {
+                dependencyCombo.SelectionChanged += (_, _) => RefreshTextValue();
+            }
+
+            RefreshTextValue();
         }
 
         var buttons = new StackPanel
@@ -365,12 +404,55 @@ public static class PromptDialog
         return datePicker.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
-    private static bool IsMoneyField(PromptField field)
+    private static readonly CultureInfo ViCulture = CultureInfo.GetCultureInfo("vi-VN");
+
+    public static bool IsMoneyField(PromptField field)
     {
         var key = field.Key.ToLowerInvariant();
         var label = field.Label.ToLowerInvariant();
-        return key.Contains("fee") || key.Contains("amount") || key.Contains("price") || key.Contains("salary") || key.Contains("cost")
-            || label.Contains("học phí") || label.Contains("tiền") || label.Contains("giá") || label.Contains("lương") || label.Contains("chi phí");
+        return key.Contains("fee") || key.Contains("amount") || key.Contains("price") || key.Contains("salary")
+            || key.Contains("cost") || key.Contains("rate") || key.Contains("advance") || key.Contains("bonus")
+            || key.Contains("deduction") || key.Contains("balance") || key.Contains("opening")
+            || key.Contains("discount") || key.Contains("refund")
+            || label.Contains("học phí") || label.Contains("tiền") || label.Contains("giá") || label.Contains("lương")
+            || label.Contains("chi phí") || label.Contains("thù lao") || label.Contains("ứng") || label.Contains("cấn trừ")
+            || label.Contains("thưởng") || label.Contains("khấu trừ") || label.Contains("số dư") || label.Contains("đầu kỳ")
+            || label.Contains("giảm giá") || label.Contains("hoàn");
+    }
+
+    public static bool TryParseVnd(string? text, decimal min, decimal max, out decimal value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+
+        var trimmed = text.Trim()
+            .Replace("vnđ", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("vnd", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Replace("đ", string.Empty, StringComparison.OrdinalIgnoreCase)
+            .Trim();
+
+        // Distinguish decimal suffix (e.g. "250000.00" from InvariantCulture) vs vi-VN thousands ("500.000").
+        if (System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^\d+\.\d{1,2}$"))
+        {
+            if (decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out var invariantValue)
+                && invariantValue >= min && invariantValue <= max)
+            {
+                value = invariantValue;
+                return true;
+            }
+        }
+
+        if ((decimal.TryParse(trimmed, NumberStyles.Number, ViCulture, out var parsed)
+             || decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.CurrentCulture, out parsed)
+             || decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out parsed))
+            && parsed >= min && parsed <= max)
+        {
+            value = parsed;
+            return true;
+        }
+
+        return false;
     }
 
     private static IReadOnlyList<PromptOption> BuildTimeOptions(string? initialValue)
@@ -389,7 +471,7 @@ public static class PromptDialog
         return values.Select(value => new PromptOption(value, value)).ToList();
     }
 
-    internal static void AttachCurrencyFormatting(TextBox box)
+    public static void AttachCurrencyFormatting(TextBox box)
     {
         var isFormatting = false;
         box.TextChanged += (_, _) =>

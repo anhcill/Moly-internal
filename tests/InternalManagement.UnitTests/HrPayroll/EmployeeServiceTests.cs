@@ -3,6 +3,8 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
+using InternalManagement.Application.Features.Integration.Interfaces;
+using InternalManagement.Application.Features.Integration.Models;
 using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.EdTech;
 using InternalManagement.Domain.Entities.HrPayroll;
@@ -11,6 +13,7 @@ using InternalManagement.Domain.Entities.Integration;
 using InternalManagement.Domain.Enums;
 using InternalManagement.Infrastructure.Persistence;
 using InternalManagement.Infrastructure.Services;
+using Moq;
 
 namespace InternalManagement.UnitTests.HrPayroll;
 
@@ -593,5 +596,128 @@ public class EmployeeServiceTests
                 document.RootElement.GetProperty("eventType").GetString()!,
                 document.RootElement.GetProperty("payload").Clone());
         }).ToList();
+    }
+
+    [Fact]
+    public async Task UpdateUnassignedEducationTeacherRate_ShouldQueueAndDispatchTeacherUpsert()
+    {
+        using var db = CreateInMemoryDb();
+        var company = await db.Companies.SingleAsync();
+        var course = new Course { CompanyId = company.Id, CourseSourceId = "csca-hr-preassign", Title = "Khóa CSCA" };
+        db.AddRange(course, new LmsCourseLink
+        {
+            CompanyId = company.Id,
+            Course = course,
+            CourseId = course.Id,
+            ExternalCourseId = course.CourseSourceId,
+            Status = IntegrationStatus.Success
+        });
+        await db.SaveChangesAsync();
+
+        var dispatcher = new Mock<ILmsOutboxDispatcher>();
+        dispatcher
+            .Setup(x => x.DispatchPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new LmsOutboxDispatchResult(1, 1, 0, 0));
+        var service = new EmployeeService(db, new CurrentUserService(null!), NullLogger<EmployeeService>.Instance, dispatcher.Object);
+
+        var created = await service.CreateEmployeeAsync(new CreateEmployeeRequest(
+            "GV-PRE-01",
+            "Giảng viên chưa gán lớp",
+            "preassign@example.com",
+            null,
+            "Giảng viên CSCA",
+            0m,
+            EmploymentType: EmploymentType.PART_TIME,
+            PartTimeCalculationMethod: PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate: 200_000m), CancellationToken.None);
+        created.Succeeded.Should().BeTrue();
+
+        var updated = await service.UpdateEmployeeAsync(created.Value!.Id, new UpdateEmployeeRequest(
+            "Giảng viên chưa gán lớp",
+            "preassign@example.com",
+            null,
+            "Giảng viên CSCA",
+            0m,
+            EmploymentType: EmploymentType.PART_TIME,
+            PartTimeCalculationMethod: PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate: 280_000m), CancellationToken.None);
+
+        updated.Succeeded.Should().BeTrue();
+        var events = await ReadManagementEventsAsync(db);
+        events.Where(item => item.EventType == "teacher.upserted")
+            .Select(item => item.Payload.GetProperty("hourlyRate").GetDecimal())
+            .Should().Equal(200_000m, 280_000m);
+        dispatcher.Verify(x => x.DispatchPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task UpdateAssignedTeacherRate_ShouldUpdateInheritedClassRateAndPreserveCustomOverride()
+    {
+        using var db = CreateInMemoryDb();
+        var company = await db.Companies.SingleAsync();
+        var course = new Course { CompanyId = company.Id, CourseSourceId = "csca-hr-assigned", Title = "Khóa CSCA 2" };
+        var inheritedClass = new CscaClass { CompanyId = company.Id, Course = course, Code = "CLS-INH", Name = "Lớp kế thừa" };
+        var customClass = new CscaClass { CompanyId = company.Id, Course = course, Code = "CLS-OVR", Name = "Lớp lương riêng" };
+        var teacher = new Employee
+        {
+            CompanyId = company.Id,
+            EmployeeCode = "GV-RATE-UPD",
+            FullName = "Giảng viên cập nhật lương",
+            Email = "rate.update@example.com",
+            Position = "Giảng viên",
+            Status = "Active",
+            EmploymentType = EmploymentType.PART_TIME,
+            PartTimeCalculationMethod = PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate = 200_000m
+        };
+        var inheritedAssignment = new CscaClassStaff
+        {
+            Class = inheritedClass,
+            Employee = teacher,
+            RoleInClass = "Teacher",
+            CompensationRate = 200_000m
+        };
+        var customAssignment = new CscaClassStaff
+        {
+            Class = customClass,
+            Employee = teacher,
+            RoleInClass = "Teacher",
+            CompensationRate = 350_000m
+        };
+        inheritedClass.Staff.Add(inheritedAssignment);
+        customClass.Staff.Add(customAssignment);
+        db.AddRange(course, inheritedClass, customClass, teacher, inheritedAssignment, customAssignment, new LmsCourseLink
+        {
+            CompanyId = company.Id,
+            Course = course,
+            CourseId = course.Id,
+            ExternalCourseId = course.CourseSourceId,
+            Status = IntegrationStatus.Success
+        });
+        await db.SaveChangesAsync();
+        var service = new EmployeeService(db, new CurrentUserService(null!), NullLogger<EmployeeService>.Instance);
+
+        var result = await service.UpdateEmployeeAsync(teacher.Id, new UpdateEmployeeRequest(
+            teacher.FullName,
+            teacher.Email,
+            null,
+            teacher.Position,
+            0m,
+            EmploymentType: EmploymentType.PART_TIME,
+            PartTimeCalculationMethod: PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate: 260_000m), CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        (await db.CscaClassStaffs.SingleAsync(x => x.Id == inheritedAssignment.Id)).CompensationRate.Should().Be(260_000m);
+        (await db.CscaClassStaffs.SingleAsync(x => x.Id == customAssignment.Id)).CompensationRate.Should().Be(350_000m);
+
+        var events = await ReadManagementEventsAsync(db);
+        var assignPayloads = events.Where(item => item.EventType == "class.teacher.assigned").Select(item => item.Payload).ToList();
+        assignPayloads.Should().Contain(p =>
+            p.GetProperty("classSourceId").GetString() == inheritedClass.Id.ToString("N") &&
+            p.GetProperty("hourlyRateOverride").ValueKind == JsonValueKind.Null);
+        assignPayloads.Should().Contain(p =>
+            p.GetProperty("classSourceId").GetString() == customClass.Id.ToString("N") &&
+            p.GetProperty("hourlyRateOverride").GetDecimal() == 350_000m);
     }
 }

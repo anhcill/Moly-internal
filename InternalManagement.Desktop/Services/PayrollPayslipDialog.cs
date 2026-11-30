@@ -217,7 +217,8 @@ public static class PayrollPayslipDialog
             };
             var amount = NewTextBox(string.Empty);
             amount.Margin = new Thickness(0, 0, 6, 0);
-            amount.ToolTip = "Nhập số tiền không âm (VND)";
+            amount.ToolTip = "Nhập số tiền không âm (VNĐ · tự định dạng 000.000)";
+            PromptDialog.AttachCurrencyFormatting(amount);
             var reason = NewTextBox(string.Empty);
             reason.ToolTip = "Nhập lý do bắt buộc để lưu dấu vết thay đổi";
             var addButton = new Button

@@ -85,11 +85,14 @@ public sealed class FinanceWorkspaceClientTests
             Assert.Equal(0, json.RootElement.GetProperty("amount").GetDecimal());
             Assert.Equal(200, json.RootElement.GetProperty("applyAdvanceAmount").GetDecimal());
             Assert.Equal("retry-key", json.RootElement.GetProperty("idempotencyKey").GetString());
-            return Json("{\"success\":true}");
+            return Json("{\"success\":true,\"data\":{\"employeeId\":\"" + employeeId + "\",\"teacherName\":\"Cô Lan\",\"settledAmount\":200,\"remainingToPay\":0}}");
         })) { BaseAddress = new Uri("http://localhost/") };
         using var api = new ApiClient(http);
         api.RestoreSession(Session(cscaBusinessUnitId));
-        Assert.True(await api.PayTeacherAsync(employeeId, 0, DateTime.UtcNow, "Cấn trừ", "retry-key", 200));
+        var paid = await api.PayTeacherAsync(employeeId, 0, DateTime.UtcNow, "Cấn trừ", "retry-key", 200);
+        Assert.NotNull(paid);
+        Assert.Equal(employeeId, paid!.EmployeeId);
+        Assert.Equal(200, paid.SettledAmount);
     }
 
     [Fact]

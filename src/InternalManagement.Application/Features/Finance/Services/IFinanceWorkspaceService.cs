@@ -14,6 +14,8 @@ public interface IFinanceWorkspaceService
     Task<Result<TeacherCostWorkspaceDto>> IssueAdvanceAsync(IssueTeacherAdvanceRequest request, CancellationToken ct);
     Task<Result<TeacherCostWorkspaceDto>> ReturnAdvanceAsync(Guid advanceId, ReturnTeacherAdvanceRequest request, CancellationToken ct);
     Task<Result<TeacherCostWorkspaceDto>> PayTeacherAsync(PayTeacherRequest request, CancellationToken ct);
+    Task<Result<TeacherPaymentProofDto>> UploadTeacherPaymentProofAsync(Guid paymentId, Stream content, string fileName, string? contentType, long length, CancellationToken ct);
+    Task<Result<TeacherPayoutHistoryDto>> RetryTeacherPaymentLmsSyncAsync(Guid paymentId, CancellationToken ct);
     Task<Result<IReadOnlyList<PlannedCashMovementDto>>> GetPlannedMovementsAsync(CancellationToken ct);
     Task<Result<PlannedCashMovementDto>> CreatePlannedMovementAsync(CreatePlannedCashMovementRequest request, CancellationToken ct);
     Task<Result<PlannedCashMovementDto>> SettlePlannedMovementAsync(Guid id, CancellationToken ct);
