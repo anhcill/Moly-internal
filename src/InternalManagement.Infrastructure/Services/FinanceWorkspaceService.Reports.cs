@@ -171,7 +171,10 @@ public sealed partial class FinanceWorkspaceService
                 x.EarlyLeaveMinutes,
                 x.PayrollEligible,
                 x.AdminOverrideStatus,
-                x.AdminOverrideNote))
+                x.AdminOverrideNote,
+                x.IsPayable,
+                x.CustomAmount,
+                x.SessionOverrideNote))
             .ToList();
         var payoutHistories = await BuildPayoutHistoryItemsAsync(company.Value, teachers, ct);
         return Result<FinanceWorkspaceReportDto>.Success(new(start, end, cash,

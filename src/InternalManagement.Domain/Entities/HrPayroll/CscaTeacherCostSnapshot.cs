@@ -59,4 +59,11 @@ public sealed class CscaTeacherCostSnapshot : BaseEntity, ITenantScoped
     public bool? PayrollEligible { get; set; }
     public string? AdminOverrideStatus { get; set; }
     public string? AdminOverrideNote { get; set; }
+
+    // Per-session & teacher payroll edit fields synced bidirectionally with CSCA Course.
+    public bool IsPayable { get; set; } = true;
+    public decimal? CustomAmount { get; set; }
+    public string? SessionOverrideNote { get; set; }
+    public string? SettlementNotes { get; set; }
+    public bool? SalaryVisibleToTeacher { get; set; }
 }

@@ -672,24 +672,48 @@ public partial class FinanceWorkspaceView : UserControl
         finally { _working = false; WorkspaceTabs.IsEnabled = true; }
     }
 
-    private async void TeacherCostsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    private void OpenFullTeacherPayroll_Click(object sender, RoutedEventArgs e)
     {
-        if (TeacherCostsGrid.SelectedItem is not ApiClient.FinanceTeacherCostItem row) return;
-        var detail = $"{row.TeacherName}\n\n" +
-            $"Công buổi đã dạy: {row.GrossEarnedAmount:N0} đ\n" +
-            $"Thưởng: +{row.BonusAmount:N0} đ · Khấu trừ: -{row.DeductionAmount:N0} đ\n" +
-            $"Công thực tế ròng: {row.EarnedAmount:N0} đ\n" +
-            $"Đã quyết toán/cấn ứng: {row.SettledAmount:N0} đ\n" +
-            $"Ứng còn dư: {row.RemainingAdvance:N0} đ\n" +
-            $"Còn phải chuyển: {row.UnpaidEarned:N0} đ\n" +
-            $"Trạng thái LMS: {row.DisplayStatusLabel}";
-        if (!_canManage)
+        if (_apiClient is null || _report is null)
         {
-            MessageBox.Show(DialogOwner, detail, "Chi tiết lương giáo viên", MessageBoxButton.OK, MessageBoxImage.Information);
+            ShowError("Chưa có dữ liệu bảng lương giáo viên. Vui lòng tải lại hoặc đồng bộ LMS trước.");
             return;
         }
-        if (MessageBox.Show(DialogOwner, detail + "\n\nSửa thưởng / khấu trừ / trạng thái quyết toán và đồng bộ sang CSCA Course?", "Chi tiết lương giáo viên", MessageBoxButton.YesNo, MessageBoxImage.Information) != MessageBoxResult.Yes) return;
-        await OpenEditTeacherSettlementDialogAsync(row);
+        var target = SelectedTeacher() ?? _report.TeacherCosts.FirstOrDefault();
+        if (target is null)
+        {
+            ShowError("Chưa có giáo viên nào trong báo cáo. Hãy bấm '↻ Đồng bộ LMS' để lấy dữ liệu từ CSCA Course.");
+            return;
+        }
+        OpenFullTeacherPayrollWindow(target);
+    }
+
+    private void OpenFullTeacherPayrollWindow(ApiClient.FinanceTeacherCostItem teacher)
+    {
+        if (_apiClient is null || _report is null) return;
+        var editor = new TeacherPayrollEditorWindow(
+            _apiClient,
+            _report,
+            teacher.EmployeeId,
+            FromMonth,
+            _canManage,
+            async () =>
+            {
+                await LoadAsync(_apiClient);
+                return _report;
+            })
+        {
+            Owner = DialogOwner
+        };
+        editor.ShowDialog();
+        if (editor.DidMutateData)
+            FinancialDataChanged?.Invoke(this, new RoutedEventArgs());
+    }
+
+    private void TeacherCostsGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (TeacherCostsGrid.SelectedItem is not ApiClient.FinanceTeacherCostItem row) return;
+        OpenFullTeacherPayrollWindow(row);
     }
 
     private async Task OpenEditTeacherSettlementDialogAsync(ApiClient.FinanceTeacherCostItem row)

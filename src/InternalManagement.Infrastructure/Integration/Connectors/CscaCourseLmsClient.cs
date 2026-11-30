@@ -156,6 +156,19 @@ public sealed class CscaCourseLmsClient : ICscaCourseLmsClient
             ct);
     }
 
+    public async Task ApplyTeacherPayrollFullEditAsync(
+        LmsTeacherPayrollFullEditRequest request,
+        LmsOutboundRequestContext context,
+        CancellationToken ct)
+    {
+        using var response = await SendAsync(
+            HttpMethod.Post,
+            "/api/integrations/v1/payroll/teacher-full-edit",
+            request,
+            context,
+            ct);
+    }
+
     private async Task<HttpResponseMessage> SendAsync(
         HttpMethod method,
         string path,

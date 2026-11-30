@@ -153,6 +153,21 @@ public sealed partial class ApiClient
         return envelope?.Data;
     }
 
+    public async Task<TeacherPayrollFullEditResultItem?> UpdateTeacherPayrollFullAsync(
+        Guid employeeId,
+        UpdateTeacherPayrollFullPayload payload,
+        CancellationToken ct = default)
+    {
+        using var response = await SendFinanceWorkspaceAsync(
+            HttpMethod.Put,
+            $"api/v1/finance/workspace/teacher-payroll/{employeeId:D}",
+            payload,
+            ct);
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<TeacherPayrollFullEditResultItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
     public Task<bool> CreateFinancePlanAsync(DateTime plannedDate, string type, string title, decimal amount, string recurrence, string? notes, string idempotencyKey, int recurrenceCount = 1, CancellationToken ct = default)
         => FinanceWorkspacePostAsync("api/v1/finance/workspace/planned-movements", new { PlannedDate = plannedDate, TransactionType = type, Title = title, Amount = amount, Recurrence = recurrence, Notes = notes, IdempotencyKey = idempotencyKey, RecurrenceCount = recurrenceCount }, ct);
 

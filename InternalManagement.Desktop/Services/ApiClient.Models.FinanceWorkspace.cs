@@ -107,6 +107,9 @@ public sealed partial class ApiClient
         public string? ProofFileName { get; init; }
         public Guid? LatestPaymentId { get; init; }
         public long? TeacherLmsId { get; init; }
+        public decimal? HourlyRate { get; init; }
+        public bool? SalaryVisibleToTeacher { get; init; }
+        public string? SettlementNotes { get; init; }
         public string? EmployeeCode { get; init; }
         public string? TeacherUsername { get; init; }
         public string? Email { get; init; }
@@ -298,7 +301,10 @@ public sealed partial class ApiClient
         int? EarlyLeaveMinutes = null,
         bool? PayrollEligible = null,
         string? AdminOverrideStatus = null,
-        string? AdminOverrideNote = null)
+        string? AdminOverrideNote = null,
+        bool IsPayable = true,
+        decimal? CustomAmount = null,
+        string? SessionOverrideNote = null)
     {
         public DateTime LocalStartTime => StartTime.AddHours(7);
         public DateTime LocalEndTime => EndTime.AddHours(7);
@@ -376,12 +382,41 @@ public sealed partial class ApiClient
         {
             get
             {
+                if (!IsPayable) return "Không tính công";
                 if (!IsCompleted) return "Dự kiến";
-                if (PayrollEligible == false) return "Không tính công";
+                if (PayrollEligible == false && !CustomAmount.HasValue && string.IsNullOrWhiteSpace(SessionOverrideNote)) return "Không tính công";
                 return IsSettled ? "Đã quyết toán" : "Đã dạy (chờ trả)";
             }
         }
     }
+
+    public sealed record UpdateTeacherClassRatePayload(long ClassLmsId, decimal? HourlyRateOverride);
+
+    public sealed record UpdateTeacherSessionSalaryPayload(
+        Guid? SnapshotId,
+        long SessionLmsId,
+        decimal? DurationHours = null,
+        decimal? HourlyRateOverride = null,
+        decimal? CustomAmount = null,
+        bool? IsPayable = null,
+        bool? IsCompletedOverride = null,
+        string? Note = null,
+        bool Reset = false);
+
+    public sealed record UpdateTeacherPayrollFullPayload(
+        decimal? TeacherHourlyRate = null,
+        bool? SalaryVisibleToTeacher = null,
+        decimal? BonusAmount = null,
+        decimal? DeductionAmount = null,
+        string? PaymentStatus = null,
+        string? SettlementNotes = null,
+        IReadOnlyList<UpdateTeacherClassRatePayload>? ClassOverrides = null,
+        IReadOnlyList<UpdateTeacherSessionSalaryPayload>? SessionOverrides = null);
+
+    public sealed record TeacherPayrollFullEditResultItem(
+        FinanceTeacherCostItem Teacher,
+        bool SyncedToLms,
+        string? LmsSyncWarning = null);
 
     public sealed record FinanceTeacherAdvanceItem(Guid Id, decimal Amount, decimal ReturnedAmount, decimal AppliedAmount, decimal RemainingAmount, DateTime IssuedAt, string Description)
     {

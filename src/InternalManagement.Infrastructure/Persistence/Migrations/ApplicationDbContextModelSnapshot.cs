@@ -5049,6 +5049,11 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(300)")
                         .HasColumnName("course_title");
 
+                    b.Property<decimal?>("CustomAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("custom_amount");
+
                     b.Property<decimal>("DeductionAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
@@ -5084,6 +5089,12 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_current");
 
+                    b.Property<bool>("IsPayable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_payable");
+
                     b.Property<int?>("LateMinutes")
                         .HasColumnType("integer")
                         .HasColumnName("late_minutes");
@@ -5113,9 +5124,18 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("projected_amount");
 
+                    b.Property<bool?>("SalaryVisibleToTeacher")
+                        .HasColumnType("boolean")
+                        .HasColumnName("salary_visible_to_teacher");
+
                     b.Property<long>("SessionLmsId")
                         .HasColumnType("bigint")
                         .HasColumnName("session_lms_id");
+
+                    b.Property<string>("SessionOverrideNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("session_override_note");
 
                     b.Property<string>("SessionSourceId")
                         .IsRequired()
@@ -5127,6 +5147,11 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("character varying(300)")
                         .HasColumnName("session_title");
+
+                    b.Property<string>("SettlementNotes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("settlement_notes");
 
                     b.Property<DateTime>("SourceCalculatedAt")
                         .HasColumnType("timestamp with time zone")

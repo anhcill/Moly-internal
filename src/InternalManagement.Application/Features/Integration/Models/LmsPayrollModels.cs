@@ -40,6 +40,11 @@ public sealed record LmsTeacherCostItem(
     public LmsTeacherAttendanceDetail? Attendance { get; init; }
     public decimal? TeacherHourlyRate { get; init; }
     public decimal? ClassHourlyRateOverride { get; init; }
+    public bool? SalaryVisibleToTeacher { get; init; }
+    public bool? IsPayable { get; init; }
+    public decimal? CustomAmount { get; init; }
+    public string? SessionOverrideNote { get; init; }
+    public string? SettlementNotes { get; init; }
 }
 
 public sealed record LmsTeacherAttendanceDetail(
@@ -95,3 +100,26 @@ public sealed record LmsTeacherSettlementUpdate(
     string? SourceSystem = "internal_management",
     DateTime? SourceUpdatedAt = null,
     LmsTeacherSettlementPaymentEvent? PaymentEvent = null);
+
+public sealed record LmsTeacherClassRateOverride(
+    long ClassLmsId,
+    decimal? HourlyRateOverride);
+
+public sealed record LmsTeacherSessionSalaryOverride(
+    long SessionLmsId,
+    decimal? DurationHours = null,
+    decimal? HourlyRateOverride = null,
+    decimal? CustomAmount = null,
+    bool? IsPayable = null,
+    bool? IsCompletedOverride = null,
+    string? Note = null,
+    bool Reset = false);
+
+public sealed record LmsTeacherPayrollFullEditRequest(
+    long? TeacherLmsId,
+    string? TeacherSourceId,
+    decimal? TeacherHourlyRate = null,
+    bool? SalaryVisibleToTeacher = null,
+    IReadOnlyList<LmsTeacherClassRateOverride>? ClassOverrides = null,
+    IReadOnlyList<LmsTeacherSessionSalaryOverride>? SessionOverrides = null,
+    LmsTeacherSettlementUpdate? Settlement = null);

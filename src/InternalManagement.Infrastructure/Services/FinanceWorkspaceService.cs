@@ -305,6 +305,11 @@ public sealed partial class FinanceWorkspaceService(
                 ProofFileName = teacherPayments.OrderByDescending(x => x.PaidAt).Select(x => x.ProofFileName).FirstOrDefault(f => !string.IsNullOrWhiteSpace(f)),
                 LatestPaymentId = latestPayment?.Id,
                 TeacherLmsId = latest?.TeacherLmsId,
+                HourlyRate = employee?.PartTimeUnitRate is > 0m
+                    ? employee.PartTimeUnitRate
+                    : facts.Where(x => x.EffectiveHourlyRate > 0m).Select(x => (decimal?)x.EffectiveHourlyRate).FirstOrDefault(),
+                SalaryVisibleToTeacher = facts.Select(x => x.SalaryVisibleToTeacher).FirstOrDefault(v => v.HasValue),
+                SettlementNotes = latest?.SettlementNotes,
                 EmployeeCode = employee?.EmployeeCode,
                 TeacherUsername = latest?.TeacherUsername,
                 Email = employee?.Email,

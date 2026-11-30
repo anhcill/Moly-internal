@@ -88,6 +88,9 @@ public sealed record TeacherCostWorkspaceDto(Guid EmployeeId, string TeacherName
     public string? ProofUrl { get; init; }
     public string? ProofFileName { get; init; }
     public long? TeacherLmsId { get; init; }
+    public decimal? HourlyRate { get; init; }
+    public bool? SalaryVisibleToTeacher { get; init; }
+    public string? SettlementNotes { get; init; }
     public string? EmployeeCode { get; init; }
     public string? TeacherUsername { get; init; }
     public string? Email { get; init; }
@@ -145,7 +148,38 @@ public sealed record FinanceMolyTeacherSessionDto(
     int? EarlyLeaveMinutes = null,
     bool? PayrollEligible = null,
     string? AdminOverrideStatus = null,
-    string? AdminOverrideNote = null);
+    string? AdminOverrideNote = null,
+    bool IsPayable = true,
+    decimal? CustomAmount = null,
+    string? SessionOverrideNote = null);
+
+public sealed record UpdateTeacherClassRateRequest(long ClassLmsId, decimal? HourlyRateOverride);
+
+public sealed record UpdateTeacherSessionSalaryRequest(
+    Guid? SnapshotId,
+    long SessionLmsId,
+    decimal? DurationHours = null,
+    decimal? HourlyRateOverride = null,
+    decimal? CustomAmount = null,
+    bool? IsPayable = null,
+    bool? IsCompletedOverride = null,
+    string? Note = null,
+    bool Reset = false);
+
+public sealed record UpdateTeacherPayrollFullRequest(
+    decimal? TeacherHourlyRate = null,
+    bool? SalaryVisibleToTeacher = null,
+    decimal? BonusAmount = null,
+    decimal? DeductionAmount = null,
+    string? PaymentStatus = null,
+    string? SettlementNotes = null,
+    IReadOnlyList<UpdateTeacherClassRateRequest>? ClassOverrides = null,
+    IReadOnlyList<UpdateTeacherSessionSalaryRequest>? SessionOverrides = null);
+
+public sealed record TeacherPayrollFullEditResultDto(
+    TeacherCostWorkspaceDto Teacher,
+    bool SyncedToLms,
+    string? LmsSyncWarning = null);
 public sealed record IssueTeacherAdvanceRequest(Guid EmployeeId, decimal Amount, DateTime? IssuedAt = null, string? Description = null, string? IdempotencyKey = null, Guid? BusinessUnitId = null);
 public sealed record ReturnTeacherAdvanceRequest(decimal Amount, DateTime? ReturnedAt = null, string? Description = null, string? IdempotencyKey = null);
 public sealed record PayTeacherRequest(

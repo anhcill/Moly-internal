@@ -576,6 +576,11 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         entity.SourceCalculatedAt = calculatedAt;
         entity.SyncedAt = syncedAt;
         entity.IsCurrent = true;
+        entity.IsPayable = item.IsPayable ?? true;
+        entity.CustomAmount = item.CustomAmount;
+        entity.SessionOverrideNote = Normalize(item.SessionOverrideNote);
+        entity.SettlementNotes = Normalize(item.SettlementNotes);
+        entity.SalaryVisibleToTeacher = item.SalaryVisibleToTeacher ?? entity.SalaryVisibleToTeacher;
         entity.ActualDurationMinutes = item.ActualDurationMinutes;
         if (item.Attendance is { } attendance)
         {

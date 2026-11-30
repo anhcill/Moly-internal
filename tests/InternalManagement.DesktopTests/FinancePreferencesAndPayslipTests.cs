@@ -229,4 +229,42 @@ public sealed class FinancePreferencesAndPayslipTests
         var sheetNames = doc.WorkbookPart!.Workbook!.Sheets!.Elements<Sheet>().Select(s => s.Name?.Value ?? string.Empty).ToArray();
         Assert.Equal(["Lịch sử chuyển lương", "Tổng hợp lương GV", "Chi tiết buổi dạy (Moly)"], sheetNames);
     }
+
+    [Fact]
+    public void EditableTeacherSessionRow_CalculatesLiveOverridesDeltaAndReset()
+    {
+        var source = new ApiClient.FinanceMolyTeacherSessionItem(
+            Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sanglb", "CSCA",
+            "cls-1", 101, "CSCA K10", "lead", "ses-1", 1001, "Buổi 1",
+            new DateTime(2026, 11, 10, 11, 0, 0, DateTimeKind.Utc),
+            new DateTime(2026, 11, 10, 13, 0, 0, DateTimeKind.Utc),
+            "ended", true, 2m, 250_000m, 500_000m, 500_000m, 0m, 0m, "pending", null, DateTime.UtcNow);
+
+        var row = new InternalManagement.Desktop.Views.EditableTeacherSessionRow(source);
+        Assert.Equal(500_000m, row.EffectiveEarnedAmount);
+        Assert.False(row.IsDirty);
+
+        row.DurationText = "2.5";
+        row.HourlyRateText = "300.000";
+        Assert.True(row.IsDirty);
+        Assert.Equal(750_000m, row.EffectiveEarnedAmount);
+
+        row.ApplyDeltaAmount(-50_000m, "Đi trễ 15 phút");
+        Assert.Equal(700_000m, row.EffectiveEarnedAmount);
+        Assert.Equal(700_000m, row.ParsedCustomAmount);
+        Assert.Contains("Đi trễ 15 phút", row.Note);
+
+        var payload = row.ToPayload();
+        Assert.Equal(1001, payload.SessionLmsId);
+        Assert.Equal(700_000m, payload.CustomAmount);
+        Assert.True(payload.IsPayable);
+
+        row.CountForPay = false;
+        Assert.Equal(0m, row.EffectiveEarnedAmount);
+
+        row.MarkReset(250_000m);
+        Assert.True(row.IsResetRequested);
+        Assert.Equal(500_000m, row.EffectiveEarnedAmount);
+        Assert.True(row.ToPayload().Reset);
+    }
 }

@@ -201,6 +201,66 @@ public sealed class TeacherPayoutSyncAndProofTests
         afterNewSession.PaymentStatus.Should().Be("partial");
     }
 
+    [Fact]
+    public async Task UpdateTeacherPayrollFullAsync_EditsSessionsRatesBonusDeductionAndSyncsToLms()
+    {
+        await using var db = NewDb();
+        var (company, employee, snapshots) = await SeedTeacherWithTwoSessionsAsync(db);
+        LmsTeacherPayrollFullEditRequest? pushed = null;
+        var lmsClient = new Mock<ICscaCourseLmsClient>();
+        lmsClient
+            .Setup(x => x.ApplyTeacherPayrollFullEditAsync(
+                It.IsAny<LmsTeacherPayrollFullEditRequest>(),
+                It.IsAny<LmsOutboundRequestContext>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<LmsTeacherPayrollFullEditRequest, LmsOutboundRequestContext, CancellationToken>((req, _, _) => pushed = req)
+            .Returns(Task.CompletedTask);
+
+        var service = CreateService(db, company.Id, lmsClient.Object);
+        var result = await service.UpdateTeacherPayrollFullAsync(
+            employee.Id,
+            new UpdateTeacherPayrollFullRequest(
+                TeacherHourlyRate: 300_000m,
+                SalaryVisibleToTeacher: true,
+                BonusAmount: 150_000m,
+                DeductionAmount: 50_000m,
+                PaymentStatus: null,
+                SettlementNotes: "Chốt full từ bảng lương Internal",
+                ClassOverrides: [new UpdateTeacherClassRateRequest(10, 300_000m)],
+                SessionOverrides:
+                [
+                    new UpdateTeacherSessionSalaryRequest(
+                        snapshots[0].Id, 101, DurationHours: 2.5m, HourlyRateOverride: 300_000m,
+                        CustomAmount: 700_000m, IsPayable: true, IsCompletedOverride: true, Note: "Cộng phụ cấp 50k"),
+                    new UpdateTeacherSessionSalaryRequest(
+                        snapshots[1].Id, 102, IsPayable: false, IsCompletedOverride: false, Note: "Nghỉ không tính công")
+                ]),
+            CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        result.Value!.SyncedToLms.Should().BeTrue();
+        result.Value.Teacher.GrossEarnedAmount.Should().Be(700_000m);
+        result.Value.Teacher.BonusAmount.Should().Be(150_000m);
+        result.Value.Teacher.DeductionAmount.Should().Be(50_000m);
+        result.Value.Teacher.EarnedAmount.Should().Be(800_000m);
+        result.Value.Teacher.SalaryVisibleToTeacher.Should().BeTrue();
+        result.Value.Teacher.HourlyRate.Should().Be(300_000m);
+
+        var reloadedEmp = await db.Employees.FindAsync(employee.Id);
+        reloadedEmp!.PartTimeUnitRate.Should().Be(300_000m);
+
+        pushed.Should().NotBeNull();
+        pushed!.TeacherLmsId.Should().Be(99);
+        pushed.TeacherHourlyRate.Should().Be(300_000m);
+        pushed.SalaryVisibleToTeacher.Should().BeTrue();
+        pushed.SessionOverrides.Should().HaveCount(2);
+        pushed.SessionOverrides![0].CustomAmount.Should().Be(700_000m);
+        pushed.SessionOverrides[1].IsPayable.Should().BeFalse();
+        pushed.Settlement!.BonusAmount.Should().Be(150_000m);
+        pushed.Settlement.DeductionAmount.Should().Be(50_000m);
+        pushed.Settlement.RemainingAmount.Should().Be(800_000m);
+    }
+
     private static ApplicationDbContext NewDb() =>
         new(new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase("TeacherPayoutSyncAndProof_" + Guid.NewGuid()).Options);

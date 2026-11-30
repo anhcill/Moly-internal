@@ -295,10 +295,10 @@
                     <!-- Clear Formula Explainer Strip -->
                     <Border Grid.Row="1" Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,8">
                         <TextBlock FontSize="11" Foreground="{DynamicResource SurfaceInfoTextBrush}" TextWrapping="Wrap"
-                                   Text="Cách hiểu nhanh: Còn chuyển thêm = Tổng lương đã dạy (công buổi + thưởng − khấu trừ) − Đã trả/Cấn ứng. Nhấp chọn một giáo viên để lọc chi tiết từng buổi dạy từ Moly LMS bên dưới; nhấp đúp để xem phiếu quyết toán nhanh." />
+                                   Text="Còn chuyển = Tổng lương đã dạy (công buổi + thưởng − khấu trừ) − Đã trả/Cấn ứng. Nhấp đúp giáo viên hoặc bấm 'Mở Bảng lương Full' để chỉnh từng buổi, đơn giá, cộng/trừ, bật/khóa xem lương Course, in phiếu lương A4 &amp; xuất Excel." />
                     </Border>
 
-                    <!-- Action Bar -->
+                    <!-- Action Bar (Clean & Consolidated — full payroll editing lives in Mở Bảng lương Full) -->
                     <DockPanel Grid.Row="2" Margin="0,0,0,8" LastChildFill="False">
                         <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                             <Grid Width="210" Height="32" Margin="0,0,8,0">
@@ -315,13 +315,11 @@
                             </Border>
                         </WrapPanel>
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="13,0" Margin="0,0,6,0" ToolTip="Mở bảng chuyển lương chi tiết (trả đủ / 1 phần, thưởng, khấu trừ, up ảnh bill Cloudinary &amp; đồng bộ Course)" />
-                            <Button Content="Thưởng / Khấu trừ" Click="EditTeacherSettlement_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Sửa tiền thưởng, khấu trừ, trạng thái quyết toán và đồng bộ ngay sang CSCA Course" />
+                            <Button Content="Mở Bảng lương Full" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ bảng lương toàn màn hình: chỉnh từng buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, quyền xem Course, chuyển lương, in A4 &amp; xuất Excel" />
+                            <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Chuyển lương nhanh (trả đủ / 1 phần, upload bill Cloudinary &amp; đồng bộ Course)" />
                             <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
                             <Button Content="Hoàn ứng" Click="ReturnAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
-                            <Button Content="In phiếu lương (A4)" Click="PrintTeacherStatement_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Mở phiếu lương doanh nghiệp A4 chi tiết từng lớp &amp; từng buổi dạy từ Moly để in / lưu PDF" />
-                            <Button Content="Xuất Excel chi tiết" Click="ExportTeacherDetailsExcel_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Xuất sổ Excel tổng hợp giáo viên và chi tiết từng buổi dạy từ Moly (.xlsx)" />
-                            <Button Content="↻ Đồng bộ Moly LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" />
+                            <Button Content="↻ Đồng bộ LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" ToolTip="Kéo dữ liệu buổi dạy &amp; chấm công mới nhất từ CSCA Course LMS" />
                         </WrapPanel>
                     </DockPanel>
 

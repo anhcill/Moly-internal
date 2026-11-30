@@ -44,6 +44,11 @@ public interface ICscaCourseLmsClient
         LmsTeacherSettlementUpdate update,
         LmsOutboundRequestContext context,
         CancellationToken ct);
+
+    Task ApplyTeacherPayrollFullEditAsync(
+        LmsTeacherPayrollFullEditRequest request,
+        LmsOutboundRequestContext context,
+        CancellationToken ct);
 }
 
 /// <summary>

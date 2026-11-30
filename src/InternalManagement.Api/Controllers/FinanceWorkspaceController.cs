@@ -64,6 +64,14 @@ public sealed class FinanceWorkspaceController(IFinanceWorkspaceService service)
     public async Task<IActionResult> RetryTeacherPaymentLmsSync(Guid id, CancellationToken ct)
         => Wrap(await service.RetryTeacherPaymentLmsSyncAsync(id, ct));
 
+    [HttpPut("teacher-payroll/{employeeId:guid}")]
+    [HasPermission(Permissions.FinanceTransactionsManage)]
+    public async Task<IActionResult> UpdateTeacherPayrollFull(
+        Guid employeeId,
+        [FromBody] UpdateTeacherPayrollFullRequest request,
+        CancellationToken ct)
+        => Wrap(await service.UpdateTeacherPayrollFullAsync(employeeId, request, ct));
+
     [HttpGet("planned-movements")]
     [HasPermission(Permissions.FinanceReportsView)]
     public async Task<IActionResult> Planned(CancellationToken ct) => Wrap(await service.GetPlannedMovementsAsync(ct));
