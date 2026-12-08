@@ -285,28 +285,14 @@ public partial class MainWindow
             scopedClasses = scopedClasses.Where(x => !x.StartDate.HasValue || x.StartDate.Value < toExclusive.Value);
 
         var scopedClassList = scopedClasses.ToList();
-        CostBreakEvenRevenueMetric.Text = $"{scopedClassList.Sum(x => x.TotalRevenue):N0} đ";
+        ViewCostBreakEvenContainer.SetOverviewClasses(classes);
         ViewCostBreakEvenContainer.SetFilterScope(selectedClassId.HasValue
             ? $"Lớp đã chọn · {scopedClassList.Count:N0} lớp trong phạm vi"
             : $"Tất cả lớp · {scopedClassList.Count:N0} lớp trong phạm vi");
-        CostBreakEvenOtherCostMetric.Text = breakEven is null
-            ? "Chọn một lớp"
-            : $"{breakEven.LedgerFixedCost + breakEven.LedgerVariableCost:N0} đ";
-        CostBreakEvenMetric.Text = breakEven is null
-            ? "Chọn một lớp"
-            : breakEven.BreakEvenReachable
-                ? $"{breakEven.BreakEvenStudents:N0} HV · {breakEven.BreakEvenRevenue:N0} đ"
-                : "Chưa thể hòa vốn";
-        ViewCostBreakEvenContainer.SetAnalysisNote(breakEven is null
-            ? "Chọn một lớp để xem kết quả hòa vốn thực tế từ API."
-            : breakEven.Warnings.Count > 0
-                ? string.Join(" ", breakEven.Warnings)
-                : $"Biên đóng góp bình quân {breakEven.ContributionMarginPerStudent:N0} đ/học viên; dữ liệu trong kỳ {breakEven.From.ToLocalTime():dd/MM/yyyy} - {breakEven.To.ToLocalTime().AddTicks(-1):dd/MM/yyyy}.");
-        if (breakEven is not null)
-        {
-            CostBreakEvenRevenueMetric.Text = $"{breakEven.ActualRevenue:N0} đ";
-            CostBreakEvenTeacherCostMetric.Text = $"{breakEven.TeacherAccruedCost:N0} đ";
-        }
+
+        var allRevenue = scopedClassList.Sum(x => x.TotalRevenue);
+        var allTeacherCost = teacherCosts?.ClassCostAmount ?? scopedClassList.Sum(x => x.TotalStaffExpense);
+        ViewCostBreakEvenContainer.BindBreakEvenDetail(breakEven, allRevenue, allTeacherCost);
         CostBreakEvenRefreshStatusText.Text = $"Tải lúc {DateTime.Now:dd/MM/yyyy HH:mm}";
 
         if (teacherCosts is null)
@@ -321,8 +307,6 @@ public partial class MainWindow
             return;
         }
 
-        if (breakEven is null)
-            CostBreakEvenTeacherCostMetric.Text = $"{teacherCosts.ClassCostAmount:N0} đ";
         CostBreakEvenLmsStatusText.Text = teacherCosts.LastSyncedAt.HasValue
             ? $"LMS đồng bộ {teacherCosts.LastSyncedAt.Value.ToLocalTime():dd/MM HH:mm}"
             : "Chưa đồng bộ dữ liệu LMS";

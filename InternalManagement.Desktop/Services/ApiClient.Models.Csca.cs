@@ -306,7 +306,26 @@ public sealed partial class ApiClient
         bool BreakEvenReachable,
         string TeacherCostSource,
         DateTime? TeacherCostLastSyncedAt,
-        IReadOnlyList<string> Warnings);
+        IReadOnlyList<string> Warnings)
+    {
+        public decimal ListedTuitionFee { get; init; }
+        public decimal TotalDiscountAmount { get; init; }
+        public decimal UncollectedTuition { get; init; }
+        public int TotalSessionsCount { get; init; }
+        public int CompletedSessionsCount { get; init; }
+        public decimal PlannedHours { get; init; }
+        public decimal CompletedHours { get; init; }
+        public decimal AverageTeacherHourlyRate { get; init; }
+        public string TeachersSummary { get; init; } = string.Empty;
+        public DateTime? ClassStartDate { get; init; }
+        public DateTime? ClassEndDate { get; init; }
+        public decimal ActualFixedCost => TeacherAccruedCost + LedgerFixedCost + LedgerUnclassifiedExpense;
+        public decimal ProjectedFixedCost => TeacherProjectedCost + LedgerFixedCost + LedgerUnclassifiedExpense;
+        public decimal ActualProfit => ActualRevenue - ActualFixedCost - LedgerVariableCost;
+        public decimal ProjectedProfit => PotentialRevenue - ProjectedFixedCost - LedgerVariableCost;
+        public int? StudentsAboveBreakEven => BreakEvenStudents.HasValue ? EnrolledStudents - (int)BreakEvenStudents.Value : null;
+        public int? PaidStudentsAboveBreakEven => BreakEvenStudents.HasValue ? PaidStudents - (int)BreakEvenStudents.Value : null;
+    }
 
     public sealed record CscaStudentAttendanceSummaryItem(
         Guid StudentId,

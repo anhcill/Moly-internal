@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using InternalManagement.Desktop.Services;
 
@@ -13,6 +14,78 @@ public partial class FinanceWorkspaceView
     private Guid? _selectedTeacherEmployeeId;
     private long? _selectedTeacherLmsId;
     private string? _selectedTeacherName;
+    private DispatcherTimer? _autoLmsSyncTimer;
+    private DateTime _lastAutoLmsSyncUtc = DateTime.MinValue;
+    private bool _autoLmsSyncRunning;
+    private static readonly TimeSpan AutoLmsSyncInterval = TimeSpan.FromMinutes(3);
+
+    private void InitializeAutoLmsSyncTimer()
+    {
+        _autoLmsSyncTimer = new DispatcherTimer { Interval = AutoLmsSyncInterval };
+        _autoLmsSyncTimer.Tick += async (_, _) => await TryAutoSyncLmsInBackgroundAsync(force: false);
+        Loaded += (_, _) => _autoLmsSyncTimer?.Start();
+        Unloaded += (_, _) => _autoLmsSyncTimer?.Stop();
+    }
+
+    private void TriggerAutoLmsSyncIfStale(ApiClient.FinanceWorkspaceReportItem report)
+    {
+        if (!_canManage || _apiClient is null || _autoLmsSyncRunning)
+            return;
+
+        var newestSyncedAt = report.TeacherSessionDetails is { Count: > 0 }
+            ? report.TeacherSessionDetails.Max(x => x.SyncedAt)
+            : (DateTime?)null;
+        var isStale = !newestSyncedAt.HasValue || (DateTime.UtcNow - newestSyncedAt.Value) >= TimeSpan.FromMinutes(2);
+        if (!isStale)
+            return;
+
+        if ((DateTime.UtcNow - _lastAutoLmsSyncUtc) < TimeSpan.FromMinutes(2))
+            return;
+
+        _ = TryAutoSyncLmsInBackgroundAsync(force: true);
+    }
+
+    private async Task TryAutoSyncLmsInBackgroundAsync(bool force)
+    {
+        if (!_canManage || _apiClient is null || _working || _autoLmsSyncRunning || !IsLoaded)
+            return;
+        if (!force && !IsVisible)
+            return;
+        if (!force && (DateTime.UtcNow - _lastAutoLmsSyncUtc) < AutoLmsSyncInterval)
+            return;
+
+        _autoLmsSyncRunning = true;
+        _lastAutoLmsSyncUtc = DateTime.UtcNow;
+        var previousFreshness = FreshnessText?.Text;
+        try
+        {
+            if (FreshnessText is not null)
+                FreshnessText.Text = "↻ Tự động đồng bộ LMS...";
+
+            await _apiClient.SyncCscaTeacherCostsForFinanceAsync();
+            if (!IsLoaded || _apiClient is null || _working)
+                return;
+
+            var collection = Number(CollectionPercentBox.Text, "Tỷ lệ thu", 0, 100);
+            var factor = Number(CostFactorBox.Text, "Hệ số chi phí", 0, 10);
+            var opening = Number(OpeningCashBox.Text, "Tiền đầu kỳ", decimal.MinValue, decimal.MaxValue);
+            var freshReport = await _apiClient.GetFinanceWorkspaceAsync(FromMonth, CurrentHorizonMonths, collection, factor, opening);
+            if (freshReport is not null)
+            {
+                SetReport(freshReport, triggerAutoSync: false);
+                FreshnessText.Text = $"✓ Tự động đồng bộ {DateTime.Now:HH:mm}";
+            }
+        }
+        catch
+        {
+            if (FreshnessText is not null && !string.IsNullOrWhiteSpace(previousFreshness))
+                FreshnessText.Text = previousFreshness;
+        }
+        finally
+        {
+            _autoLmsSyncRunning = false;
+        }
+    }
 
     private void InitializePeriodPreferences()
     {

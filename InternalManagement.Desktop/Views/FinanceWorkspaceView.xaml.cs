@@ -24,6 +24,7 @@ public partial class FinanceWorkspaceView : UserControl
     {
         InitializeComponent();
         InitializePeriodPreferences();
+        InitializeAutoLmsSyncTimer();
         if (OpeningCashBox is not null)
             PromptDialog.AttachCurrencyFormatting(OpeningCashBox);
         ThemeService.Instance.ThemeChanged += OnThemeChanged;
@@ -65,7 +66,9 @@ public partial class FinanceWorkspaceView : UserControl
         SetReport(report);
     }
 
-    public void SetReport(ApiClient.FinanceWorkspaceReportItem report)
+    public void SetReport(ApiClient.FinanceWorkspaceReportItem report) => SetReport(report, triggerAutoSync: true);
+
+    private void SetReport(ApiClient.FinanceWorkspaceReportItem report, bool triggerAutoSync)
     {
         _report = report;
         FreshnessText.Text = $"Cập nhật {(report.AsOf == default ? DateTime.Now : report.AsOf.AddHours(7)):dd/MM HH:mm}";
@@ -108,11 +111,15 @@ public partial class FinanceWorkspaceView : UserControl
 
         var periodEarnedTotal = report.TeacherCosts.Sum(x => x.PeriodEarnedAmount);
         var advancesIssuedTotal = report.TeacherCosts.Sum(x => x.AdvancesIssued);
+        var advancesAppliedTotal = report.TeacherCosts.Sum(x => x.AdvancesApplied);
+        var cashPaidForPayroll = Math.Max(0m, report.TotalTeacherSettled - advancesAppliedTotal);
         var unpaidTeacherCount = report.TeacherCosts.Count(x => x.UnpaidEarned > 0);
         if (TeacherPeriodEarnedHintText is not null)
             TeacherPeriodEarnedHintText.Text = string.Format(Vi, "Trong T{0:MM/yyyy}: {1:N0} đ", FromMonth, periodEarnedTotal);
         if (TeacherAdvancesIssuedHintText is not null)
             TeacherAdvancesIssuedHintText.Text = string.Format(Vi, "Tổng đã ứng: {0:N0} đ", advancesIssuedTotal);
+        if (TeacherSettledBreakdownHintText is not null)
+            TeacherSettledBreakdownHintText.Text = string.Format(Vi, "Chuyển lương: {0:N0} đ · Cấn ứng: {1:N0} đ", cashPaidForPayroll, advancesAppliedTotal);
         if (TeacherUnpaidCountHintText is not null)
             TeacherUnpaidCountHintText.Text = unpaidTeacherCount > 0
                 ? $"{unpaidTeacherCount} GV còn cần chuyển lương"
@@ -126,6 +133,8 @@ public partial class FinanceWorkspaceView : UserControl
         ApplyReceivablesFilter();
         ApplyLedgerFilter();
         DrawAllCharts();
+        if (triggerAutoSync)
+            TriggerAutoLmsSyncIfStale(report);
     }
 
     private void ApplyReceivablesFilter()
@@ -536,9 +545,93 @@ public partial class FinanceWorkspaceView : UserControl
 
     private async void IssueAdvance_Click(object sender, RoutedEventArgs e)
     {
-        var row = SelectedTeacher(); if (row is null) return;
-        if (CashPrompt($"Ứng tiền · {row.TeacherName}", 0, decimal.MaxValue, out var amount, out var date, out var notes))
-            await ExecuteAsync(Fingerprint("advance", row.EmployeeId, amount, date, notes), key => _apiClient!.IssueTeacherAdvanceAsync(row.EmployeeId, amount, BusinessUtc(date), notes, key));
+        if (_working || _apiClient is null) return;
+
+        var selectedRow = TeacherCostsGrid.SelectedItem is ApiClient.FinanceTeacherCostItem gridRow && gridRow.EmployeeId != Guid.Empty
+            ? gridRow
+            : null;
+
+        var employeeOptions = await LoadAdvanceCandidateOptionsAsync(selectedRow);
+        if (employeeOptions.Count == 0)
+        {
+            ShowError("Chưa có hồ sơ nhân sự/giáo viên đang hoạt động để tạo khoản ứng.");
+            return;
+        }
+
+        var initialEmployeeId = selectedRow is not null && employeeOptions.Any(x => x.Value == selectedRow.EmployeeId.ToString("D"))
+            ? selectedRow.EmployeeId.ToString("D")
+            : employeeOptions[0].Value;
+
+        var fields = new[]
+        {
+            new PromptField("employee", "Giáo viên / Nhân sự", initialEmployeeId, Options: employeeOptions),
+            new PromptField("amount", "Số tiền ứng (VNĐ)", "0"),
+            new PromptField("date", "Ngày chuyển ứng", DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), Kind: PromptFieldKind.Date),
+            new PromptField("notes", "Diễn giải (tự động cấn trừ khi dạy)", "Ứng tiền dạy khóa mới", IsRequired: false)
+        };
+
+        var dialogTitle = selectedRow is not null
+            ? $"Ứng tiền giáo viên · {selectedRow.TeacherName}"
+            : "Ứng tiền giáo viên (tự động cấn trừ khi dạy)";
+        if (!PromptDialog.TryShow(DialogOwner, dialogTitle, fields, out var values)) return;
+
+        try
+        {
+            if (!Guid.TryParse(values["employee"], out var employeeId) || employeeId == Guid.Empty)
+                throw new InvalidOperationException("Vui lòng chọn giáo viên/nhân sự hợp lệ.");
+            var amount = Number(values["amount"], "Số tiền ứng", 1, decimal.MaxValue);
+            if (!DateTime.TryParseExact(values["date"], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                throw new InvalidOperationException("Ngày chuyển ứng không hợp lệ.");
+            if (date.Date > DateTime.Today)
+                throw new InvalidOperationException("Giao dịch thực tế không dùng ngày tương lai.");
+            var notes = values["notes"];
+            _selectedTeacherEmployeeId = employeeId;
+            await ExecuteAsync(Fingerprint("advance", employeeId, amount, date, notes), key => _apiClient!.IssueTeacherAdvanceAsync(employeeId, amount, BusinessUtc(date), notes, key));
+        }
+        catch (Exception ex) { ShowError(ex.Message); }
+    }
+
+    private async Task<List<PromptOption>> LoadAdvanceCandidateOptionsAsync(ApiClient.FinanceTeacherCostItem? selectedRow)
+    {
+        var seen = new HashSet<Guid>();
+        var options = new List<PromptOption>();
+
+        if (_apiClient is not null)
+        {
+            try
+            {
+                var page = await _apiClient.GetEmployeesAsync(status: "WORKING", pageIndex: 1, pageSize: 200);
+                if (page?.Items is { Count: > 0 } employees)
+                {
+                    var ordered = employees
+                        .OrderByDescending(x => selectedRow is not null && x.Id == selectedRow.EmployeeId)
+                        .ThenByDescending(x => _report?.TeacherCosts.Any(t => t.EmployeeId == x.Id) == true)
+                        .ThenBy(x => x.FullName, StringComparer.CurrentCultureIgnoreCase);
+                    foreach (var emp in ordered)
+                    {
+                        if (!seen.Add(emp.Id)) continue;
+                        var positionPart = string.IsNullOrWhiteSpace(emp.Position) ? string.Empty : $" · {emp.Position}";
+                        options.Add(new PromptOption(emp.Id.ToString("D"), $"{emp.FullName} ({emp.EmployeeCode}){positionPart}"));
+                    }
+                }
+            }
+            catch
+            {
+                // Fallback to teachers currently loaded in the Finance Workspace report.
+            }
+        }
+
+        if (_report?.TeacherCosts is { Count: > 0 } teachers)
+        {
+            foreach (var teacher in teachers.Where(x => x.EmployeeId != Guid.Empty).OrderBy(x => x.TeacherName, StringComparer.CurrentCultureIgnoreCase))
+            {
+                if (!seen.Add(teacher.EmployeeId)) continue;
+                var codePart = string.IsNullOrWhiteSpace(teacher.EmployeeCode) ? string.Empty : $" ({teacher.EmployeeCode})";
+                options.Add(new PromptOption(teacher.EmployeeId.ToString("D"), $"{teacher.TeacherName}{codePart}"));
+            }
+        }
+
+        return options;
     }
 
     private async void ReturnAdvance_Click(object sender, RoutedEventArgs e)

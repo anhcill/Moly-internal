@@ -571,7 +571,9 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         entity.BonusAmount = item.BonusAmount;
         entity.DeductionAmount = item.DeductionAmount;
         entity.PaymentStatus = item.PaymentStatus;
-        entity.PaidAt = item.PaidAt;
+        var isFullyPaidStatus = string.Equals(item.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(item.PaymentStatus, "settled", StringComparison.OrdinalIgnoreCase);
+        entity.PaidAt = isFullyPaidStatus ? item.PaidAt : null;
         entity.SourceUpdatedAt = item.SourceUpdatedAt;
         entity.SourceCalculatedAt = calculatedAt;
         entity.SyncedAt = syncedAt;

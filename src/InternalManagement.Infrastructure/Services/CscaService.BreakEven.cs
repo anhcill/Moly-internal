@@ -18,19 +18,65 @@ public sealed partial class CscaService
         var cls = await _db.CscaClasses
             .AsNoTracking()
             .Include(x => x.Students)
+            .Include(x => x.Staff)
+                .ThenInclude(s => s.Employee)
             .FirstOrDefaultAsync(x => x.Id == classId && !x.IsDeleted && x.CompanyId == companyId &&
                 (!businessUnitId.HasValue || x.BusinessUnitId == businessUnitId), ct);
         if (cls is null)
             return Result<ClassBreakEvenAnalysisDto>.Failure("Không tìm thấy lớp học CSCA.");
 
-        var rangeFrom = from ?? cls.StartDate ?? cls.CreatedAt;
-        var rangeTo = to ?? cls.EndDate?.Date.AddDays(1) ?? DateTime.UtcNow;
+        var allClassSnapshots = await LoadClassTeacherSnapshotsAsync(cls, ct);
+
+        DateTime rangeFrom;
+        DateTime rangeTo;
+        if (from.HasValue || to.HasValue)
+        {
+            rangeFrom = from ?? cls.StartDate ?? cls.CreatedAt;
+            rangeTo = to ?? cls.EndDate?.Date.AddDays(1) ?? DateTime.UtcNow;
+        }
+        else
+        {
+            var earliestSnap = allClassSnapshots.Count > 0 ? allClassSnapshots.Min(x => x.StartTime) : (DateTime?)null;
+            var latestSnap = allClassSnapshots.Count > 0 ? allClassSnapshots.Max(x => x.EndTime).AddDays(1) : (DateTime?)null;
+            var baseFrom = cls.StartDate ?? earliestSnap ?? cls.CreatedAt;
+            if (earliestSnap.HasValue && earliestSnap.Value < baseFrom) baseFrom = earliestSnap.Value;
+            var baseTo = cls.EndDate?.Date.AddDays(1) ?? latestSnap ?? DateTime.UtcNow.AddDays(1);
+            if (latestSnap.HasValue && latestSnap.Value > baseTo) baseTo = latestSnap.Value;
+            if (baseTo <= baseFrom) baseTo = baseFrom.AddDays(1);
+            if (baseTo - baseFrom > TimeSpan.FromDays(365)) baseTo = baseFrom.AddDays(365);
+            rangeFrom = baseFrom;
+            rangeTo = baseTo;
+        }
         if (rangeTo <= rangeFrom)
             return Result<ClassBreakEvenAnalysisDto>.Failure("Khoảng thời gian hòa vốn không hợp lệ.");
         if (rangeTo - rangeFrom > TimeSpan.FromDays(366))
             return Result<ClassBreakEvenAnalysisDto>.Failure("Khoảng thời gian hòa vốn không được vượt quá 366 ngày.");
 
-        var teacherCost = await GetClassTeacherCostAsync(cls, ct, rangeFrom, rangeTo);
+        var scopedSnapshots = allClassSnapshots
+            .Where(x => x.StartTime >= rangeFrom && x.StartTime < rangeTo)
+            .Where(x => !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
+                     && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var teacherAccrued = scopedSnapshots.Sum(x => x.AccruedAmount);
+        var teacherProjectedRaw = scopedSnapshots.Sum(x => x.ProjectedAmount ?? x.AccruedAmount);
+        var teacherLastSyncedAt = scopedSnapshots.Count == 0 ? (DateTime?)null : scopedSnapshots.Max(x => x.SyncedAt);
+        var totalSessionsCount = scopedSnapshots.Count;
+        var completedSessionsCount = scopedSnapshots.Count(x => x.IsCompleted);
+        var plannedHours = scopedSnapshots.Sum(x => x.DurationHours);
+        var completedHours = scopedSnapshots.Where(x => x.IsCompleted).Sum(x => x.DurationHours);
+        var projectedTeacherCost = Math.Max(teacherAccrued, teacherProjectedRaw);
+        var averageTeacherHourlyRate = plannedHours > 0m
+            ? Math.Round(projectedTeacherCost / plannedHours, 0)
+            : (scopedSnapshots.Where(x => x.EffectiveHourlyRate > 0m).Select(x => x.EffectiveHourlyRate).FirstOrDefault());
+
+        var teacherNames = cls.Staff
+            .Where(s => s.Employee is not null && !string.IsNullOrWhiteSpace(s.Employee.FullName))
+            .Select(s => s.Employee!.FullName)
+            .Concat(scopedSnapshots.Select(x => x.TeacherName).Where(n => !string.IsNullOrWhiteSpace(n)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var teachersSummary = teacherNames.Count > 0 ? string.Join(", ", teacherNames) : "Chưa phân công";
+
         decimal fixedCost = 0;
         decimal variableCost = 0;
         decimal unclassifiedExpense = 0;
@@ -88,15 +134,15 @@ public sealed partial class CscaService
         var activeStudents = cls.Students.Where(x => x.PaymentStatus is not PaymentStatus.Cancelled and not PaymentStatus.Refunded).ToList();
         var enrolledStudents = activeStudents.Count;
         var paidStudents = activeStudents.Count(x => x.PaymentStatus == PaymentStatus.Paid);
+        var totalDiscountAmount = activeStudents.Sum(x => x.DiscountAmount);
         var actualRevenue = cls.Students.Sum(x => x.PaidAmount);
         var potentialRevenue = activeStudents.Sum(x => GetPayableTuition(cls.TuitionFee, x.DiscountAmount));
         var averageRevenue = enrolledStudents > 0 ? potentialRevenue / enrolledStudents : cls.TuitionFee;
         // Session-based teacher pay is committed per class, not proportional to enrolment.
-        var projectedTeacherCost = Math.Max(teacherCost.AccruedAmount, teacherCost.ProjectedAmount);
         var projectedFixedCost = fixedCost + unclassifiedExpense + projectedTeacherCost;
         var variablePerStudent = enrolledStudents > 0 ? variableCost / enrolledStudents : 0;
         var contribution = averageRevenue - variablePerStudent;
-        decimal? breakEvenStudents = contribution > 0 && teacherCost.LastSyncedAt.HasValue &&
+        decimal? breakEvenStudents = contribution > 0 && teacherLastSyncedAt.HasValue &&
             (enrolledStudents > 0 || variableCost == 0)
             ? Math.Ceiling(projectedFixedCost / contribution)
             : null;
@@ -106,7 +152,7 @@ public sealed partial class CscaService
 
         if (enrolledStudents == 0)
             warnings.Add("Lớp chưa có học viên; chưa thể tính chi phí biến đổi bình quân trên học viên.");
-        if (teacherCost.LastSyncedAt is null)
+        if (teacherLastSyncedAt is null)
             warnings.Add("Chưa có snapshot chi phí giảng viên từ CSCA Course trong phạm vi lớp này.");
         if (contribution <= 0)
             warnings.Add("Biên đóng góp trên mỗi học viên không dương; lớp chưa có điểm hòa vốn hữu hạn.");
@@ -121,10 +167,20 @@ public sealed partial class CscaService
             To = rangeTo,
             EnrolledStudents = enrolledStudents,
             PaidStudents = paidStudents,
+            ListedTuitionFee = cls.TuitionFee,
+            TotalDiscountAmount = totalDiscountAmount,
             ActualRevenue = actualRevenue,
             PotentialRevenue = potentialRevenue,
-            TeacherAccruedCost = teacherCost.AccruedAmount,
+            TeacherAccruedCost = teacherAccrued,
             TeacherProjectedCost = projectedTeacherCost,
+            TotalSessionsCount = totalSessionsCount,
+            CompletedSessionsCount = completedSessionsCount,
+            PlannedHours = plannedHours,
+            CompletedHours = completedHours,
+            AverageTeacherHourlyRate = averageTeacherHourlyRate,
+            TeachersSummary = teachersSummary,
+            ClassStartDate = cls.StartDate,
+            ClassEndDate = cls.EndDate,
             LedgerFixedCost = fixedCost,
             LedgerVariableCost = variableCost,
             LedgerUnclassifiedExpense = unclassifiedExpense,
@@ -134,9 +190,34 @@ public sealed partial class CscaService
             BreakEvenStudents = breakEvenStudents,
             BreakEvenRevenue = breakEvenRevenue,
             BreakEvenReachable = breakEvenStudents.HasValue,
-            TeacherCostLastSyncedAt = teacherCost.LastSyncedAt,
+            TeacherCostLastSyncedAt = teacherLastSyncedAt,
             Warnings = warnings
         });
+    }
+
+    private async Task<List<Domain.Entities.HrPayroll.CscaTeacherCostSnapshot>> LoadClassTeacherSnapshotsAsync(
+        CscaClass cls, CancellationToken ct)
+    {
+        if (_integrationDb is null)
+            return [];
+
+        var sourceIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            cls.Id.ToString("N"),
+            cls.Id.ToString("D")
+        };
+        var mappedSourceIds = await _integrationDb.ApplicationClassMaps.AsNoTracking()
+            .Where(x => x.CompanyId == cls.CompanyId && x.CscaClassId == cls.Id)
+            .Select(x => x.ExternalClassId)
+            .ToListAsync(ct);
+        foreach (var mappedId in mappedSourceIds.Where(x => !string.IsNullOrWhiteSpace(x)))
+            sourceIds.Add(mappedId.Trim());
+
+        var exactSourceIds = sourceIds.ToList();
+        return await _integrationDb.CscaTeacherCostSnapshots.AsNoTracking()
+            .Where(x => x.CompanyId == cls.CompanyId && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent &&
+                        exactSourceIds.Contains(x.ClassSourceId))
+            .ToListAsync(ct);
     }
 
     private static bool IsPayrollReference(FinanceTransaction transaction) =>

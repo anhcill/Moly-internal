@@ -20,16 +20,24 @@ public sealed partial class FinanceWorkspaceService
             .OrderByDescending(x => x.PaidAt)
             .ThenByDescending(x => x.CreatedAt)
             .ToListAsync(ct);
-        if (paymentRows.Count == 0)
+        var advanceRows = await Scope(db.TeacherAdvances.AsNoTracking(), companyId)
+            .Where(x => x.Status != "Cancelled")
+            .OrderByDescending(x => x.IssuedAt)
+            .ThenByDescending(x => x.CreatedAt)
+            .ToListAsync(ct);
+        if (paymentRows.Count == 0 && advanceRows.Count == 0)
             return [];
 
         var teacherById = teachers.ToDictionary(x => x.EmployeeId);
-        var employeeIds = paymentRows.Select(x => x.EmployeeId).Distinct().ToList();
+        var employeeIds = paymentRows.Select(x => x.EmployeeId)
+            .Concat(advanceRows.Select(x => x.EmployeeId))
+            .Distinct()
+            .ToList();
         var employees = await db.Employees.AsNoTracking()
             .Where(x => x.CompanyId == companyId && employeeIds.Contains(x.Id))
             .ToDictionaryAsync(x => x.Id, ct);
 
-        return paymentRows.Select(row =>
+        var items = paymentRows.Select(row =>
         {
             teacherById.TryGetValue(row.EmployeeId, out var workspace);
             employees.TryGetValue(row.EmployeeId, out var emp);
@@ -80,6 +88,55 @@ public sealed partial class FinanceWorkspaceService
                 LmsSyncedAt: row.LmsSyncedAt,
                 CreatedBy: row.CreatedBy);
         }).ToList();
+
+        foreach (var adv in advanceRows)
+        {
+            teacherById.TryGetValue(adv.EmployeeId, out var workspace);
+            employees.TryGetValue(adv.EmployeeId, out var emp);
+            var localIssued = adv.IssuedAt.AddHours(7);
+            var code = $"TU-{localIssued:yyyyMMdd}-{adv.Id.ToString("N")[..6].ToUpperInvariant()}";
+            var effectiveAdvanceRow = workspace?.Advances?.FirstOrDefault(a => a.Id == adv.Id);
+            var remainingAdvance = effectiveAdvanceRow?.RemainingAmount
+                ?? Math.Max(0m, adv.Amount - adv.ReturnedAmount - adv.AppliedAmount);
+            var appliedOrAuto = effectiveAdvanceRow?.AppliedAmount ?? adv.AppliedAmount;
+            items.Add(new TeacherPayoutHistoryDto(
+                Id: adv.Id,
+                ReceiptCode: code,
+                EmployeeId: adv.EmployeeId,
+                TeacherName: emp?.FullName ?? workspace?.TeacherName ?? "Giáo viên",
+                EmployeeCode: emp?.EmployeeCode ?? workspace?.EmployeeCode,
+                Email: emp?.Email ?? workspace?.Email,
+                Phone: emp?.Phone ?? workspace?.Phone,
+                BankName: emp?.BankName ?? workspace?.BankName,
+                BankAccountNumber: emp?.BankAccountNumber ?? workspace?.BankAccountNumber,
+                BankAccountHolder: emp?.BankAccountHolder ?? workspace?.BankAccountHolder,
+                TeacherLmsId: workspace?.TeacherLmsId,
+                PeriodLabel: $"T{localIssued:MM/yyyy}",
+                GrossEarnedAmount: 0m,
+                BonusAmount: 0m,
+                DeductionAmount: 0m,
+                NetPayableAmount: adv.Amount,
+                SettledBeforeThis: 0m,
+                CashAmount: adv.Amount,
+                AdvanceAppliedAmount: appliedOrAuto,
+                RemainingAfterThis: remainingAdvance,
+                SettlementStatusAfter: "advance",
+                PaymentMethod: "Advance",
+                TransferReference: null,
+                PaidAt: adv.IssuedAt,
+                Description: string.IsNullOrWhiteSpace(adv.Description) ? "Ứng trước giáo viên" : adv.Description,
+                ProofDocumentId: null,
+                ProofUrl: null,
+                ProofFileName: null,
+                LmsSyncStatus: "NotApplicable",
+                LmsSyncError: null,
+                LmsSyncedAt: null,
+                CreatedBy: adv.CreatedBy));
+        }
+
+        return items
+            .OrderByDescending(x => x.PaidAt)
+            .ToList();
     }
 
     public async Task<Result<TeacherPaymentProofDto>> UploadTeacherPaymentProofAsync(

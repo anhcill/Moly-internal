@@ -225,12 +225,40 @@ public sealed partial class ApiClient
     {
         public DateTime LocalPaidAt => PaidAt.AddHours(7);
         public string PaidAtDisplay => LocalPaidAt.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
-        public decimal TotalSettledThisTime => CashAmount + AdvanceAppliedAmount;
+        public bool IsAdvance => string.Equals(PaymentMethod, "Advance", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(SettlementStatusAfter, "advance", StringComparison.OrdinalIgnoreCase);
+        public decimal TotalSettledThisTime => IsAdvance ? CashAmount : CashAmount + AdvanceAppliedAmount;
         public bool HasProof => !string.IsNullOrWhiteSpace(ProofUrl);
-        public bool IsFullyCleared => RemainingAfterThis <= 0 || string.Equals(SettlementStatusAfter, "paid", StringComparison.OrdinalIgnoreCase);
-        public string StatusLabel => IsFullyCleared ? "Trả đủ (sạch nợ)" : "Trả 1 phần (còn nợ)";
+        public bool IsFullyCleared => !IsAdvance && (RemainingAfterThis <= 0 || string.Equals(SettlementStatusAfter, "paid", StringComparison.OrdinalIgnoreCase));
+        public string PayoutTypeLabel => IsAdvance
+            ? "Tạm ứng"
+            : CashAmount == 0m && AdvanceAppliedAmount > 0m
+                ? "Cấn trừ ứng"
+                : "Chuyển lương";
+        public string PayoutBreakdownDisplay
+        {
+            get
+            {
+                if (IsAdvance)
+                {
+                    return AdvanceAppliedAmount > 0m
+                        ? $"Tạm ứng (đã cấn {AdvanceAppliedAmount:N0}đ · dư {RemainingAfterThis:N0}đ)"
+                        : $"Tạm ứng trước khóa dạy (chưa cấn trừ)";
+                }
+                var parts = new List<string>();
+                if (GrossEarnedAmount > 0m) parts.Add($"Lương dạy {GrossEarnedAmount:N0}đ");
+                if (BonusAmount > 0m) parts.Add($"+ Thưởng {BonusAmount:N0}đ");
+                if (DeductionAmount > 0m) parts.Add($"− Khấu trừ {DeductionAmount:N0}đ");
+                if (AdvanceAppliedAmount > 0m) parts.Add($"− Cấn ứng {AdvanceAppliedAmount:N0}đ");
+                return parts.Count > 0 ? string.Join(" ", parts) : (Description ?? "Chuyển lương");
+            }
+        }
+        public string StatusLabel => IsAdvance
+            ? (RemainingAfterThis <= 0m ? "Đã cấn/hoàn hết" : $"Ứng còn dư {RemainingAfterThis:N0}đ")
+            : (IsFullyCleared ? "Trả đủ (sạch nợ)" : "Trả 1 phần (còn nợ)");
         public string PaymentMethodLabel => (PaymentMethod ?? string.Empty).ToLowerInvariant() switch
         {
+            "advance" => "Tạm ứng trước",
             "cash" => "Tiền mặt",
             "advanceoffset" => "Cấn trừ ứng",
             _ => "Chuyển khoản"
@@ -241,14 +269,17 @@ public sealed partial class ApiClient
         public string BankSummaryDisplay => !string.IsNullOrWhiteSpace(BankAccountNumber)
             ? $"{BankName ?? "NH"} · {BankAccountNumber}"
             : (BankName ?? "—");
-        public string ProofStatusDisplay => HasProof
-            ? (string.IsNullOrWhiteSpace(ProofFileName) ? "✓ Có ảnh bill" : $"✓ {ProofFileName}")
-            : "Chưa up bill";
+        public string ProofStatusDisplay => IsAdvance
+            ? "Phiếu tạm ứng"
+            : HasProof
+                ? (string.IsNullOrWhiteSpace(ProofFileName) ? "✓ Có ảnh bill" : $"✓ {ProofFileName}")
+                : "Chưa up bill";
         public string LmsSyncStatusDisplay => (LmsSyncStatus ?? string.Empty).ToLowerInvariant() switch
         {
             "synced" => "✓ Đã đồng bộ",
             "failed" => "⚠ Lỗi đồng bộ",
             "pending" => "Chờ đồng bộ",
+            "notapplicable" => "Nội bộ (tạm ứng)",
             _ => "Chưa gắn LMS"
         };
         public string ActorDisplay => string.IsNullOrWhiteSpace(CreatedBy) ? "Hệ thống" : CreatedBy!;

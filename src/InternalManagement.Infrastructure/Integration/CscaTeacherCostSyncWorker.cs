@@ -30,13 +30,24 @@ public sealed class CscaTeacherCostSyncWorker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Brief delay so API startup/health checks complete immediately before first background sync.
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+
         while (!stoppingToken.IsCancellationRequested)
         {
             var section = _configuration.GetSection("Integrations:CscaCourseLms:TeacherCostSyncWorker");
-            var enabled = section.GetValue<bool>("Enabled");
             var baseUrl = _configuration["Integrations:CscaCourseLms:BaseUrl"];
-            var intervalSeconds = Math.Clamp(section.GetValue<int?>("PollIntervalSeconds") ?? 900, 30, 3600);
-            var lookbackDays = Math.Clamp(section.GetValue<int?>("LookbackDays") ?? 45, 1, 365);
+            // Default to automatic sync whenever CSCA Course LMS BaseUrl is configured unless explicitly disabled.
+            var enabled = section.GetValue<bool?>("Enabled") ?? !string.IsNullOrWhiteSpace(baseUrl);
+            var intervalSeconds = Math.Clamp(section.GetValue<int?>("PollIntervalSeconds") ?? 180, 30, 3600);
+            var lookbackDays = Math.Clamp(section.GetValue<int?>("LookbackDays") ?? 120, 1, 365);
             var includeProjected = section.GetValue<bool?>("IncludeProjected") ?? true;
 
             if (enabled && !string.IsNullOrWhiteSpace(baseUrl))

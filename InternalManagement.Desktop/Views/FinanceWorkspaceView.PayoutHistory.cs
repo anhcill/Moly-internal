@@ -27,24 +27,26 @@ public partial class FinanceWorkspaceView
         if (TeacherPayoutHistoryEmptyText is not null)
             TeacherPayoutHistoryEmptyText.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var fullCount = filtered.Count(x => x.IsFullyCleared);
-        var partialCount = filtered.Count - fullCount;
+        var payments = filtered.Where(x => !x.IsAdvance).ToList();
+        var advances = filtered.Where(x => x.IsAdvance).ToList();
+        var fullCount = payments.Count(x => x.IsFullyCleared);
+        var partialCount = payments.Count - fullCount;
         var cashTotal = filtered.Sum(x => x.CashAmount);
-        var advTotal = filtered.Sum(x => x.AdvanceAppliedAmount);
-        var proofCount = filtered.Count(x => x.HasProof);
-        var syncedCount = filtered.Count(x => string.Equals(x.LmsSyncStatus, "Synced", StringComparison.OrdinalIgnoreCase));
-        var failedCount = filtered.Count(x => string.Equals(x.LmsSyncStatus, "Failed", StringComparison.OrdinalIgnoreCase));
+        var advTotal = payments.Sum(x => x.AdvanceAppliedAmount);
+        var proofCount = payments.Count(x => x.HasProof);
+        var syncedCount = payments.Count(x => string.Equals(x.LmsSyncStatus, "Synced", StringComparison.OrdinalIgnoreCase));
+        var failedCount = payments.Count(x => string.Equals(x.LmsSyncStatus, "Failed", StringComparison.OrdinalIgnoreCase));
 
         if (PayoutHistoryCountText is not null)
-            PayoutHistoryCountText.Text = $"{filtered.Count} đợt";
+            PayoutHistoryCountText.Text = $"{filtered.Count} giao dịch";
         if (PayoutHistorySplitHintText is not null)
-            PayoutHistorySplitHintText.Text = $"{fullCount} trả đủ · {partialCount} trả 1 phần";
+            PayoutHistorySplitHintText.Text = $"{fullCount} trả đủ · {partialCount} trả 1 phần · {advances.Count} tạm ứng";
         if (PayoutHistoryCashTotalText is not null)
             PayoutHistoryCashTotalText.Text = string.Format(Vi, "{0:N0} đ", cashTotal);
         if (PayoutHistoryAdvanceTotalText is not null)
             PayoutHistoryAdvanceTotalText.Text = string.Format(Vi, "{0:N0} đ", advTotal);
         if (PayoutHistoryProofAndSyncText is not null)
-            PayoutHistoryProofAndSyncText.Text = $"{proofCount}/{filtered.Count} bill · {syncedCount} đồng bộ";
+            PayoutHistoryProofAndSyncText.Text = $"{proofCount}/{payments.Count} bill · {syncedCount} đồng bộ";
         if (PayoutHistorySyncAlertText is not null)
         {
             PayoutHistorySyncAlertText.Text = failedCount > 0
@@ -71,11 +73,12 @@ public partial class FinanceWorkspaceView
         var statusTag = (PayoutHistoryStatusCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
         query = statusTag switch
         {
-            "Paid" => query.Where(x => x.IsFullyCleared),
-            "Partial" => query.Where(x => !x.IsFullyCleared),
-            "HasProof" => query.Where(x => x.HasProof),
-            "MissingProof" => query.Where(x => !x.HasProof),
-            "SyncFailed" => query.Where(x => string.Equals(x.LmsSyncStatus, "Failed", StringComparison.OrdinalIgnoreCase)),
+            "Paid" => query.Where(x => !x.IsAdvance && x.IsFullyCleared),
+            "Partial" => query.Where(x => !x.IsAdvance && !x.IsFullyCleared),
+            "Advance" => query.Where(x => x.IsAdvance),
+            "HasProof" => query.Where(x => !x.IsAdvance && x.HasProof),
+            "MissingProof" => query.Where(x => !x.IsAdvance && !x.HasProof),
+            "SyncFailed" => query.Where(x => !x.IsAdvance && string.Equals(x.LmsSyncStatus, "Failed", StringComparison.OrdinalIgnoreCase)),
             _ => query
         };
 
@@ -104,6 +107,11 @@ public partial class FinanceWorkspaceView
     {
         var row = SelectedPayoutHistory();
         if (row is null) return;
+        if (row.IsAdvance)
+        {
+            ShowError("Đây là giao dịch Tạm ứng nội bộ (không đính kèm bill chuyển lương).");
+            return;
+        }
         if (!row.HasProof)
         {
             ShowError("Giao dịch này chưa có ảnh bill chuyển khoản. Hãy bấm 'Up / Đổi ảnh bill' để bổ sung chứng từ Cloudinary.");
@@ -116,6 +124,11 @@ public partial class FinanceWorkspaceView
     {
         var row = SelectedPayoutHistory();
         if (row is null || _working || _apiClient is null) return;
+        if (row.IsAdvance)
+        {
+            ShowError("Chức năng đính kèm bill Cloudinary áp dụng cho đợt Chuyển lương.");
+            return;
+        }
 
         var picker = new OpenFileDialog
         {
@@ -221,6 +234,11 @@ public partial class FinanceWorkspaceView
     {
         var row = SelectedPayoutHistory();
         if (row is null || _working || _apiClient is null) return;
+        if (row.IsAdvance)
+        {
+            ShowError("Phiếu Tạm ứng được theo dõi nội bộ và tự động cấn trừ vào đợt Chuyển lương khi đồng bộ Course.");
+            return;
+        }
 
         _working = true;
         WorkspaceTabs.IsEnabled = false;
@@ -244,8 +262,22 @@ public partial class FinanceWorkspaceView
         if (TeacherPayoutHistoryGrid?.SelectedItem is not ApiClient.FinanceTeacherPayoutHistoryItem row)
             return;
 
+        if (row.IsAdvance)
+        {
+            var advInfo =
+                $"Mã phiếu tạm ứng: {row.ReceiptCode} · Kỳ: {row.PeriodLabel}\n" +
+                $"Giáo viên: {row.TeacherName}\n" +
+                $"Ngày ứng: {row.PaidAtDisplay} · Người lập: {row.ActorDisplay}\n\n" +
+                $"• Số tiền đã chuyển ứng: {row.CashAmount:N0} đ\n" +
+                $"• Đã tự động cấn trừ vào lương dạy: {row.AdvanceAppliedAmount:N0} đ\n" +
+                $"• Số ứng còn dư chưa cấn: {row.RemainingAfterThis:N0} đ ({row.StatusLabel})\n" +
+                $"• Ghi chú: {row.Description}";
+            MessageBox.Show(DialogOwner, advInfo, "Chi tiết phiếu tạm ứng giáo viên", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
         var info =
-            $"Mã phiếu: {row.ReceiptCode} · Kỳ: {row.PeriodLabel}\n" +
+            $"Mã phiếu: {row.ReceiptCode} · Loại: {row.PayoutTypeLabel} · Kỳ: {row.PeriodLabel}\n" +
             $"Giáo viên: {row.TeacherName}\n" +
             $"Ngày chuyển: {row.PaidAtDisplay} · Người chi: {row.ActorDisplay}\n\n" +
             $"• Công buổi dạy: {row.GrossEarnedAmount:N0} đ\n" +

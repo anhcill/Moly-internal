@@ -482,7 +482,7 @@ public sealed partial class PayrollService
         string.Equals(status, "canceled", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSnapshotPaid(CscaTeacherCostSnapshot snapshot) =>
-        snapshot.PaidAt.HasValue ||
         string.Equals(snapshot.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(snapshot.PaymentStatus, "settled", StringComparison.OrdinalIgnoreCase);
+        string.Equals(snapshot.PaymentStatus, "settled", StringComparison.OrdinalIgnoreCase) ||
+        (string.IsNullOrWhiteSpace(snapshot.PaymentStatus) && snapshot.PaidAt.HasValue);
 }

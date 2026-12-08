@@ -381,10 +381,21 @@ public sealed record ClassBreakEvenAnalysisDto
     public DateTime To { get; init; }
     public int EnrolledStudents { get; init; }
     public int PaidStudents { get; init; }
+    public decimal ListedTuitionFee { get; init; }
+    public decimal TotalDiscountAmount { get; init; }
     public decimal ActualRevenue { get; init; }
     public decimal PotentialRevenue { get; init; }
+    public decimal UncollectedTuition => Math.Max(0m, PotentialRevenue - ActualRevenue);
     public decimal TeacherAccruedCost { get; init; }
     public decimal TeacherProjectedCost { get; init; }
+    public int TotalSessionsCount { get; init; }
+    public int CompletedSessionsCount { get; init; }
+    public decimal PlannedHours { get; init; }
+    public decimal CompletedHours { get; init; }
+    public decimal AverageTeacherHourlyRate { get; init; }
+    public string TeachersSummary { get; init; } = string.Empty;
+    public DateTime? ClassStartDate { get; init; }
+    public DateTime? ClassEndDate { get; init; }
     public decimal LedgerFixedCost { get; init; }
     public decimal LedgerVariableCost { get; init; }
     public decimal LedgerUnclassifiedExpense { get; init; }
@@ -399,6 +410,8 @@ public sealed record ClassBreakEvenAnalysisDto
     public decimal ContributionMarginPerStudent { get; init; }
     public decimal? BreakEvenStudents { get; init; }
     public decimal? BreakEvenRevenue { get; init; }
+    public int? StudentsAboveBreakEven => BreakEvenStudents.HasValue ? EnrolledStudents - (int)BreakEvenStudents.Value : null;
+    public int? PaidStudentsAboveBreakEven => BreakEvenStudents.HasValue ? PaidStudents - (int)BreakEvenStudents.Value : null;
     public bool BreakEvenReachable { get; init; }
     public string TeacherCostSource { get; init; } = "CSCA_COURSE";
     public DateTime? TeacherCostLastSyncedAt { get; init; }

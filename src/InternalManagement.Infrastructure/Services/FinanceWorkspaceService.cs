@@ -334,14 +334,17 @@ public sealed partial class FinanceWorkspaceService(
 
     private async Task<TeacherCostWorkspaceDto> Teacher(Guid company, Guid employee, CancellationToken ct) => (await GetTeacherCostsForCompany(company, ct)).First(x => x.EmployeeId == employee);
 
-    private static bool IsSourcePaid(string? status, DateTime? paidAt) => paidAt.HasValue || string.Equals(status, "paid", StringComparison.OrdinalIgnoreCase) || string.Equals(status, "settled", StringComparison.OrdinalIgnoreCase);
+    private static bool IsSourcePaid(string? status, DateTime? paidAt) =>
+        string.Equals(status, "paid", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(status, "settled", StringComparison.OrdinalIgnoreCase) ||
+        (string.IsNullOrWhiteSpace(status) && paidAt.HasValue);
 
     public async Task<Result<TeacherCostWorkspaceDto>> IssueAdvanceAsync(IssueTeacherAdvanceRequest request, CancellationToken ct)
     {
         if (request.Amount <= 0 || !ValidKey(request.IdempotencyKey)) return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền ứng dương và IdempotencyKey.");
         var company = await CompanyAsync(ct); if (company is null) return Result<TeacherCostWorkspaceDto>.Failure("Không xác định được công ty hiện tại.");
-        var employee = await Scope(db.Employees, company.Value).FirstOrDefaultAsync(x => x.Id == request.EmployeeId && !x.IsDeleted, ct);
-        var unit = request.BusinessUnitId ?? employee?.BusinessUnitId ?? currentUser?.BusinessUnitId;
+        var employee = await db.Employees.FirstOrDefaultAsync(x => x.CompanyId == company.Value && x.Id == request.EmployeeId && !x.IsDeleted, ct);
+        var unit = request.BusinessUnitId ?? currentUser?.BusinessUnitId ?? employee?.BusinessUnitId;
         if (employee is null || !await ValidUnit(company.Value, unit, ct)) return Result<TeacherCostWorkspaceDto>.Failure("Giáo viên/đơn vị không thuộc phạm vi được phép.");
         var existing = await Scope(db.TeacherAdvances, company.Value).FirstOrDefaultAsync(x => x.IdempotencyKey == Key(request.IdempotencyKey), ct);
         if (existing is not null) return existing.EmployeeId == request.EmployeeId && existing.BusinessUnitId == unit && SameCashRequest(existing.Amount, request.Amount, existing.IssuedAt, request.IssuedAt, existing.Description, request.Description) ? Result<TeacherCostWorkspaceDto>.Success(await Teacher(company.Value, employee.Id, ct)) : Result<TeacherCostWorkspaceDto>.Failure("IdempotencyKey đã dùng cho giao dịch khác.");
@@ -375,16 +378,25 @@ public sealed partial class FinanceWorkspaceService(
 
     public async Task<Result<TeacherCostWorkspaceDto>> PayTeacherAsync(PayTeacherRequest request, CancellationToken ct)
     {
-        if (request.Amount < 0 || request.ApplyAdvanceAmount < 0 || request.Amount + request.ApplyAdvanceAmount <= 0 || !ValidKey(request.IdempotencyKey))
+        if (request.Amount < 0 || request.ApplyAdvanceAmount < 0 || !ValidKey(request.IdempotencyKey))
             return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền thanh toán/khấu trừ ứng hợp lệ và IdempotencyKey.");
         if (request.BonusAmount is < 0 || request.DeductionAmount is < 0)
             return Result<TeacherCostWorkspaceDto>.Failure("Tiền thưởng và khấu trừ không được âm.");
         var company = await CompanyAsync(ct); if (company is null) return Result<TeacherCostWorkspaceDto>.Failure("Không xác định được công ty hiện tại.");
-        var employee = await Scope(db.Employees, company.Value).FirstOrDefaultAsync(x => x.Id == request.EmployeeId && !x.IsDeleted, ct);
-        var unit = request.BusinessUnitId ?? employee?.BusinessUnitId ?? currentUser?.BusinessUnitId;
+        var employee = await db.Employees.FirstOrDefaultAsync(x => x.CompanyId == company.Value && x.Id == request.EmployeeId && !x.IsDeleted, ct);
+        var unit = request.BusinessUnitId ?? currentUser?.BusinessUnitId ?? employee?.BusinessUnitId;
         if (employee is null || !await ValidUnit(company.Value, unit, ct)) return Result<TeacherCostWorkspaceDto>.Failure("Giáo viên/đơn vị không thuộc phạm vi được phép.");
         var existing = await Scope(db.TeacherPayments, company.Value).FirstOrDefaultAsync(x => x.IdempotencyKey == Key(request.IdempotencyKey), ct);
-        if (existing is not null) return existing.EmployeeId == request.EmployeeId && existing.BusinessUnitId == unit && SameCashRequest(existing.Amount, request.Amount, existing.PaidAt, request.PaidAt, existing.Description, request.Description) && existing.AdvanceAppliedAmount == request.ApplyAdvanceAmount ? Result<TeacherCostWorkspaceDto>.Success(await Teacher(company.Value, employee.Id, ct)) : Result<TeacherCostWorkspaceDto>.Failure("IdempotencyKey đã dùng cho giao dịch khác.");
+        if (existing is not null)
+        {
+            var advanceMatches = existing.AdvanceAppliedAmount == request.ApplyAdvanceAmount
+                || (request.ApplyAdvanceAmount == 0m && existing.AdvanceAppliedAmount > 0m);
+            return existing.EmployeeId == request.EmployeeId && existing.BusinessUnitId == unit
+                && SameCashRequest(existing.Amount, request.Amount, existing.PaidAt, request.PaidAt, existing.Description, request.Description)
+                && advanceMatches
+                ? Result<TeacherCostWorkspaceDto>.Success(await Teacher(company.Value, employee.Id, ct))
+                : Result<TeacherCostWorkspaceDto>.Failure("IdempotencyKey đã dùng cho giao dịch khác.");
+        }
         var costs = (await GetTeacherCostsForCompany(company.Value, ct)).FirstOrDefault(x => x.EmployeeId == employee.Id);
         if (costs is null) return Result<TeacherCostWorkspaceDto>.Failure("Chưa có dữ liệu công giảng dạy cho giáo viên này.");
 
@@ -395,68 +407,8 @@ public sealed partial class FinanceWorkspaceService(
         var facts = (await factsQuery.OrderBy(x => x.StartTime).ThenBy(x => x.Id).ToListAsync(ct))
             .Where(x => !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase) && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase)).ToList();
 
-        var effectiveBonus = request.BonusAmount ?? costs.BonusAmount;
-        var effectiveDeduction = request.DeductionAmount ?? costs.DeductionAmount;
-        if (facts.Count > 0 && (request.BonusAmount.HasValue || request.DeductionAmount.HasValue))
-        {
-            foreach (var fact in facts)
-            {
-                fact.BonusAmount = effectiveBonus;
-                fact.DeductionAmount = effectiveDeduction;
-                fact.SourceUpdatedAt = DateTime.UtcNow;
-                fact.LocalSettlementVersion++;
-            }
-        }
-
-        var adjustedNetEarned = Math.Max(0m, costs.GrossEarnedAmount + effectiveBonus - effectiveDeduction);
-        var settledBeforeTransfer = Math.Min(adjustedNetEarned, costs.SettledAmount);
-        var effectiveUnpaidEarned = Math.Max(0m, adjustedNetEarned - settledBeforeTransfer);
-        if (request.Amount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tiền thanh toán vượt số tiền mặt còn phải trả sau khi trừ ứng.");
-        var advances = await Scope(db.TeacherAdvances, company.Value).Where(x => x.EmployeeId == employee.Id && x.Status == "Open").OrderBy(x => x.IssuedAt).ThenBy(x => x.Id).ToListAsync(ct);
-        if (request.ApplyAdvanceAmount > costs.RemainingAdvance) return Result<TeacherCostWorkspaceDto>.Failure("Phần trừ ứng vượt số ứng còn lại sau khi tự động cấn công đã dạy.");
-        if (request.Amount + request.ApplyAdvanceAmount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tổng tiền và phần trừ ứng vượt công giáo viên còn phải trả.");
-
-        var toApply = request.ApplyAdvanceAmount;
-        foreach (var advance in advances) { var applied = Math.Min(toApply, advance.Amount - advance.ReturnedAmount - advance.AppliedAmount); advance.AppliedAmount += applied; toApply -= applied; advance.Status = advance.Amount == advance.ReturnedAmount + advance.AppliedAmount ? "Settled" : "Open"; }
-
-        var paidAtUtc = Utc(request.PaidAt);
-        var remainingAfterThis = Math.Max(0m, effectiveUnpaidEarned - request.Amount - request.ApplyAdvanceAmount);
-        var settlementStatusAfter = remainingAfterThis == 0m ? "paid" : "partial";
-        var paymentMethod = !string.IsNullOrWhiteSpace(request.PaymentMethod)
-            ? request.PaymentMethod.Trim()
-            : (request.Amount == 0m && request.ApplyAdvanceAmount > 0m ? "AdvanceOffset" : "BankTransfer");
-        var periodLabel = !string.IsNullOrWhiteSpace(request.PeriodLabel)
-            ? request.PeriodLabel.Trim()
-            : $"T{paidAtUtc.AddHours(7):MM/yyyy}";
-        var payment = new TeacherPayment
-        {
-            CompanyId = company.Value,
-            BusinessUnitId = unit,
-            EmployeeId = employee.Id,
-            Amount = request.Amount,
-            AdvanceAppliedAmount = request.ApplyAdvanceAmount,
-            GrossEarnedSnapshot = costs.GrossEarnedAmount,
-            BonusSnapshot = effectiveBonus,
-            DeductionSnapshot = effectiveDeduction,
-            NetPayableSnapshot = adjustedNetEarned,
-            SettledBeforeThis = settledBeforeTransfer,
-            RemainingAfterThis = remainingAfterThis,
-            SettlementStatusAfter = settlementStatusAfter,
-            PeriodLabel = periodLabel,
-            PaymentMethod = paymentMethod,
-            BankNameSnapshot = employee.BankName,
-            BankAccountNumberSnapshot = employee.BankAccountNumber,
-            BankAccountHolderSnapshot = employee.BankAccountHolder,
-            TransferReference = string.IsNullOrWhiteSpace(request.TransferReference) ? null : request.TransferReference.Trim(),
-            PaidAt = paidAtUtc,
-            Description = Text(request.Description, $"Thanh toán lương giáo viên {employee.FullName}"),
-            IdempotencyKey = Key(request.IdempotencyKey),
-            LmsSyncStatus = costs.TeacherLmsId is > 0 ? "Pending" : "NotLinked",
-            CreatedBy = currentUser?.Username ?? "System"
-        };
-        payment.ReceiptCode = $"CL-{paidAtUtc.AddHours(7):yyyyMMdd}-{payment.Id.ToString("N")[..6].ToUpperInvariant()}";
-
-        // Guard against double-paying snapshots already included in an Approved/Paid/Published payroll period.
+        // Guard against double-paying snapshots already included in an Approved/Paid/Published payroll period
+        // BEFORE mutating any tracked entities (snapshots or advances).
         if (facts.Count > 0)
         {
             var paidOrApprovedPeriods = await db.PayrollPeriods.AsNoTracking()
@@ -479,8 +431,104 @@ public sealed partial class FinanceWorkspaceService(
             }
         }
 
+        var effectiveBonus = request.BonusAmount ?? costs.BonusAmount;
+        var effectiveDeduction = request.DeductionAmount ?? costs.DeductionAmount;
+
         var oldAllocations = await Scope(db.TeacherPaymentAllocations, company.Value).ToListAsync(ct);
-        var toAllocate = request.Amount + request.ApplyAdvanceAmount;
+        var priorPayments = await Scope(db.TeacherPayments.AsNoTracking(), company.Value)
+            .Where(x => x.EmployeeId == employee.Id)
+            .ToListAsync(ct);
+        var advances = (await Scope(db.TeacherAdvances, company.Value)
+            .Where(x => x.EmployeeId == employee.Id && x.Status != "Cancelled")
+            .OrderBy(x => x.IssuedAt).ThenBy(x => x.Id)
+            .ToListAsync(ct))
+            .Where(x => x.Amount > x.ReturnedAmount + x.AppliedAmount)
+            .ToList();
+
+        var adjustedNetEarned = Math.Max(0m, costs.GrossEarnedAmount + effectiveBonus - effectiveDeduction);
+        var teachingSettled = facts.Sum(x => Math.Max(
+            IsSourcePaid(x.PaymentStatus, x.PaidAt) ? x.AccruedAmount : 0m,
+            oldAllocations.Where(a => a.TeacherCostSnapshotId == x.Id).Sum(a => a.Amount)));
+        var allCompletedFactsPaid = facts.Any(x => x.IsCompleted) && facts.Where(x => x.IsCompleted).All(x => IsSourcePaid(x.PaymentStatus, x.PaidAt));
+        var sourceSettled = allCompletedFactsPaid ? adjustedNetEarned : 0m;
+        var localPayments = priorPayments.Sum(x => x.Amount + x.AdvanceAppliedAmount);
+        var settledBeforeOpenAdvance = Math.Min(adjustedNetEarned, Math.Max(sourceSettled, Math.Max(teachingSettled, localPayments)));
+        var rawOpenAdvance = advances.Sum(x => x.Amount - x.ReturnedAmount - x.AppliedAmount);
+        var autoAdvanceToPersist = Math.Min(rawOpenAdvance, Math.Max(0m, adjustedNetEarned - settledBeforeOpenAdvance));
+        var effectiveUnpaidEarned = Math.Max(0m, adjustedNetEarned - settledBeforeOpenAdvance - autoAdvanceToPersist);
+        var remainingAdvanceAfterAuto = rawOpenAdvance - autoAdvanceToPersist;
+
+        if (request.Amount + request.ApplyAdvanceAmount + autoAdvanceToPersist <= 0m)
+            return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền thanh toán/khấu trừ ứng hợp lệ và IdempotencyKey.");
+        if (request.Amount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tiền thanh toán vượt số tiền mặt còn phải trả sau khi trừ ứng.");
+        if (request.ApplyAdvanceAmount > remainingAdvanceAfterAuto) return Result<TeacherCostWorkspaceDto>.Failure("Phần trừ ứng vượt số ứng còn lại sau khi tự động cấn công đã dạy.");
+        if (request.Amount + request.ApplyAdvanceAmount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tổng tiền và phần trừ ứng vượt công giáo viên còn phải trả.");
+
+        if (facts.Count > 0 && (request.BonusAmount.HasValue || request.DeductionAmount.HasValue))
+        {
+            foreach (var fact in facts)
+            {
+                fact.BonusAmount = effectiveBonus;
+                fact.DeductionAmount = effectiveDeduction;
+                fact.SourceUpdatedAt = DateTime.UtcNow;
+                fact.LocalSettlementVersion++;
+            }
+        }
+
+        // Persist both auto-consumed open advances and any explicit advance offset FIFO so
+        // TeacherAdvances.AppliedAmount and PayrollService stay 100% consistent with Finance Workspace.
+        var totalAdvanceAppliedNow = autoAdvanceToPersist + request.ApplyAdvanceAmount;
+        var toApply = totalAdvanceAppliedNow;
+        foreach (var advance in advances)
+        {
+            if (toApply <= 0m) break;
+            var available = advance.Amount - advance.ReturnedAmount - advance.AppliedAmount;
+            var applied = Math.Min(toApply, available);
+            advance.AppliedAmount += applied;
+            toApply -= applied;
+            advance.Status = advance.Amount <= advance.ReturnedAmount + advance.AppliedAmount ? "Settled" : "Open";
+        }
+
+        var paidAtUtc = Utc(request.PaidAt);
+        var remainingAfterThis = Math.Max(0m, effectiveUnpaidEarned - request.Amount - request.ApplyAdvanceAmount);
+        var settlementStatusAfter = remainingAfterThis == 0m ? "paid" : "partial";
+        var paymentMethod = !string.IsNullOrWhiteSpace(request.PaymentMethod)
+            ? request.PaymentMethod.Trim()
+            : (request.Amount == 0m && totalAdvanceAppliedNow > 0m ? "AdvanceOffset" : "BankTransfer");
+        var periodLabel = !string.IsNullOrWhiteSpace(request.PeriodLabel)
+            ? request.PeriodLabel.Trim()
+            : $"T{paidAtUtc.AddHours(7):MM/yyyy}";
+        var payment = new TeacherPayment
+        {
+            CompanyId = company.Value,
+            BusinessUnitId = unit,
+            EmployeeId = employee.Id,
+            Amount = request.Amount,
+            AdvanceAppliedAmount = totalAdvanceAppliedNow,
+            GrossEarnedSnapshot = costs.GrossEarnedAmount,
+            BonusSnapshot = effectiveBonus,
+            DeductionSnapshot = effectiveDeduction,
+            NetPayableSnapshot = adjustedNetEarned,
+            SettledBeforeThis = settledBeforeOpenAdvance,
+            RemainingAfterThis = remainingAfterThis,
+            SettlementStatusAfter = settlementStatusAfter,
+            PeriodLabel = periodLabel,
+            PaymentMethod = paymentMethod,
+            BankNameSnapshot = employee.BankName,
+            BankAccountNumberSnapshot = employee.BankAccountNumber,
+            BankAccountHolderSnapshot = employee.BankAccountHolder,
+            TransferReference = string.IsNullOrWhiteSpace(request.TransferReference) ? null : request.TransferReference.Trim(),
+            PaidAt = paidAtUtc,
+            Description = Text(request.Description, request.Amount == 0m && totalAdvanceAppliedNow > 0m
+                ? $"Cấn trừ tạm ứng lương giáo viên {employee.FullName}"
+                : $"Thanh toán lương giáo viên {employee.FullName}"),
+            IdempotencyKey = Key(request.IdempotencyKey),
+            LmsSyncStatus = costs.TeacherLmsId is > 0 ? "Pending" : "NotLinked",
+            CreatedBy = currentUser?.Username ?? "System"
+        };
+        payment.ReceiptCode = $"CL-{paidAtUtc.AddHours(7):yyyyMMdd}-{payment.Id.ToString("N")[..6].ToUpperInvariant()}";
+
+        var toAllocate = request.Amount + totalAdvanceAppliedNow;
         foreach (var fact in facts)
         {
             var alreadySettled = Math.Max(IsSourcePaid(fact.PaymentStatus, fact.PaidAt) ? fact.AccruedAmount : 0, oldAllocations.Where(x => x.TeacherCostSnapshotId == fact.Id).Sum(x => x.Amount));

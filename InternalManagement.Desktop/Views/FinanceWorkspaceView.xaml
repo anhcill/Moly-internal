@@ -280,7 +280,7 @@
                             <StackPanel>
                                 <TextBlock Text="ĐÃ TRẢ &amp; CẤN ỨNG" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
                                 <TextBlock x:Name="TeacherTotalSettledText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,1" />
-                                <TextBlock Text="Tiền đã chuyển + tự động trừ ứng" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                                <TextBlock x:Name="TeacherSettledBreakdownHintText" Text="Chuyển lương: 0 đ · Cấn ứng: 0 đ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
                             </StackPanel>
                         </Border>
                         <Border Background="{DynamicResource CardAltBgBrush}" CornerRadius="9" Padding="11,8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
@@ -317,9 +317,9 @@
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                             <Button Content="Mở Bảng lương Full" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ bảng lương toàn màn hình: chỉnh từng buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, quyền xem Course, chuyển lương, in A4 &amp; xuất Excel" />
                             <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Chuyển lương nhanh (trả đủ / 1 phần, upload bill Cloudinary &amp; đồng bộ Course)" />
-                            <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
+                            <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Ghi nhận ứng trước cho bất kỳ giáo viên/nhân sự nào (kể cả khóa mới chưa khai giảng) — hệ thống tự động cấn trừ khi phát sinh buổi dạy" />
                             <Button Content="Hoàn ứng" Click="ReturnAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
-                            <Button Content="↻ Đồng bộ LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" ToolTip="Kéo dữ liệu buổi dạy &amp; chấm công mới nhất từ CSCA Course LMS" />
+                            <Button Content="↻ Đồng bộ LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" ToolTip="Hệ thống tự động đồng bộ LMS mỗi 3 phút — bấm nếu cần làm mới ngay lập tức" />
                         </WrapPanel>
                     </DockPanel>
 
@@ -461,10 +461,11 @@
                                 <ComboBoxItem Content="Tất cả lịch sử" Tag="All" IsSelected="True" />
                                 <ComboBoxItem Content="Tháng đang chọn" Tag="SelectedMonth" />
                             </ComboBox>
-                            <ComboBox x:Name="PayoutHistoryStatusCombo" Width="165" Height="32" VerticalContentAlignment="Center" SelectionChanged="PayoutHistoryFilter_Changed">
-                                <ComboBoxItem Content="Tất cả đợt chi" Tag="All" IsSelected="True" />
-                                <ComboBoxItem Content="Trả đủ (sạch nợ)" Tag="Paid" />
-                                <ComboBoxItem Content="Trả 1 phần (còn nợ)" Tag="Partial" />
+                            <ComboBox x:Name="PayoutHistoryStatusCombo" Width="175" Height="32" VerticalContentAlignment="Center" SelectionChanged="PayoutHistoryFilter_Changed">
+                                <ComboBoxItem Content="Tất cả (lương + ứng)" Tag="All" IsSelected="True" />
+                                <ComboBoxItem Content="Chuyển lương · trả đủ" Tag="Paid" />
+                                <ComboBoxItem Content="Chuyển lương · 1 phần" Tag="Partial" />
+                                <ComboBoxItem Content="Tạm ứng giáo viên" Tag="Advance" />
                                 <ComboBoxItem Content="Đã có ảnh bill CK" Tag="HasProof" />
                                 <ComboBoxItem Content="Chưa up ảnh bill" Tag="MissingProof" />
                                 <ComboBoxItem Content="Lỗi đồng bộ Course" Tag="SyncFailed" />
@@ -484,20 +485,23 @@
                         <Grid>
                             <DataGrid x:Name="TeacherPayoutHistoryGrid" ColumnHeaderStyle="{StaticResource HistoryGridHeaderStyle}" MinHeight="340" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" RowHeight="42" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="TeacherPayoutHistoryGrid_MouseDoubleClick">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="MÃ PHIẾU" Binding="{Binding ReceiptCode}" Width="125" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" FontWeight="SemiBold" />
-                                    <DataGridTextColumn Header="NGÀY CHUYỂN" Binding="{Binding PaidAtDisplay}" Width="122" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                                    <DataGridTextColumn Header="GIÁO VIÊN" Binding="{Binding TeacherName}" Width="1.35*" MinWidth="145" ElementStyle="{StaticResource DataGridBoldTextCellStyle}" />
-                                    <DataGridTextColumn Header="KỲ" Binding="{Binding PeriodLabel}" Width="82" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                                    <DataGridTextColumn Header="LƯƠNG RÒNG" Binding="{Binding NetPayableAmount, StringFormat='{}{0:N0} đ'}" Width="120" ElementStyle="{StaticResource DataGridRightTextCellStyle}" />
+                                    <DataGridTextColumn Header="MÃ PHIẾU" Binding="{Binding ReceiptCode}" Width="122" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" FontWeight="SemiBold" />
+                                    <DataGridTextColumn Header="NGÀY CHI" Binding="{Binding PaidAtDisplay}" Width="118" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
+                                    <DataGridTextColumn Header="LOẠI CHI" Binding="{Binding PayoutTypeLabel}" Width="105" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" FontWeight="SemiBold" />
+                                    <DataGridTextColumn Header="GIÁO VIÊN" Binding="{Binding TeacherName}" Width="1.2*" MinWidth="140" ElementStyle="{StaticResource DataGridBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="KỲ" Binding="{Binding PeriodLabel}" Width="76" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
+                                    <DataGridTextColumn Header="CHI TIẾT KHOẢN TRẢ (LƯƠNG / THƯỞNG / KHẤU TRỪ)" Binding="{Binding PayoutBreakdownDisplay}" Width="1.75*" MinWidth="210" ElementStyle="{StaticResource DataGridTextCellStyle}" />
+                                    <DataGridTextColumn Header="CÔNG DẠY" Binding="{Binding GrossEarnedAmount, StringFormat='{}{0:N0} đ'}" Width="110" ElementStyle="{StaticResource DataGridRightTextCellStyle}" />
+                                    <DataGridTextColumn Header="THƯỞNG" Binding="{Binding BonusAmount, StringFormat='{}{0:N0} đ'}" Width="96" ElementStyle="{StaticResource DataGridRightEmeraldTextCellStyle}" />
+                                    <DataGridTextColumn Header="KHẤU TRỪ" Binding="{Binding DeductionAmount, StringFormat='{}{0:N0} đ'}" Width="96" ElementStyle="{StaticResource DataGridRightRedTextCellStyle}" />
                                     <DataGridTextColumn Header="CẤN ỨNG" Binding="{Binding AdvanceAppliedAmount, StringFormat='{}{0:N0} đ'}" Width="105" ElementStyle="{StaticResource DataGridRightAmberTextCellStyle}" />
-                                    <DataGridTextColumn Header="THỰC CHUYỂN" Binding="{Binding CashAmount, StringFormat='{}{0:N0} đ'}" Width="125" ElementStyle="{StaticResource DataGridRightEmeraldTextCellStyle}" FontWeight="Bold" />
-                                    <DataGridTextColumn Header="CÒN NỢ SAU ĐỢT" Binding="{Binding RemainingAfterThis, StringFormat='{}{0:N0} đ'}" Width="120" ElementStyle="{StaticResource DataGridRightRedTextCellStyle}" />
-                                    <DataGridTextColumn Header="TRẠNG THÁI ĐỢT" Binding="{Binding StatusLabel}" Width="130" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                                    <DataGridTextColumn Header="PHƯƠNG THỨC / MÃ GD" Binding="{Binding MethodAndRefDisplay}" Width="155" ElementStyle="{StaticResource DataGridTextCellStyle}" />
-                                    <DataGridTextColumn Header="CHỨNG TỪ BILL" Binding="{Binding ProofStatusDisplay}" Width="135" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
+                                    <DataGridTextColumn Header="THỰC CHUYỂN" Binding="{Binding CashAmount, StringFormat='{}{0:N0} đ'}" Width="122" ElementStyle="{StaticResource DataGridRightEmeraldTextCellStyle}" FontWeight="Bold" />
+                                    <DataGridTextColumn Header="CÒN NỢ / DƯ" Binding="{Binding RemainingAfterThis, StringFormat='{}{0:N0} đ'}" Width="115" ElementStyle="{StaticResource DataGridRightRedTextCellStyle}" />
+                                    <DataGridTextColumn Header="TRẠNG THÁI" Binding="{Binding StatusLabel}" Width="138" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
+                                    <DataGridTextColumn Header="PHƯƠNG THỨC / MÃ GD" Binding="{Binding MethodAndRefDisplay}" Width="148" ElementStyle="{StaticResource DataGridTextCellStyle}" />
+                                    <DataGridTextColumn Header="CHỨNG TỪ BILL" Binding="{Binding ProofStatusDisplay}" Width="130" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
                                     <DataGridTextColumn Header="ĐỒNG BỘ COURSE" Binding="{Binding LmsSyncStatusDisplay}" Width="118" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                                    <DataGridTextColumn Header="NGƯỜI CHI" Binding="{Binding ActorDisplay}" Width="105" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                                    <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Description}" Width="1.4*" MinWidth="150" ElementStyle="{StaticResource DataGridMutedTextCellStyle}" />
+                                    <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Description}" Width="1.35*" MinWidth="150" ElementStyle="{StaticResource DataGridMutedTextCellStyle}" />
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="TeacherPayoutHistoryEmptyText" Text="Chưa có giao dịch chuyển lương nào phù hợp bộ lọc. Khi bạn thực hiện 'Chuyển lương', toàn bộ chứng từ, ảnh bill và lịch sử sẽ được lưu chi tiết tại đây." Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextWrapping="Wrap" MaxWidth="540" TextAlignment="Center" />

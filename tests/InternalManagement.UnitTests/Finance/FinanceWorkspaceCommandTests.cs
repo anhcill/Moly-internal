@@ -1,6 +1,7 @@
 using FluentAssertions;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.Finance.DTOs;
+using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.EdTech;
 using InternalManagement.Domain.Entities.Finance;
@@ -10,6 +11,7 @@ using InternalManagement.Domain.Enums;
 using InternalManagement.Infrastructure.Persistence;
 using InternalManagement.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
 namespace InternalManagement.UnitTests.Finance;
@@ -75,8 +77,11 @@ public sealed class FinanceWorkspaceCommandTests
         (await service.PayTeacherAsync(payRequest, default)).Succeeded.Should().BeTrue();
         (await db.FinanceTransactions.CountAsync()).Should().Be(2);
         (await db.FinanceTransactions.SumAsync(x => x.Amount)).Should().Be(1000);
-        (await db.TeacherPaymentAllocations.SumAsync(x => x.Amount)).Should().Be(400);
+        (await db.TeacherPaymentAllocations.SumAsync(x => x.Amount)).Should().Be(1000, "cash (400) + persisted advance offset (600) settles the full snapshot");
         var advance = await db.TeacherAdvances.SingleAsync();
+        advance.AppliedAmount.Should().Be(600);
+        advance.Status.Should().Be("Settled");
+        snapshot.PaymentStatus.Should().Be("paid");
         (await service.ReturnAdvanceAsync(advance.Id, new(1, IdempotencyKey: "return-consumed"), default)).Succeeded.Should().BeFalse();
 
         snapshot.PaymentStatus = "paid"; snapshot.PaidAt = DateTime.UtcNow;
@@ -84,6 +89,226 @@ public sealed class FinanceWorkspaceCommandTests
         var afterSync = await service.GetTeacherCostsAsync(default);
         afterSync.Value!.Single().SettledAmount.Should().Be(1000, "later LMS paid flags cover the already allocated local settlement");
         (await service.PayTeacherAsync(new(employee.Id, 1, IdempotencyKey: "overpay"), default)).Succeeded.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task IssueAdvance_BeforeCourseStarts_AutoOffsetsWhenSessionsComplete_AndDoesNotDoubleDeductInLaterPayroll()
+    {
+        await using var db = NewDb();
+        var company = new Company { Name = "MOLI", Code = "MOLI" };
+        var cscaBu = new BusinessUnit { CompanyId = company.Id, Code = "CSCA", Name = "CSCA" };
+        // New teacher with no BU and zero snapshots yet (course has not started)
+        var teacher = new Employee
+        {
+            CompanyId = company.Id,
+            BusinessUnitId = null,
+            EmployeeCode = "MOLY-26999",
+            FullName = "Giáo viên khóa mới",
+            EmploymentType = EmploymentType.PART_TIME,
+            PartTimeCalculationMethod = PartTimeCalculationMethod.HOURLY,
+            PartTimeUnitRate = 500_000m,
+            Status = "Active"
+        };
+        db.AddRange(company, cscaBu, teacher);
+        await db.SaveChangesAsync();
+
+        var service = Service(db, company.Id, cscaBu.Id);
+
+        // 1. Issue 3,000,000 advance BEFORE any class/session starts
+        var adv = await service.IssueAdvanceAsync(new IssueTeacherAdvanceRequest(
+            teacher.Id, 3_000_000m, new DateTime(2026, 12, 1, 4, 0, 0, DateTimeKind.Utc),
+            "Ứng trước dạy khóa Toán mới", "adv-new-course-1"), default);
+        adv.Succeeded.Should().BeTrue();
+        adv.Value!.EarnedAmount.Should().Be(0m);
+        adv.Value.RemainingAdvance.Should().Be(3_000_000m);
+        adv.Value.UnpaidEarned.Should().Be(0m);
+        (await db.FinanceTransactions.CountAsync()).Should().Be(1);
+
+        // 2. Course starts in Dec 2026: teacher completes 4,000,000 worth of sessions
+        db.CscaTeacherCostSnapshots.Add(new CscaTeacherCostSnapshot
+        {
+            CompanyId = company.Id,
+            BusinessUnitId = cscaBu.Id,
+            EmployeeId = teacher.Id,
+            SourceSystem = "CSCA_COURSE",
+            SourceKey = "csca:dec:s1",
+            TeacherName = teacher.FullName,
+            ClassSourceId = "cls-new",
+            ClassTitle = "Toán T1",
+            StartTime = new DateTime(2026, 12, 10, 10, 0, 0, DateTimeKind.Utc),
+            EndTime = new DateTime(2026, 12, 10, 18, 0, 0, DateTimeKind.Utc),
+            Status = "ended",
+            IsCompleted = true,
+            DurationHours = 8m,
+            EffectiveHourlyRate = 500_000m,
+            AccruedAmount = 4_000_000m,
+            ProjectedAmount = 4_000_000m,
+            PaymentStatus = "pending",
+            IsCurrent = true
+        });
+        await db.SaveChangesAsync();
+
+        var beforePay = (await service.GetTeacherCostsAsync(default)).Value!.Single(x => x.EmployeeId == teacher.Id);
+        beforePay.EarnedAmount.Should().Be(4_000_000m);
+        beforePay.AdvancesApplied.Should().Be(3_000_000m);
+        beforePay.RemainingAdvance.Should().Be(0m);
+        beforePay.UnpaidEarned.Should().Be(1_000_000m);
+
+        // 3. Pay remaining 1,000,000 cash in Finance Workspace -> persists advance AppliedAmount = 3,000,000 & Settled
+        var pay = await service.PayTeacherAsync(new PayTeacherRequest(
+            teacher.Id, 1_000_000m, new DateTime(2026, 12, 20, 4, 0, 0, DateTimeKind.Utc),
+            "Trả phần còn lại sau cấn ứng", "pay-new-course-1"), default);
+        pay.Succeeded.Should().BeTrue();
+        pay.Value!.UnpaidEarned.Should().Be(0m);
+        pay.Value.SettledAmount.Should().Be(4_000_000m);
+        pay.Value.PaymentStatus.Should().Be("paid");
+
+        var storedAdv = await db.TeacherAdvances.SingleAsync();
+        storedAdv.AppliedAmount.Should().Be(3_000_000m);
+        storedAdv.Status.Should().Be("Settled");
+        var storedPay = await db.TeacherPayments.SingleAsync();
+        storedPay.Amount.Should().Be(1_000_000m);
+        storedPay.AdvanceAppliedAmount.Should().Be(3_000_000m);
+        (await db.FinanceTransactions.SumAsync(x => x.Amount)).Should().Be(4_000_000m);
+
+        // 4. Next month (Jan 2027) a new 500k session completes; Payroll must NOT re-deduct the already settled 3,000,000 advance!
+        db.CscaTeacherCostSnapshots.Add(new CscaTeacherCostSnapshot
+        {
+            CompanyId = company.Id,
+            BusinessUnitId = cscaBu.Id,
+            EmployeeId = teacher.Id,
+            SourceSystem = "CSCA_COURSE",
+            SourceKey = "csca:jan:s2",
+            TeacherName = teacher.FullName,
+            ClassSourceId = "cls-new",
+            ClassTitle = "Toán T1",
+            StartTime = new DateTime(2027, 1, 5, 10, 0, 0, DateTimeKind.Utc),
+            EndTime = new DateTime(2027, 1, 5, 11, 0, 0, DateTimeKind.Utc),
+            Status = "ended",
+            IsCompleted = true,
+            DurationHours = 1m,
+            EffectiveHourlyRate = 500_000m,
+            AccruedAmount = 500_000m,
+            ProjectedAmount = 500_000m,
+            PaymentStatus = "pending",
+            IsCurrent = true
+        });
+        await db.SaveChangesAsync();
+
+        var userMock = new Mock<ICurrentUserService>();
+        userMock.SetupGet(x => x.CompanyId).Returns(company.Id);
+        userMock.SetupGet(x => x.BusinessUnitId).Returns(cscaBu.Id);
+        userMock.SetupGet(x => x.Username).Returns("tester");
+        var payroll = new PayrollService(db, userMock.Object, NullLogger<PayrollService>.Instance);
+        var period = await payroll.CreatePayrollPeriodAsync(
+            new CreatePayrollPeriodRequest("Lương T01/2027", new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 31), cscaBu.Id), default);
+        var calc = await payroll.CalculatePayrollAsync(period.Value!.Id, default);
+        calc.Succeeded.Should().BeTrue();
+        var slip = calc.Value!.Payslips.Single(x => x.EmployeeId == teacher.Id);
+        slip.WorkEarnings.Should().Be(500_000m);
+        slip.TotalDeductions.Should().Be(0m, "settled advance must never be deducted again in later payroll periods");
+        slip.NetSalary.Should().Be(500_000m);
+    }
+
+    [Fact]
+    public async Task PayTeacher_ZeroCashAdvanceOffset_SettlesPartialAdvanceAndMarksSessionPaid()
+    {
+        await using var db = NewDb();
+        var (company, employee, snapshot) = await SeedTeacher(db); // accrued = 1000
+        var service = Service(db, company.Id);
+
+        // Advance 1,500 > earned 1,000
+        (await service.IssueAdvanceAsync(new IssueTeacherAdvanceRequest(employee.Id, 1500, IdempotencyKey: "adv-big"), default)).Succeeded.Should().BeTrue();
+
+        // Settle 0 cash to persist the 1,000 advance offset onto DB & mark snapshot paid
+        var offset = await service.PayTeacherAsync(new PayTeacherRequest(employee.Id, 0, IdempotencyKey: "offset-only-1"), default);
+        offset.Succeeded.Should().BeTrue();
+        offset.Value!.UnpaidEarned.Should().Be(0m);
+        offset.Value.RemainingAdvance.Should().Be(500m);
+        offset.Value.AdvancesApplied.Should().Be(1000m);
+        (await db.FinanceTransactions.CountAsync()).Should().Be(1, "zero-cash advance offset posts no extra cash transaction");
+        var adv = await db.TeacherAdvances.SingleAsync();
+        adv.AppliedAmount.Should().Be(1000m);
+        adv.Status.Should().Be("Open");
+        var pay = await db.TeacherPayments.SingleAsync();
+        pay.Amount.Should().Be(0m);
+        pay.AdvanceAppliedAmount.Should().Be(1000m);
+        pay.PaymentMethod.Should().Be("AdvanceOffset");
+        snapshot.PaymentStatus.Should().Be("paid");
+    }
+
+    [Fact]
+    public async Task PartialPaymentStatusWithNonNullPaidAt_MustNotMarkAllEarnedAsPaid()
+    {
+        await using var db = NewDb();
+        var company = new Company { Name = "MOLI", Code = "MOLI" };
+        var teacher = new Employee { CompanyId = company.Id, EmployeeCode = "MOLY-26001", FullName = "Lê Bá Quang Sang" };
+        var partialPaidAt = new DateTime(2026, 12, 4, 12, 0, 0, DateTimeKind.Utc);
+        db.AddRange(company, teacher,
+            new CscaTeacherCostSnapshot
+            {
+                CompanyId = company.Id, Employee = teacher, TeacherName = teacher.FullName,
+                SourceSystem = "CSCA_COURSE", SourceKey = "s1",
+                AccruedAmount = 4_000_000m, ProjectedAmount = 4_000_000m, IsCompleted = true,
+                PaymentStatus = "partial", PaidAt = partialPaidAt, StartTime = DateTime.UtcNow.AddDays(-5), IsCurrent = true
+            },
+            new CscaTeacherCostSnapshot
+            {
+                CompanyId = company.Id, Employee = teacher, TeacherName = teacher.FullName,
+                SourceSystem = "CSCA_COURSE", SourceKey = "s2",
+                AccruedAmount = 5_200_000m, ProjectedAmount = 5_200_000m, IsCompleted = true,
+                PaymentStatus = "partial", PaidAt = partialPaidAt, StartTime = DateTime.UtcNow.AddDays(-2), IsCurrent = true
+            },
+            new TeacherPayment
+            {
+                CompanyId = company.Id, EmployeeId = teacher.Id, Amount = 4_000_000m,
+                PaidAt = partialPaidAt, Description = "Chuyển đợt 1", IdempotencyKey = "partial-sang-1"
+            });
+        await db.SaveChangesAsync();
+
+        var service = Service(db, company.Id);
+        var row = (await service.GetTeacherCostsAsync(default)).Value!.Single();
+        row.EarnedAmount.Should().Be(9_200_000m);
+        row.SettledAmount.Should().Be(4_000_000m, "partial status with PaidAt timestamp must never be treated as 100% settled");
+        row.UnpaidEarned.Should().Be(5_200_000m);
+        row.PaymentStatus.Should().Be("partial");
+    }
+
+    [Fact]
+    public async Task PayoutHistory_IncludesBothSalaryPaymentsAndTeacherAdvances_WithBreakdown()
+    {
+        await using var db = NewDb();
+        var (company, teacherA, _) = await SeedTeacher(db);
+        var teacherB = new Employee { CompanyId = company.Id, EmployeeCode = "T2", FullName = "Hoàng Hà Chi" };
+        db.Employees.Add(teacherB);
+        await db.SaveChangesAsync();
+
+        var service = Service(db, company.Id);
+        var paid = await service.PayTeacherAsync(new PayTeacherRequest(
+            teacherA.Id, 1_100m, new DateTime(2026, 12, 4, 4, 0, 0, DateTimeKind.Utc),
+            "Trả lương + thưởng làm đề", "pay-a-1", BonusAmount: 200m, DeductionAmount: 100m), default);
+        paid.Succeeded.Should().BeTrue();
+        var adv = await service.IssueAdvanceAsync(new IssueTeacherAdvanceRequest(
+            teacherB.Id, 4_000_000m, new DateTime(2026, 11, 5, 4, 0, 0, DateTimeKind.Utc),
+            "Ứng tiền giáo viên Hoàng Hà Chi", "adv-b-1"), default);
+        adv.Succeeded.Should().BeTrue();
+
+        var report = await service.GetWorkspaceAsync(new DateTime(2026, 11, 1), 3, 100, 1, 0, default);
+        report.Succeeded.Should().BeTrue();
+        var histories = report.Value!.TeacherPaymentHistories;
+        histories.Should().HaveCount(2);
+
+        var payRow = histories.Single(x => x.EmployeeId == teacherA.Id);
+        payRow.BonusAmount.Should().Be(200m);
+        payRow.DeductionAmount.Should().Be(100m);
+        payRow.GrossEarnedAmount.Should().Be(1_000m);
+        payRow.CashAmount.Should().Be(1_100m);
+
+        var advRow = histories.Single(x => x.EmployeeId == teacherB.Id);
+        advRow.PaymentMethod.Should().Be("Advance");
+        advRow.SettlementStatusAfter.Should().Be("advance");
+        advRow.ReceiptCode.Should().StartWith("TU-");
+        advRow.CashAmount.Should().Be(4_000_000m);
     }
 
     [Fact]
