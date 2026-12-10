@@ -393,6 +393,25 @@ public partial class FinanceWorkspaceView
         return (fallbackStart, fallbackStart.AddMonths(1));
     }
 
+    private void SendTeacherPayrollGmail_Click(object sender, RoutedEventArgs e)
+    {
+        if (_report is null)
+        {
+            ShowError("Chưa có dữ liệu bảng lương giáo viên.");
+            return;
+        }
+
+        var teacher = SelectedTeacher();
+        if (teacher is null)
+        {
+            ShowError("Vui lòng chọn 1 giáo viên trong bảng phía trên trước khi gửi Gmail bảng lương.");
+            return;
+        }
+
+        var sessions = GetTeacherAllSessions(teacher);
+        TeacherPayrollEmailDialog.Show(DialogOwner, teacher, sessions, FromMonth);
+    }
+
     private async void ExportTeacherDetailsExcel_Click(object sender, RoutedEventArgs e)
     {
         if (_report is null)

@@ -90,6 +90,7 @@ public sealed partial class ApiClient
         string? periodLabel = null,
         decimal? bonusAmount = null,
         decimal? deductionAmount = null,
+        IReadOnlyList<long>? targetClassLmsIds = null,
         CancellationToken ct = default)
     {
         var body = new
@@ -104,7 +105,8 @@ public sealed partial class ApiClient
             TransferReference = transferReference,
             PeriodLabel = periodLabel,
             BonusAmount = bonusAmount,
-            DeductionAmount = deductionAmount
+            DeductionAmount = deductionAmount,
+            TargetClassLmsIds = targetClassLmsIds is { Count: > 0 } ? targetClassLmsIds : null
         };
         using var response = await SendFinanceWorkspaceAsync(HttpMethod.Post, "api/v1/finance/workspace/teacher-payments", body, ct);
         await EnsureFinanceWorkspaceSuccessAsync(response, ct);

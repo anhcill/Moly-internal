@@ -68,13 +68,72 @@ public sealed partial class FinanceWorkspaceService
             }
         }
 
+        foreach (var added in request.AddedSessions ?? [])
+        {
+            if (added.DurationHours is <= 0 or > 16)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Thời lượng buổi dạy thêm mới phải từ 0,25 – 16 giờ.");
+            if (added.HourlyRate < 0 || added.CustomAmount is < 0)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Đơn giá hoặc tiền cố định buổi thêm mới không được âm.");
+            if (added.EndTimeUtc <= added.StartTimeUtc)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Giờ kết thúc buổi dạy thêm mới phải sau giờ bắt đầu.");
+
+            var sampleSnap = activeSnapshots.FirstOrDefault(x => added.ClassLmsId > 0 && x.ClassLmsId == added.ClassLmsId)
+                ?? activeSnapshots.FirstOrDefault();
+            var manualId = Guid.NewGuid();
+            var startUtc = DateTime.SpecifyKind(added.StartTimeUtc, DateTimeKind.Utc);
+            var endUtc = DateTime.SpecifyKind(added.EndTimeUtc, DateTimeKind.Utc);
+            var manualSnap = new Domain.Entities.HrPayroll.CscaTeacherCostSnapshot
+            {
+                Id = manualId,
+                CompanyId = company.Value,
+                BusinessUnitId = sampleSnap?.BusinessUnitId ?? currentUser?.BusinessUnitId ?? employee.BusinessUnitId,
+                EmployeeId = employee.Id,
+                SourceSystem = "CSCA_COURSE",
+                SourceKey = $"manual:{manualId:N}",
+                TeacherSourceId = sampleSnap?.TeacherSourceId ?? employee.Id.ToString("D"),
+                TeacherLmsId = sampleSnap?.TeacherLmsId ?? 0,
+                TeacherName = employee.FullName,
+                TeacherUsername = sampleSnap?.TeacherUsername,
+                CourseSourceId = sampleSnap?.CourseSourceId,
+                CourseTitle = string.IsNullOrWhiteSpace(added.CourseTitle) ? sampleSnap?.CourseTitle : added.CourseTitle.Trim(),
+                ClassSourceId = sampleSnap?.ClassSourceId ?? (added.ClassLmsId > 0 ? $"lms:{added.ClassLmsId}" : "manual-class"),
+                ClassLmsId = added.ClassLmsId,
+                ClassTitle = string.IsNullOrWhiteSpace(added.ClassTitle) ? "Buổi bổ sung / Ngoài lịch" : added.ClassTitle.Trim(),
+                TeachingRole = string.IsNullOrWhiteSpace(added.TeachingRole) ? "lead" : added.TeachingRole.Trim(),
+                SessionSourceId = $"manual:{manualId:N}",
+                SessionLmsId = 0,
+                SessionTitle = string.IsNullOrWhiteSpace(added.SessionTitle) ? "Buổi dạy bổ sung" : added.SessionTitle.Trim(),
+                StartTime = startUtc,
+                EndTime = endUtc,
+                Status = "completed",
+                IsCompleted = added.IsPayable,
+                DurationHours = Math.Round(added.DurationHours, 2),
+                EffectiveHourlyRate = Math.Max(0m, added.HourlyRate),
+                CustomAmount = added.CustomAmount.HasValue ? Math.Round(added.CustomAmount.Value, 0) : null,
+                IsPayable = added.IsPayable,
+                SessionOverrideNote = string.IsNullOrWhiteSpace(added.Note) ? "Thêm thủ công trên bảng lương" : added.Note.Trim(),
+                PaymentStatus = "pending",
+                SourceCalculatedAt = now,
+                SourceUpdatedAt = now,
+                SyncedAt = now,
+                IsCurrent = true,
+                LocalSettlementVersion = 1
+            };
+            RecalculateSnapshotAmounts(manualSnap);
+            db.CscaTeacherCostSnapshots.Add(manualSnap);
+            activeSnapshots.Add(manualSnap);
+        }
+
         var lmsSessionOverrides = new List<LmsTeacherSessionSalaryOverride>();
         foreach (var sEdit in request.SessionOverrides ?? [])
         {
-            if (sEdit.DurationHours is <= 0 or > 16)
-                return Result<TeacherPayrollFullEditResultDto>.Failure("Thời lượng buổi dạy phải nằm trong khoảng 0,25 – 16 giờ.");
-            if (sEdit.HourlyRateOverride is < 0 || sEdit.CustomAmount is < 0)
-                return Result<TeacherPayrollFullEditResultDto>.Failure("Đơn giá hoặc thành tiền từng buổi không được âm.");
+            if (!sEdit.Delete && !sEdit.Reset)
+            {
+                if (sEdit.DurationHours is <= 0 or > 16)
+                    return Result<TeacherPayrollFullEditResultDto>.Failure("Thời lượng buổi dạy phải nằm trong khoảng 0,25 – 16 giờ.");
+                if (sEdit.HourlyRateOverride is < 0 || sEdit.CustomAmount is < 0)
+                    return Result<TeacherPayrollFullEditResultDto>.Failure("Đơn giá hoặc thành tiền từng buổi không được âm.");
+            }
 
             var snap = activeSnapshots.FirstOrDefault(x =>
                 (sEdit.SnapshotId.HasValue && x.Id == sEdit.SnapshotId.Value) ||
@@ -82,6 +141,37 @@ public sealed partial class FinanceWorkspaceService
 
             if (snap is not null)
             {
+                if (sEdit.Delete)
+                {
+                    if (snap.SourceKey.StartsWith("manual:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        snap.IsCurrent = false;
+                        snap.Status = "cancelled";
+                    }
+                    else
+                    {
+                        snap.Status = "cancelled";
+                    }
+                    snap.IsPayable = false;
+                    snap.IsCompleted = false;
+                    snap.AccruedAmount = 0m;
+                    snap.ProjectedAmount = 0m;
+                    snap.SessionOverrideNote = string.IsNullOrWhiteSpace(sEdit.Note) ? "Đã xóa khỏi bảng lương" : sEdit.Note.Trim();
+                    snap.SourceUpdatedAt = now;
+                    snap.LocalSettlementVersion++;
+                    activeSnapshots.Remove(snap);
+
+                    if (snap.SessionLmsId > 0)
+                    {
+                        lmsSessionOverrides.Add(new LmsTeacherSessionSalaryOverride(
+                            snap.SessionLmsId,
+                            IsPayable: false,
+                            IsCompletedOverride: false,
+                            Note: snap.SessionOverrideNote,
+                            Reset: false));
+                    }
+                    continue;
+                }
                 if (sEdit.Reset)
                 {
                     var fallbackDuration = snap.EndTime > snap.StartTime
@@ -99,8 +189,19 @@ public sealed partial class FinanceWorkspaceService
                 }
                 else
                 {
+                    if (sEdit.StartTimeUtc.HasValue && sEdit.EndTimeUtc.HasValue && sEdit.EndTimeUtc.Value > sEdit.StartTimeUtc.Value)
+                    {
+                        snap.StartTime = DateTime.SpecifyKind(sEdit.StartTimeUtc.Value, DateTimeKind.Utc);
+                        snap.EndTime = DateTime.SpecifyKind(sEdit.EndTimeUtc.Value, DateTimeKind.Utc);
+                        if (!sEdit.DurationHours.HasValue)
+                            snap.DurationHours = Math.Clamp(Math.Round((decimal)(snap.EndTime - snap.StartTime).TotalHours, 2), 0.25m, 16m);
+                    }
                     if (sEdit.DurationHours.HasValue)
+                    {
                         snap.DurationHours = Math.Round(sEdit.DurationHours.Value, 2);
+                        if (!sEdit.EndTimeUtc.HasValue && snap.StartTime != default)
+                            snap.EndTime = snap.StartTime.AddHours((double)snap.DurationHours);
+                    }
                     if (sEdit.HourlyRateOverride.HasValue)
                         snap.EffectiveHourlyRate = Math.Max(0m, sEdit.HourlyRateOverride.Value);
                     if (sEdit.CustomAmount.HasValue)
@@ -196,7 +297,9 @@ public sealed partial class FinanceWorkspaceService
                 snap.SalaryVisibleToTeacher = request.SalaryVisibleToTeacher.Value;
             if (effectiveStatus is "partial" or "pending" or "hold" or "processing")
             {
-                if (!snap.IsCompleted || remainingAmount > 0m)
+                // Preserve individually settled snapshots when another class is still unpaid.
+                var alreadyPaidSnapshot = IsSourcePaid(snap.PaymentStatus, snap.PaidAt) && totalSettled > 0m;
+                if (!alreadyPaidSnapshot && (!snap.IsCompleted || remainingAmount > 0m))
                 {
                     snap.PaymentStatus = effectiveStatus;
                     if (effectiveStatus == "pending" && totalSettled == 0m)

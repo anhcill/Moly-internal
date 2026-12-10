@@ -332,7 +332,25 @@ public sealed partial class FinanceWorkspaceService(
         }).OrderBy(x => x.TeacherName).ToList();
     }
 
-    private async Task<TeacherCostWorkspaceDto> Teacher(Guid company, Guid employee, CancellationToken ct) => (await GetTeacherCostsForCompany(company, ct)).First(x => x.EmployeeId == employee);
+    private async Task<TeacherCostWorkspaceDto> Teacher(Guid company, Guid employee, CancellationToken ct)
+    {
+        var found = (await GetTeacherCostsForCompany(company, ct)).FirstOrDefault(x => x.EmployeeId == employee);
+        if (found is not null)
+            return found;
+
+        var emp = await db.Employees.AsNoTracking().FirstOrDefaultAsync(x => x.CompanyId == company && x.Id == employee, ct);
+        return new TeacherCostWorkspaceDto(employee, emp?.FullName ?? "Giáo viên", 0m, 0m, 0m, 0m, 0m, 0m, 0m, [])
+        {
+            EmployeeCode = emp?.EmployeeCode,
+            Email = emp?.Email,
+            Phone = emp?.Phone,
+            Position = emp?.Position,
+            BankName = emp?.BankName,
+            BankAccountNumber = emp?.BankAccountNumber,
+            BankAccountHolder = emp?.BankAccountHolder,
+            PaymentStatus = "pending"
+        };
+    }
 
     private static bool IsSourcePaid(string? status, DateTime? paidAt) =>
         string.Equals(status, "paid", StringComparison.OrdinalIgnoreCase) ||
@@ -458,11 +476,38 @@ public sealed partial class FinanceWorkspaceService(
         var effectiveUnpaidEarned = Math.Max(0m, adjustedNetEarned - settledBeforeOpenAdvance - autoAdvanceToPersist);
         var remainingAdvanceAfterAuto = rawOpenAdvance - autoAdvanceToPersist;
 
+        var targetClassIds = request.TargetClassLmsIds?
+            .Where(id => id > 0)
+            .Distinct()
+            .ToHashSet();
+        var hasClassFilter = targetClassIds is { Count: > 0 };
+        var allocationFacts = hasClassFilter
+            ? facts.Where(f => targetClassIds!.Contains(f.ClassLmsId)).ToList()
+            : facts;
+        if (hasClassFilter && allocationFacts.Count == 0)
+            return Result<TeacherCostWorkspaceDto>.Failure("Không tìm thấy buổi dạy nào thuộc các khóa/lớp đã chọn để thanh toán.");
+
         if (request.Amount + request.ApplyAdvanceAmount + autoAdvanceToPersist <= 0m)
             return Result<TeacherCostWorkspaceDto>.Failure("Cần số tiền thanh toán/khấu trừ ứng hợp lệ và IdempotencyKey.");
         if (request.Amount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tiền thanh toán vượt số tiền mặt còn phải trả sau khi trừ ứng.");
         if (request.ApplyAdvanceAmount > remainingAdvanceAfterAuto) return Result<TeacherCostWorkspaceDto>.Failure("Phần trừ ứng vượt số ứng còn lại sau khi tự động cấn công đã dạy.");
         if (request.Amount + request.ApplyAdvanceAmount > effectiveUnpaidEarned) return Result<TeacherCostWorkspaceDto>.Failure("Tổng tiền và phần trừ ứng vượt công giáo viên còn phải trả.");
+
+        if (hasClassFilter)
+        {
+            var selectedUnpaidTeaching = allocationFacts.Sum(f =>
+            {
+                var already = Math.Max(
+                    IsSourcePaid(f.PaymentStatus, f.PaidAt) ? f.AccruedAmount : 0m,
+                    oldAllocations.Where(a => a.TeacherCostSnapshotId == f.Id).Sum(a => a.Amount));
+                return Math.Max(0m, f.AccruedAmount - already);
+            });
+            var netBonusAdjustment = Math.Max(0m, effectiveBonus - effectiveDeduction);
+            var maxForSelectedScope = Math.Min(effectiveUnpaidEarned, selectedUnpaidTeaching + netBonusAdjustment);
+            if (request.Amount + request.ApplyAdvanceAmount > maxForSelectedScope)
+                return Result<TeacherCostWorkspaceDto>.Failure(
+                    $"Số tiền thanh toán ({request.Amount + request.ApplyAdvanceAmount:N0} đ) vượt quá phần công nợ còn lại của các khóa/lớp đã chọn ({maxForSelectedScope:N0} đ).");
+        }
 
         if (facts.Count > 0 && (request.BonusAmount.HasValue || request.DeductionAmount.HasValue))
         {
@@ -529,25 +574,37 @@ public sealed partial class FinanceWorkspaceService(
         payment.ReceiptCode = $"CL-{paidAtUtc.AddHours(7):yyyyMMdd}-{payment.Id.ToString("N")[..6].ToUpperInvariant()}";
 
         var toAllocate = request.Amount + totalAdvanceAppliedNow;
-        foreach (var fact in facts)
+        void AllocateToSnapshots(IEnumerable<Domain.Entities.HrPayroll.CscaTeacherCostSnapshot> targetFacts, ref decimal budget)
         {
-            var alreadySettled = Math.Max(IsSourcePaid(fact.PaymentStatus, fact.PaidAt) ? fact.AccruedAmount : 0, oldAllocations.Where(x => x.TeacherCostSnapshotId == fact.Id).Sum(x => x.Amount));
-            var allocated = Math.Min(toAllocate, Math.Max(0, fact.AccruedAmount - alreadySettled));
-            if (allocated == 0) continue;
-            db.TeacherPaymentAllocations.Add(new TeacherPaymentAllocation { CompanyId = company.Value, BusinessUnitId = fact.BusinessUnitId, TeacherPaymentId = payment.Id, TeacherCostSnapshotId = fact.Id, Amount = allocated });
-            fact.LocalSettlementVersion++;
-            if (alreadySettled + allocated >= fact.AccruedAmount && fact.AccruedAmount > 0)
+            foreach (var fact in targetFacts)
             {
-                fact.PaymentStatus = "paid";
-                fact.PaidAt = payment.PaidAt;
+                if (budget <= 0m) break;
+                var alreadySettled = Math.Max(IsSourcePaid(fact.PaymentStatus, fact.PaidAt) ? fact.AccruedAmount : 0, oldAllocations.Where(x => x.TeacherCostSnapshotId == fact.Id).Sum(x => x.Amount));
+                var allocated = Math.Min(budget, Math.Max(0, fact.AccruedAmount - alreadySettled));
+                if (allocated == 0) continue;
+                db.TeacherPaymentAllocations.Add(new TeacherPaymentAllocation { CompanyId = company.Value, BusinessUnitId = fact.BusinessUnitId, TeacherPaymentId = payment.Id, TeacherCostSnapshotId = fact.Id, Amount = allocated });
+                fact.LocalSettlementVersion++;
+                if (alreadySettled + allocated >= fact.AccruedAmount && fact.AccruedAmount > 0)
+                {
+                    fact.PaymentStatus = "paid";
+                    fact.PaidAt = payment.PaidAt;
+                }
+                else if (alreadySettled + allocated > 0 && remainingAfterThis > 0)
+                {
+                    fact.PaymentStatus = "partial";
+                }
+                budget -= allocated;
             }
-            else if (alreadySettled + allocated > 0 && remainingAfterThis > 0)
-            {
-                fact.PaymentStatus = "partial";
-            }
-            toAllocate -= allocated;
         }
-        if (remainingAfterThis > 0m)
+
+        AllocateToSnapshots(allocationFacts, ref toAllocate);
+        if (hasClassFilter && toAllocate > 0m && autoAdvanceToPersist > 0m)
+        {
+            var autoExcessBudget = Math.Min(toAllocate, autoAdvanceToPersist);
+            var remainingFacts = facts.Where(f => !targetClassIds!.Contains(f.ClassLmsId));
+            AllocateToSnapshots(remainingFacts, ref autoExcessBudget);
+        }
+        if (remainingAfterThis > 0m && !hasClassFilter)
         {
             foreach (var unpaidFact in facts.Where(x => x.IsCompleted && !IsSourcePaid(x.PaymentStatus, x.PaidAt)))
             {

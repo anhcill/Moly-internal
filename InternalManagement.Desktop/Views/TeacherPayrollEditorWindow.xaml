@@ -1,17 +1,19 @@
 <Window x:Class="InternalManagement.Desktop.Views.TeacherPayrollEditorWindow"
+        x:Name="EditorRoot"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Bảng Lương Chi Tiết &amp; Chỉnh Sửa Toàn Diện — MOLY"
         WindowState="Maximized"
         WindowStartupLocation="CenterOwner"
-        MinWidth="1120"
+        MinWidth="1160"
         MinHeight="680"
         Background="{DynamicResource WindowBgBrush}">
     <Window.Resources>
         <Style x:Key="EditorGridHeaderStyle" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
-            <Setter Property="Padding" Value="8,7" />
-            <Setter Property="MinHeight" Value="42" />
-            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="ContentTemplate">
                 <Setter.Value>
                     <DataTemplate>
@@ -20,10 +22,138 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Clean dark/light inline cell input (no ugly white WPF edit box) -->
+        <Style x:Key="InlineGridInputStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="{DynamicResource CardAltBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextDarkBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource PrimaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderLightBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="Padding" Value="6,0" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                SnapsToDevicePixels="True">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          VerticalAlignment="Center"
+                                          Margin="{TemplateBinding Padding}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource BorderMediumBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="1.4" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Modern 1-click pill toggle for CountForPay (replaces ugly white square CheckBox) -->
+        <Style x:Key="InlinePayToggleStyle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="MinWidth" Value="62" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Pill"
+                                CornerRadius="13"
+                                Padding="9,0"
+                                Background="{DynamicResource CardAltBgBrush}"
+                                BorderBrush="{DynamicResource BorderMediumBrush}"
+                                BorderThickness="1">
+                            <TextBlock x:Name="Lbl"
+                                       Text="Không"
+                                       FontSize="10.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextSubtleBrush}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Pill" Property="Background" Value="#10B981" />
+                                <Setter TargetName="Pill" Property="BorderBrush" Value="#059669" />
+                                <Setter TargetName="Lbl" Property="Text" Value="✓ Tính" />
+                                <Setter TargetName="Lbl" Property="Foreground" Value="#FFFFFF" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Pill" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Compact micro stepper button for -0.5h / +0.5h / inline reset -->
+        <Style x:Key="MicroStepButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Background" Value="{DynamicResource CardAltBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderLightBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="BtnBd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="5">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBd" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Quick chip pill for inline toolbar -->
+        <Style x:Key="QuickChipButtonStyle" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
     </Window.Resources>
 
-    <Grid Margin="18,14,18,14">
+    <Grid Margin="16,12,16,12">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -31,152 +161,175 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- ROW 0: HEADER BAR -->
-        <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,10">
+        <!-- ROW 0: COMPACT HEADER BAR -->
+        <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="12,8" Margin="0,0,0,8">
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                        <TextBlock Text="BẢNG LƯƠNG GIÁO VIÊN TOÀN DIỆN" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
-                        <TextBlock x:Name="SubtitleText" Text="Chỉnh từng buổi, đơn giá, cộng/trừ, thưởng/khấu trừ và đồng bộ thẳng sang CSCA Course" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock Text="BẢNG LƯƠNG GIÁO VIÊN TOÀN DIỆN" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
+                        <TextBlock x:Name="SubtitleText" Text="Chỉnh trực tiếp ngày/giờ, đơn giá, tiền buổi và đồng bộ sang CSCA Course" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
                     </StackPanel>
-                    <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderMediumBrush}" BorderThickness="1" CornerRadius="8" Padding="8,4" VerticalAlignment="Center">
+                    <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderMediumBrush}" BorderThickness="1" CornerRadius="8" Padding="8,3" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Giáo viên:" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <ComboBox x:Name="TeacherSelectorCombo" Width="250" Height="30" VerticalContentAlignment="Center" DisplayMemberPath="TeacherName" SelectionChanged="TeacherSelectorCombo_SelectionChanged" />
+                            <TextBlock Text="Giáo viên:" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                            <ComboBox x:Name="TeacherSelectorCombo" Width="235" Height="28" VerticalContentAlignment="Center" DisplayMemberPath="TeacherName" SelectionChanged="TeacherSelectorCombo_SelectionChanged" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
 
                 <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                    <Button x:Name="SaveSyncButton" Content="Lưu &amp; Đồng bộ Course" Click="SaveAndSync_Click" Style="{StaticResource ModernPrimaryButton}" Height="34" Padding="15,0" Margin="0,0,8,0" ToolTip="Lưu mọi chỉnh sửa từng buổi, đơn giá, thưởng/khấu trừ và đẩy sang CSCA Course để giáo viên xem ngay" />
-                    <Button x:Name="PayTeacherButton" Content="Chuyển lương" Click="PayTeacher_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="13,0" Margin="0,0,8,0" ToolTip="Mở cửa sổ chuyển lương đủ / 1 phần kèm upload ảnh bill Cloudinary" />
-                    <Button Content="In phiếu lương (A4)" Click="PrintPayslip_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" Margin="0,0,8,0" />
-                    <Button Content="Xuất Excel" Click="ExportExcel_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" Margin="0,0,8,0" />
-                    <Button Content="Đóng" Click="Close_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" />
+                    <Button x:Name="SaveSyncButton" Content="Lưu &amp; Đồng bộ Course" Click="SaveAndSync_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Lưu mọi chỉnh sửa, thêm/xóa buổi, thời gian, đơn giá, thưởng/khấu trừ và đẩy sang CSCA Course" />
+                    <Button x:Name="PayTeacherButton" Content="Chuyển lương" Click="PayTeacher_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ chuyển lương lẻ / gộp nhiều khóa kèm ảnh bill Cloudinary" />
+                    <Button Content="Gửi Gmail GV" Click="SendPayrollGmail_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Gửi bảng lương chi tiết + file Excel (.xlsx) thẳng tới Gmail giảng viên" />
+                    <Button Content="In phiếu (A4)" Click="PrintPayslip_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
+                    <Button Content="Xuất Excel" Click="ExportExcel_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
+                    <Button Content="Đóng" Click="Close_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" />
                 </WrapPanel>
             </DockPanel>
         </Border>
 
-        <!-- ROW 1: 6 LIVE KPI SUMMARY CARDS -->
-        <UniformGrid Grid.Row="1" Columns="6" Margin="0,0,0,10">
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,8,0">
+        <!-- ROW 1: 6 COMPACT LIVE KPI CARDS -->
+        <UniformGrid Grid.Row="1" Columns="6" Margin="0,0,0,8">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="CÔNG BUỔI ĐÃ DẠY" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiGrossText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,2,0,1" />
-                    <TextBlock x:Name="KpiSessionsHintText" Text="0 buổi · 0 giờ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock x:Name="KpiGrossLabelText" Text="CÔNG BUỔI ĐÃ DẠY" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiGrossText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiSessionsHintText" Text="0 buổi · 0 giờ" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,8,0">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="THƯỞNG (+)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiBonusText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,1" />
-                    <TextBlock Text="Cộng thêm tổng kỳ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock Text="THƯỞNG (+)" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiBonusText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,0" />
+                    <TextBlock Text="Cộng thêm tổng kỳ" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,8,0">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="KHẤU TRỪ (−)" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiDeductionText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#EF4444" Margin="0,2,0,1" />
-                    <TextBlock Text="Trừ vi phạm / đi trễ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock Text="KHẤU TRỪ (−)" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiDeductionText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="#EF4444" Margin="0,2,0,0" />
+                    <TextBlock Text="Trừ vi phạm / đi trễ" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,8,0">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="LƯƠNG THỰC NHẬN" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiNetText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#6366F1" Margin="0,2,0,1" />
-                    <TextBlock Text="Công + Thưởng − Khấu trừ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock x:Name="KpiNetLabelText" Text="LƯƠNG THỰC NHẬN" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiNetText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="#6366F1" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiNetHintText" Text="Công + Thưởng − Khấu trừ" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8" Margin="0,0,8,0">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7" Margin="0,0,6,0">
                 <StackPanel>
-                    <TextBlock Text="ĐÃ TRẢ &amp; CẤN ỨNG" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiSettledText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,1" />
-                    <TextBlock x:Name="KpiAdvanceHintText" Text="Ứng còn dư: 0 đ" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock x:Name="KpiSettledLabelText" Text="ĐÃ TRẢ &amp; CẤN ỨNG" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiSettledText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiAdvanceHintText" Text="Ứng còn dư: 0 đ" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
-            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="11,8">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="10,7">
                 <StackPanel>
-                    <TextBlock Text="CÒN PHẢI CHUYỂN" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                    <TextBlock x:Name="KpiRemainingText" Text="0 đ" FontSize="15" FontWeight="Bold" Foreground="#EF4444" Margin="0,2,0,1" />
-                    <TextBlock x:Name="KpiStatusHintText" Text="Chờ thanh toán" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+                    <TextBlock x:Name="KpiRemainingLabelText" Text="CÒN PHẢI CHUYỂN" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiRemainingText" Text="0 đ" FontSize="14.5" FontWeight="Bold" Foreground="#EF4444" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiStatusHintText" Text="Chờ thanh toán" FontSize="9.5" Foreground="{DynamicResource TextSubtleBrush}" />
                 </StackPanel>
             </Border>
         </UniformGrid>
 
-        <!-- ROW 2: RATE, VISIBILITY & BONUS/DEDUCTION CONTROLS -->
-        <Grid Grid.Row="2" Margin="0,0,0,10">
+        <!-- ROW 2: COURSE / CLASS SCOPE SWITCHER & MULTI-CLASS BATCH PAYOUT BAR -->
+        <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6" LastChildFill="False">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="KHÓA / LỚP GIẢNG DẠY" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                        <Border Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="7" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="ActiveClassScopeBadgeText" Text="Đang xem: Tất cả khóa / lớp" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SurfaceInfoTextBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <Button x:Name="SelectAllUnpaidClassesButton" Content="Tích tất cả lớp còn nợ" Click="SelectAllUnpaidClasses_Click" Style="{StaticResource QuickChipButtonStyle}" ToolTip="Tích chọn nhanh toàn bộ các khóa/lớp đang còn công nợ để thanh toán gộp 1 đợt" />
+                        <Button x:Name="ClearCheckedClassesButton" Content="Bỏ tích" Click="ClearCheckedClasses_Click" Style="{StaticResource QuickChipButtonStyle}" Visibility="Collapsed" />
+                        <Button x:Name="PaySelectedClassesButton" Content="Chuyển lương đã chọn" Click="PaySelectedClasses_Click" Style="{StaticResource ModernPrimaryButton}" Height="26" Padding="11,0" FontSize="10.5" Visibility="Collapsed" ToolTip="Mở cửa sổ thanh toán cho các khóa/lớp đang được tích chọn" />
+                    </WrapPanel>
+                </DockPanel>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="ClassScopeCardsPanel" Orientation="Horizontal" />
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <!-- ROW 3: COMPACT RATE & BONUS/DEDUCTION CONTROLS -->
+        <Grid Grid.Row="3" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.05*" />
-                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="8" />
                 <ColumnDefinition Width="1.35*" />
             </Grid.ColumnDefinitions>
 
             <!-- LEFT CARD: TEACHER BASE RATE, CLASS RATE OVERRIDE & COURSE VISIBILITY -->
-            <Border Grid.Column="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="12,10">
+            <Border Grid.Column="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <TextBlock Text="ĐƠN GIÁ &amp; QUYỀN XEM LƯƠNG TRÊN COURSE" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
-                        <CheckBox x:Name="SalaryVisibleCheck" Content="Cho giáo viên xem lương trên Course" DockPanel.Dock="Right" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" Checked="TeacherSettingChanged" Unchecked="TeacherSettingChanged" />
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="ĐƠN GIÁ &amp; QUYỀN XEM COURSE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                        <CheckBox x:Name="SalaryVisibleCheck" Content="Cho GV xem lương trên Course" DockPanel.Dock="Right" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" Checked="TeacherSettingChanged" Unchecked="TeacherSettingChanged" />
                     </DockPanel>
-                    <Grid Margin="0,0,0,7">
+                    <Grid Margin="0,0,0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="140" />
-                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="118" />
+                            <ColumnDefinition Width="6" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Đơn giá chuẩn:" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBox x:Name="BaseHourlyRateBox" Grid.Column="1" Style="{StaticResource ModernTextBox}" Height="30" HorizontalContentAlignment="Right" Padding="8,0" FontWeight="SemiBold" TextChanged="TeacherSettingChanged" />
-                        <Button Grid.Column="3" Content="Áp cho tất cả buổi" Click="ApplyBaseRateToAllSessions_Click" Style="{StaticResource OutlineButton}" Height="30" Padding="10,0" FontSize="11" ToolTip="Áp đơn giá chuẩn này cho toàn bộ buổi dạy của giáo viên" />
-                        <TextBlock x:Name="BankInfoHintText" Grid.Column="4" Text="" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="8,0,0,0" />
+                        <TextBlock Grid.Column="0" Text="Giá chuẩn:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox x:Name="BaseHourlyRateBox" Grid.Column="1" Style="{StaticResource InlineGridInputStyle}" HorizontalContentAlignment="Right" FontWeight="SemiBold" TextChanged="TeacherSettingChanged" />
+                        <Button Grid.Column="3" Content="Áp tất cả buổi" Click="ApplyBaseRateToAllSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Margin="0" />
+                        <TextBlock x:Name="BankInfoHintText" Grid.Column="4" Text="" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" Margin="6,0,0,0" />
                     </Grid>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="8" />
-                            <ColumnDefinition Width="125" />
-                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="105" />
+                            <ColumnDefinition Width="6" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Đơn giá riêng lớp:" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ComboBox x:Name="ClassRateCombo" Grid.Column="1" Height="30" VerticalContentAlignment="Center" DisplayMemberPath="DisplayLabel" SelectionChanged="ClassRateCombo_SelectionChanged" />
-                        <TextBox x:Name="ClassRateOverrideBox" Grid.Column="3" Style="{StaticResource ModernTextBox}" Height="30" HorizontalContentAlignment="Right" Padding="8,0" FontWeight="SemiBold" />
-                        <Button Grid.Column="5" Content="Áp lớp này" Click="ApplyClassRate_Click" Style="{StaticResource OutlineButton}" Height="30" Padding="10,0" FontSize="11" />
+                        <TextBlock Grid.Column="0" Text="Giá lớp:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <ComboBox x:Name="ClassRateCombo" Grid.Column="1" Height="28" VerticalContentAlignment="Center" DisplayMemberPath="DisplayLabel" SelectionChanged="ClassRateCombo_SelectionChanged" />
+                        <TextBox x:Name="ClassRateOverrideBox" Grid.Column="3" Style="{StaticResource InlineGridInputStyle}" HorizontalContentAlignment="Right" FontWeight="SemiBold" />
+                        <Button Grid.Column="5" Content="Áp lớp này" Click="ApplyClassRate_Click" Style="{StaticResource QuickChipButtonStyle}" Margin="0" />
                     </Grid>
                 </StackPanel>
             </Border>
 
             <!-- RIGHT CARD: TOTAL BONUS, DEDUCTION, STATUS & NOTES -->
-            <Border Grid.Column="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="12,10">
+            <Border Grid.Column="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,8">
-                        <TextBlock Text="CỘNG / TRỪ TỔNG &amp; GHI CHÚ QUYẾT TOÁN" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock Text="THƯỞNG / KHẤU TRỪ TỔNG &amp; QUYẾT TOÁN" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="+100k thưởng" Click="QuickAddBonus_Click" Tag="100000" Style="{StaticResource OutlineButton}" Height="24" Padding="8,0" FontSize="10.5" Margin="0,0,4,0" />
-                            <Button Content="+200k thưởng" Click="QuickAddBonus_Click" Tag="200000" Style="{StaticResource OutlineButton}" Height="24" Padding="8,0" FontSize="10.5" Margin="0,0,4,0" />
-                            <Button Content="−50k trừ" Click="QuickAddDeduction_Click" Tag="50000" Style="{StaticResource OutlineButton}" Height="24" Padding="8,0" FontSize="10.5" Margin="0,0,4,0" />
-                            <Button Content="−100k trừ" Click="QuickAddDeduction_Click" Tag="100000" Style="{StaticResource OutlineButton}" Height="24" Padding="8,0" FontSize="10.5" />
+                            <Button Content="+100k" Click="QuickAddBonus_Click" Tag="100000" Style="{StaticResource QuickChipButtonStyle}" Height="22" FontSize="10" />
+                            <Button Content="+200k" Click="QuickAddBonus_Click" Tag="200000" Style="{StaticResource QuickChipButtonStyle}" Height="22" FontSize="10" />
+                            <Button Content="−50k" Click="QuickAddDeduction_Click" Tag="50000" Style="{StaticResource QuickChipButtonStyle}" Height="22" FontSize="10" />
+                            <Button Content="−100k" Click="QuickAddDeduction_Click" Tag="100000" Style="{StaticResource QuickChipButtonStyle}" Height="22" FontSize="10" Margin="0" />
                         </WrapPanel>
                     </DockPanel>
-                    <Grid Margin="0,0,0,7">
+                    <Grid Margin="0,0,0,5">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="135" />
-                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="115" />
+                            <ColumnDefinition Width="10" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="135" />
-                            <ColumnDefinition Width="12" />
+                            <ColumnDefinition Width="115" />
+                            <ColumnDefinition Width="10" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Thưởng (+):" FontSize="11.5" Foreground="#10B981" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="BonusBox" Grid.Column="1" Style="{StaticResource ModernTextBox}" Height="30" HorizontalContentAlignment="Right" Padding="8,0" FontWeight="Bold" TextChanged="SettlementInputChanged" />
-                        <TextBlock Grid.Column="3" Text="Khấu trừ (−):" FontSize="11.5" Foreground="#EF4444" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <TextBox x:Name="DeductionBox" Grid.Column="4" Style="{StaticResource ModernTextBox}" Height="30" HorizontalContentAlignment="Right" Padding="8,0" FontWeight="Bold" TextChanged="SettlementInputChanged" />
-                        <TextBlock Grid.Column="6" Text="Trạng thái:" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <ComboBox x:Name="StatusCombo" Grid.Column="7" Height="30" VerticalContentAlignment="Center" SelectionChanged="StatusCombo_SelectionChanged">
+                        <TextBlock Grid.Column="0" Text="Thưởng (+):" FontSize="11" Foreground="#10B981" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,5,0" />
+                        <TextBox x:Name="BonusBox" Grid.Column="1" Style="{StaticResource InlineGridInputStyle}" HorizontalContentAlignment="Right" FontWeight="Bold" TextChanged="SettlementInputChanged" />
+                        <TextBlock Grid.Column="3" Text="Khấu trừ (−):" FontSize="11" Foreground="#EF4444" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,5,0" />
+                        <TextBox x:Name="DeductionBox" Grid.Column="4" Style="{StaticResource InlineGridInputStyle}" HorizontalContentAlignment="Right" FontWeight="Bold" TextChanged="SettlementInputChanged" />
+                        <TextBlock Grid.Column="6" Text="Trạng thái:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                        <ComboBox x:Name="StatusCombo" Grid.Column="7" Height="28" VerticalContentAlignment="Center" SelectionChanged="StatusCombo_SelectionChanged">
                             <ComboBoxItem Content="Tự động theo công nợ" Tag="auto" IsSelected="True" />
                             <ComboBoxItem Content="Đang xử lý" Tag="processing" />
                             <ComboBoxItem Content="Tạm giữ (Hold)" Tag="hold" />
@@ -187,73 +340,390 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Ghi chú quyết toán:" FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <TextBox x:Name="SettlementNotesBox" Grid.Column="1" Style="{StaticResource ModernTextBox}" Height="30" Padding="8,0" VerticalContentAlignment="Center" TextChanged="SettlementInputChanged" />
+                        <TextBlock Grid.Column="0" Text="Ghi chú:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBox x:Name="SettlementNotesBox" Grid.Column="1" Style="{StaticResource InlineGridInputStyle}" TextChanged="SettlementInputChanged" />
                     </Grid>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <!-- ROW 3: FULL-HEIGHT EDITABLE PER-SESSION PAYROLL TABLE -->
-        <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="12,10">
+        <!-- ROW 4: SLEEK INLINE-EDITABLE SESSION PAYROLL WORKSPACE (ZERO POPUPS) -->
+        <Border Grid.Row="4" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="10,8">
             <Grid>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="False">
+                <!-- BAR 1: FILTER + DATE RANGE + ADD/DUPLICATE/BULK ACTIONS -->
+                <DockPanel Grid.Row="0" Margin="0,0,0,6" LastChildFill="False">
                     <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                        <TextBlock Text="BẢNG LƯƠNG CHI TIẾT TỪNG BUỔI DẠY (NHẤP ĐÚP Ô ĐỂ CHỈNH TRỰC TIẾP)" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                        <ComboBox x:Name="SessionFilterCombo" Width="155" Height="30" Margin="0,0,8,0" VerticalContentAlignment="Center" SelectionChanged="SessionFilter_Changed">
+                        <ComboBox x:Name="SessionFilterCombo" Width="136" Height="28" Margin="0,0,6,0" VerticalContentAlignment="Center" SelectionChanged="SessionFilter_Changed">
                             <ComboBoxItem Content="Tất cả buổi dạy" Tag="All" IsSelected="True" />
                             <ComboBoxItem Content="Tháng đang chọn" Tag="SelectedMonth" />
                             <ComboBoxItem Content="Chỉ buổi tính công" Tag="Payable" />
                             <ComboBoxItem Content="Chưa tính / Dự kiến" Tag="NotPayable" />
                             <ComboBoxItem Content="Buổi đã chỉnh sửa" Tag="Dirty" />
                         </ComboBox>
-                        <Grid Width="210" Height="30">
-                            <TextBox x:Name="SessionSearchBox" Style="{StaticResource ModernTextBox}" Height="30" Padding="26,0,8,0" FontSize="11.5" VerticalContentAlignment="Center" TextChanged="SessionFilter_Changed" />
-                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#94A3B8" FontSize="10.5" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
-                            <TextBlock x:Name="SessionSearchPlaceholder" Text="Tìm lớp, tên buổi..." Foreground="#94A3B8" FontSize="11" Margin="26,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                        <Grid Width="160" Height="28" Margin="0,0,6,0">
+                            <TextBox x:Name="SessionSearchBox" Style="{StaticResource InlineGridInputStyle}" Padding="24,0,6,0" TextChanged="SessionFilter_Changed" />
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#94A3B8" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                            <TextBlock x:Name="SessionSearchPlaceholder" Text="Tìm lớp, tên buổi..." Foreground="#94A3B8" FontSize="10.5" Margin="24,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
                         </Grid>
+                        <TextBlock Text="Từ:" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="2,0,4,0" />
+                        <TextBox x:Name="FilterFromDateBox" Style="{StaticResource InlineGridInputStyle}" Width="82" HorizontalContentAlignment="Center" FontSize="10.5" Margin="0,0,4,0" TextChanged="SessionFilter_Changed" ToolTip="Lọc từ ngày (dd/MM/yyyy)" />
+                        <TextBlock Text="Đến:" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="2,0,4,0" />
+                        <TextBox x:Name="FilterToDateBox" Style="{StaticResource InlineGridInputStyle}" Width="82" HorizontalContentAlignment="Center" FontSize="10.5" Margin="0,0,4,0" TextChanged="SessionFilter_Changed" ToolTip="Lọc đến ngày (dd/MM/yyyy)" />
+                        <Button Content="×" Click="ClearDateRangeFilter_Click" Style="{StaticResource MicroStepButtonStyle}" Width="22" Height="26" ToolTip="Xóa lọc khoảng ngày" />
                     </WrapPanel>
+
                     <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                        <Button Content="± Cộng / Trừ buổi chọn" Click="AdjustSelectedSession_Click" Style="{StaticResource OutlineButton}" Height="30" Padding="10,0" Margin="0,0,6,0" FontSize="11" ToolTip="Cộng thêm hoặc trừ bớt tiền trực tiếp cho buổi dạy đang chọn kèm lý do" />
-                        <Button Content="↺ Đặt lại buổi chọn" Click="ResetSelectedSession_Click" Style="{StaticResource OutlineButton}" Height="30" Padding="10,0" FontSize="11" ToolTip="Khôi phục buổi đang chọn về giờ và đơn giá mặc định" />
+                        <Button x:Name="AddSessionToggleButton" Content="+ Thêm buổi" Click="ToggleAddSessionStrip_Click" Style="{StaticResource ModernPrimaryButton}" Height="27" Padding="10,0" FontSize="10.5" Margin="0,0,5,0" ToolTip="Thêm nhanh buổi dạy bù / dạy thay / phát sinh ngay trên màn hình" />
+                        <Button x:Name="DuplicateSessionButton" Content="+1 Nhân bản" Click="DuplicateSelectedSession_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Nhân bản nhanh +1 buổi từ buổi đang chọn (+1 ngày)" />
+                        <Button x:Name="BulkEnableButton" Content="✓ Tính hết đang lọc" Click="BulkEnableVisibleSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Bật tính công cho toàn bộ buổi đang hiển thị" />
+                        <Button x:Name="BulkDisableFutureButton" Content="✕ Tắt dự kiến" Click="BulkDisableFutureSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Tắt tính công các buổi tương lai chưa diễn ra" />
+                        <Button x:Name="UndoDeleteSessionsButton" Content="↺ Hoàn tác xóa" Click="UndoDeletedSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" Foreground="#F59E0B" Visibility="Collapsed" Margin="0" />
                     </WrapPanel>
                 </DockPanel>
 
+                <!-- BAR 2: INSTANT NO-POPUP INLINE EDITING STRIP FOR SELECTED ROW -->
+                <Border x:Name="SelectedSessionQuickBar"
+                        Grid.Row="1"
+                        Background="{DynamicResource CardAltBgBrush}"
+                        BorderBrush="{DynamicResource BorderLightBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="8,4"
+                        Margin="0,0,0,6">
+                    <DockPanel LastChildFill="False">
+                        <TextBlock x:Name="SelectedSessionLabelText"
+                                   DockPanel.Dock="Left"
+                                   Text="Chọn 1 buổi để thao tác nhanh:"
+                                   FontSize="10.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,10,0"
+                                   MaxWidth="260"
+                                   TextTrimming="CharacterEllipsis" />
+                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <TextBlock Text="Giờ:" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <Button Content="1h" Click="QuickSetDuration_Click" Tag="1" Style="{StaticResource QuickChipButtonStyle}" />
+                            <Button Content="1.5h" Click="QuickSetDuration_Click" Tag="1.5" Style="{StaticResource QuickChipButtonStyle}" />
+                            <Button Content="2h" Click="QuickSetDuration_Click" Tag="2" Style="{StaticResource QuickChipButtonStyle}" />
+                            <Button Content="2.5h" Click="QuickSetDuration_Click" Tag="2.5" Style="{StaticResource QuickChipButtonStyle}" />
+                            <Button Content="3h" Click="QuickSetDuration_Click" Tag="3" Style="{StaticResource QuickChipButtonStyle}" Margin="0,0,10,0" />
+                            <TextBlock Text="Tiền buổi:" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,4,0" />
+                            <Button Content="+50k" Click="QuickDeltaSession_Click" Tag="50000" Style="{StaticResource QuickChipButtonStyle}" Foreground="#10B981" />
+                            <Button Content="+100k" Click="QuickDeltaSession_Click" Tag="100000" Style="{StaticResource QuickChipButtonStyle}" Foreground="#10B981" />
+                            <Button Content="−50k" Click="QuickDeltaSession_Click" Tag="-50000" Style="{StaticResource QuickChipButtonStyle}" Foreground="#EF4444" />
+                            <Button Content="−100k" Click="QuickDeltaSession_Click" Tag="-100000" Style="{StaticResource QuickChipButtonStyle}" Foreground="#EF4444" Margin="0,0,6,0" />
+                            <Grid Width="112" Height="26" Margin="0,0,4,0">
+                                <TextBox x:Name="InlineDeltaBox" Style="{StaticResource InlineGridInputStyle}" Height="26" FontSize="10.5" HorizontalContentAlignment="Right" KeyDown="InlineDeltaBox_KeyDown" TextChanged="InlineDeltaBox_TextChanged" ToolTip="Nhập số tiền cộng/trừ tùy ý (VD: +150k, -75k) rồi bấm Enter" />
+                                <TextBlock x:Name="InlineDeltaPlaceholder" Text="± tiền + Enter" Foreground="{DynamicResource TextSubtleBrush}" FontSize="10" Margin="7,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                            </Grid>
+                            <Button Content="↺ Đặt lại" Click="ResetSelectedSession_Click" Style="{StaticResource QuickChipButtonStyle}" Margin="0" ToolTip="Khôi phục buổi đang chọn về thời gian và đơn giá mặc định" />
+                        </WrapPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- BAR 3: COLLAPSIBLE INLINE ADD-SESSION CREATOR (ZERO POPUP!) -->
+                <Border x:Name="AddSessionInlineStrip"
+                        Grid.Row="2"
+                        Visibility="Collapsed"
+                        Background="{DynamicResource SurfaceInfoBgBrush}"
+                        BorderBrush="{DynamicResource SurfaceInfoBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,7"
+                        Margin="0,0,0,6">
+                    <WrapPanel VerticalAlignment="Center">
+                        <TextBlock Text="THÊM BUỔI MỚI:" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource SurfaceInfoTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <ComboBox x:Name="AddSessionClassCombo" Width="175" Height="28" Margin="0,0,6,0" VerticalContentAlignment="Center" DisplayMemberPath="ClassTitle" />
+                        <TextBox x:Name="AddSessionDateBox" Style="{StaticResource InlineGridInputStyle}" Width="84" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Ngày dạy (dd/MM/yyyy)" />
+                        <TextBox x:Name="AddSessionTimeBox" Style="{StaticResource InlineGridInputStyle}" Width="96" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Khung giờ (VD: 20:00–22:00)" />
+                        <TextBox x:Name="AddSessionHoursBox" Style="{StaticResource InlineGridInputStyle}" Width="44" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Số giờ tính" />
+                        <TextBox x:Name="AddSessionRateBox" Style="{StaticResource InlineGridInputStyle}" Width="92" HorizontalContentAlignment="Right" Margin="0,0,5,0" ToolTip="Đơn giá / giờ (VNĐ)" />
+                        <ComboBox x:Name="AddSessionRoleCombo" Width="105" Height="28" Margin="0,0,5,0" VerticalContentAlignment="Center">
+                            <ComboBoxItem Content="Giảng viên" Tag="lead" IsSelected="True" />
+                            <ComboBoxItem Content="Dạy thay" Tag="substitute" />
+                            <ComboBoxItem Content="Trợ giảng" Tag="assistant" />
+                        </ComboBox>
+                        <TextBox x:Name="AddSessionTitleBox" Style="{StaticResource InlineGridInputStyle}" Width="190" Margin="0,0,6,0" ToolTip="Tên buổi / nội dung dạy bổ sung" />
+                        <Button Content="✓ Thêm ngay" Click="ConfirmAddSessionInline_Click" Style="{StaticResource ModernPrimaryButton}" Height="28" Padding="11,0" FontSize="10.5" Margin="0,0,4,0" />
+                        <Button Content="Hủy" Click="CancelAddSessionInline_Click" Style="{StaticResource QuickChipButtonStyle}" Height="28" Margin="0" />
+                    </WrapPanel>
+                </Border>
+
+                <!-- MODERN INLINE-EDITABLE DATAGRID (IsReadOnly=True disables WPF's ugly white cell-edit overlay) -->
                 <DataGrid x:Name="SessionsEditorGrid"
-                          Grid.Row="1"
+                          Grid.Row="3"
                           ColumnHeaderStyle="{StaticResource EditorGridHeaderStyle}"
                           AutoGenerateColumns="False"
+                          IsReadOnly="True"
                           CanUserAddRows="False"
                           CanUserDeleteRows="False"
                           SelectionMode="Single"
-                          RowHeight="40"
+                          RowHeight="46"
+                          GridLinesVisibility="Horizontal"
+                          BorderThickness="0"
+                          SelectionChanged="SessionsEditorGrid_SelectionChanged"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="NGÀY DẠY" Binding="{Binding TeachingDateDisplay}" Width="92" IsReadOnly="True" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ LỊCH" Binding="{Binding ScheduleTimeDisplay}" Width="98" IsReadOnly="True" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                        <DataGridTextColumn Header="CHẤM CÔNG" Binding="{Binding AttendanceSummaryDisplay}" Width="165" IsReadOnly="True" ElementStyle="{StaticResource DataGridMutedTextCellStyle}" />
-                        <DataGridTextColumn Header="LỚP &amp; BUỔI HỌC" Binding="{Binding ClassAndSessionDisplay}" Width="1.6*" MinWidth="195" IsReadOnly="True" ElementStyle="{StaticResource DataGridBoldTextCellStyle}" />
-                        <DataGridCheckBoxColumn Header="TÍNH CÔNG" Binding="{Binding CountForPay, UpdateSourceTrigger=PropertyChanged}" Width="82" />
-                        <DataGridTextColumn Header="GIỜ TÍNH (✎)" Binding="{Binding DurationText, UpdateSourceTrigger=LostFocus}" Width="88" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
-                        <DataGridTextColumn Header="ĐƠN GIÁ / GIỜ (✎)" Binding="{Binding HourlyRateText, UpdateSourceTrigger=LostFocus}" Width="125" ElementStyle="{StaticResource DataGridRightTextCellStyle}" />
-                        <DataGridTextColumn Header="TIỀN CỐ ĐỊNH BUỔI (✎)" Binding="{Binding CustomAmountText, UpdateSourceTrigger=LostFocus}" Width="140" ElementStyle="{StaticResource DataGridRightAmberTextCellStyle}" />
-                        <DataGridTextColumn Header="THÀNH TIỀN" Binding="{Binding ComputedAmountDisplay}" Width="120" IsReadOnly="True" ElementStyle="{StaticResource DataGridRightEmeraldTextCellStyle}" FontWeight="Bold" />
-                        <DataGridTextColumn Header="GHI CHÚ BUỔI (✎)" Binding="{Binding Note, UpdateSourceTrigger=LostFocus}" Width="1.2*" MinWidth="150" ElementStyle="{StaticResource DataGridTextCellStyle}" />
-                        <DataGridTextColumn Header="TRẠNG THÁI" Binding="{Binding RowStatusDisplay}" Width="135" IsReadOnly="True" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
+                        <!-- 1. NGÀY & GIỜ DẠY (EDITABLE INLINE!) -->
+                        <DataGridTemplateColumn Header="NGÀY &amp; GIỜ DẠY" Width="196">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0">
+                                        <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                                 Width="82"
+                                                 HorizontalContentAlignment="Center"
+                                                 FontSize="11"
+                                                 Text="{Binding TeachingDateText, UpdateSourceTrigger=LostFocus}"
+                                                 IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                 GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                 KeyDown="InlineCellInput_KeyDown"
+                                                 ToolTip="Chỉnh trực tiếp ngày dạy (dd/MM/yyyy) rồi Enter" />
+                                        <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                                 Width="96"
+                                                 Margin="4,0,0,0"
+                                                 HorizontalContentAlignment="Center"
+                                                 FontSize="11"
+                                                 Text="{Binding TimeRangeText, UpdateSourceTrigger=LostFocus}"
+                                                 IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                 GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                 KeyDown="InlineCellInput_KeyDown"
+                                                 ToolTip="Chỉnh giờ học (VD: 19:30-21:30) — tự tính lại số giờ và thành tiền" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 2. LỚP, BUỔI HỌC & CHẤM CÔNG (2 CLEAN LINES) -->
+                        <DataGridTemplateColumn Header="LỚP &amp; BUỔI HỌC" Width="1.5*" MinWidth="205">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel VerticalAlignment="Center" Margin="4,0">
+                                        <TextBlock Text="{Binding ClassAndSessionDisplay}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextDarkBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   ToolTip="{Binding ClassAndSessionDisplay}" />
+                                        <TextBlock Text="{Binding AttendanceSummaryDisplay}"
+                                                   FontSize="10"
+                                                   Foreground="{DynamicResource TextSubtleBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,1,0,0" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 3. TÍNH CÔNG (1-CLICK MODERN PILL TOGGLE) -->
+                        <DataGridTemplateColumn Header="TÍNH CÔNG" Width="78">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <ToggleButton Style="{StaticResource InlinePayToggleStyle}"
+                                                  IsChecked="{Binding CountForPay, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                                  Click="InlinePayToggle_Click"
+                                                  ToolTip="Bấm 1 lần để bật / tắt tính công buổi này" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 4. GIỜ TÍNH (INLINE STEPPER - [2] +) -->
+                        <DataGridTemplateColumn Header="GIỜ TÍNH" Width="108">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Button Content="−"
+                                                Style="{StaticResource MicroStepButtonStyle}"
+                                                IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                                Click="StepDurationDown_Click"
+                                                ToolTip="Giảm 0.5 giờ" />
+                                        <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                                 Width="44"
+                                                 Margin="3,0"
+                                                 HorizontalContentAlignment="Center"
+                                                 FontWeight="SemiBold"
+                                                 Text="{Binding DurationText, UpdateSourceTrigger=LostFocus}"
+                                                 IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                 GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                 KeyDown="InlineCellInput_KeyDown"
+                                                 ToolTip="Nhập số giờ dạy (VD: 1.5, 2, 2.5) rồi Enter" />
+                                        <Button Content="+"
+                                                Style="{StaticResource MicroStepButtonStyle}"
+                                                IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                                Click="StepDurationUp_Click"
+                                                ToolTip="Tăng 0.5 giờ" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 5. ĐƠN GIÁ / GIỜ (INLINE FORMATTED CURRENCY) -->
+                        <DataGridTemplateColumn Header="ĐƠN GIÁ / GIỜ" Width="110">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                             Margin="2,0"
+                                             HorizontalContentAlignment="Right"
+                                             FontWeight="SemiBold"
+                                             Text="{Binding HourlyRateText, UpdateSourceTrigger=LostFocus}"
+                                             IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                             GotKeyboardFocus="InlineCellInput_GotFocus"
+                                             KeyDown="InlineCellInput_KeyDown"
+                                             ToolTip="Nhập đơn giá giờ cho buổi này rồi Enter" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 6. TIỀN CỐ ĐỊNH BUỔI (INLINE OVERRIDE WITH SUBTLE PLACEHOLDER) -->
+                        <DataGridTemplateColumn Header="TIỀN CỐ ĐỊNH" Width="118">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="2,0" VerticalAlignment="Center">
+                                        <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                                 HorizontalContentAlignment="Right"
+                                                 Foreground="#F59E0B"
+                                                 FontWeight="SemiBold"
+                                                 Text="{Binding CustomAmountText, UpdateSourceTrigger=LostFocus}"
+                                                 IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                 GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                 KeyDown="InlineCellInput_KeyDown"
+                                                 ToolTip="Nhập tiền cố định riêng cho buổi này; để trống sẽ tự tính = Giờ × Đơn giá" />
+                                        <TextBlock Text="Tự tính"
+                                                   Visibility="{Binding CustomAmountPlaceholderVisibility}"
+                                                   FontSize="10.5"
+                                                   Foreground="{DynamicResource TextSubtleBrush}"
+                                                   HorizontalAlignment="Right"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0"
+                                                   IsHitTestVisible="False" />
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 7. THÀNH TIỀN -->
+                        <DataGridTemplateColumn Header="THÀNH TIỀN" Width="106">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding ComputedAmountDisplay}"
+                                               FontSize="12"
+                                               FontWeight="Bold"
+                                               HorizontalAlignment="Right"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,6,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{DynamicResource TextSubtleBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding HasPositiveEarned}" Value="True">
+                                                        <Setter Property="Foreground" Value="#10B981" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 8. GHI CHÚ BUỔI (INLINE) -->
+                        <DataGridTemplateColumn Header="GHI CHÚ BUỔI" Width="1.05*" MinWidth="135">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="2,0" VerticalAlignment="Center">
+                                        <TextBox Style="{StaticResource InlineGridInputStyle}"
+                                                 Text="{Binding Note, UpdateSourceTrigger=LostFocus}"
+                                                 IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                 GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                 KeyDown="InlineCellInput_KeyDown" />
+                                        <TextBlock Text="Ghi chú..."
+                                                   Visibility="{Binding NotePlaceholderVisibility}"
+                                                   FontSize="10.5"
+                                                   Foreground="{DynamicResource TextSubtleBrush}"
+                                                   VerticalAlignment="Center"
+                                                   Margin="8,0,0,0"
+                                                   IsHitTestVisible="False" />
+                                    </Grid>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <!-- 9. TRẠNG THÁI, RESET & XÓA 1-CLICK -->
+                        <DataGridTemplateColumn Header="TRẠNG THÁI" Width="136">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Border CornerRadius="6" Padding="7,2.5">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource CardAltBgBrush}" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding RowStatusTone}" Value="Success">
+                                                            <Setter Property="Background" Value="{DynamicResource SurfaceSuccessBgBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RowStatusTone}" Value="Accent">
+                                                            <Setter Property="Background" Value="{DynamicResource SurfaceInfoBgBrush}" />
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding RowStatusTone}" Value="Warning">
+                                                            <Setter Property="Background" Value="{DynamicResource SurfaceWarningBgBrush}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock Text="{Binding RowStatusDisplay}" FontSize="10" FontWeight="SemiBold">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RowStatusTone}" Value="Success">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SurfaceSuccessTextBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding RowStatusTone}" Value="Accent">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SurfaceInfoTextBrush}" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding RowStatusTone}" Value="Warning">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SurfaceWarningTextBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                        <Button Content="↺"
+                                                Style="{StaticResource MicroStepButtonStyle}"
+                                                Margin="4,0,0,0"
+                                                Visibility="{Binding DirtyVisibility}"
+                                                IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                                Click="InlineResetRow_Click"
+                                                ToolTip="Đặt lại buổi này về mặc định" />
+                                        <Button Content="×"
+                                                Style="{StaticResource MicroStepButtonStyle}"
+                                                Foreground="#EF4444"
+                                                Margin="3,0,0,0"
+                                                IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                                Click="InlineDeleteRow_Click"
+                                                ToolTip="Xóa buổi này khỏi bảng lương (có thể bấm Hoàn tác xóa trước khi lưu)" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
             </Grid>
         </Border>
 
-        <!-- ROW 4: FOOTER STATUS BAR -->
-        <DockPanel Grid.Row="4" Margin="2,10,2,0" LastChildFill="False">
-            <TextBlock x:Name="FooterStatusText" DockPanel.Dock="Left" Text="Sẵn sàng chỉnh sửa. Mọi thay đổi sẽ được đồng bộ sang CSCA Course khi bấm 'Lưu &amp; Đồng bộ Course'." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-            <TextBlock x:Name="FooterHintText" DockPanel.Dock="Right" Text="Mẹo: Để trống cột 'Tiền cố định buổi' để tự tính = Giờ × Đơn giá." FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
+        <!-- ROW 5: FOOTER STATUS BAR -->
+        <DockPanel Grid.Row="5" Margin="2,8,2,0" LastChildFill="False">
+            <TextBlock x:Name="FooterStatusText" DockPanel.Dock="Left" Text="Bấm trực tiếp vào ô ngày, giờ, đơn giá, tiền cố định hoặc nút Tính để sửa nhanh — bấm 'Lưu &amp; Đồng bộ Course' để chốt." FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <TextBlock x:Name="FooterHintText" DockPanel.Dock="Right" Text="Enter để áp ngay · Để trống 'Tiền cố định' sẽ tự tính = Giờ × Đơn giá." FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
         </DockPanel>
     </Grid>
 </Window>

@@ -87,14 +87,14 @@ public static partial class FinanceExcelExporter
         string meta,
         DateTime vnNow)
     {
-        var b = new SheetBuilder([6, 13, 14, 15, 19, 22, 22, 24, 13, 14, 16, 17, 17]);
+        var b = new SheetBuilder([6, 13, 14, 15, 19, 22, 22, 24, 12, 13, 15, 16, 15, 24]);
         b.AddTitleBlock("BẢNG KÊ CHI TIẾT BUỔI DẠY & CHẤM CÔNG GIÁO VIÊN (NGUỒN MOLY LMS)", companyTitle, meta);
         b.SkipRow();
 
         var firstDataRow = b.AddHeaderRow([
             "STT", "Ngày dạy", "Giờ kế hoạch", "Chấm vào / ra", "Đối soát chấm công",
             "Giáo viên", "Lớp học", "Tên buổi học", "Vai trò", "Thời lượng (giờ)",
-            "Đơn giá / giờ", "Thành tiền", "Trạng thái"
+            "Đơn giá / giờ", "Thành tiền", "Trạng thái", "Ghi chú buổi"
         ]);
         var ordered = sessions.OrderByDescending(x => x.StartTime).ThenBy(x => x.TeacherName).ToList();
         for (var i = 0; i < ordered.Count; i++)
@@ -113,7 +113,8 @@ public static partial class FinanceExcelExporter
                 NumCell(s.DurationHours, StyleDecimalCenter),
                 NumCell(s.EffectiveHourlyRate, StyleCurrency),
                 NumCell(s.EffectiveAmount, StyleCurrency),
-                TextCell(s.SessionStatusDisplay, StyleTextCenter)
+                TextCell(s.SessionStatusDisplay, StyleTextCenter),
+                TextCell(s.SessionOverrideNote ?? string.Empty, StyleText)
             ]);
         }
 

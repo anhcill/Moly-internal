@@ -378,6 +378,154 @@ public sealed class FinanceWorkspaceCommandTests
         (await db.FinanceTransactions.CountAsync()).Should().Be(0);
     }
 
+    [Fact]
+    public async Task PayTeacher_SupportsSingleClassAndMultiClassBatchAllocations_AndPreservesPaidSnapshots()
+    {
+        await using var db = NewDb();
+        var company = new Company { Name = "MOLY", Code = "MOLY" };
+        var employee = new Employee { CompanyId = company.Id, EmployeeCode = "GV-01", FullName = "Lê Bá Quang Sang" };
+        var sClass1 = new CscaTeacherCostSnapshot
+        {
+            CompanyId = company.Id, Employee = employee, TeacherName = employee.FullName,
+            ClassLmsId = 101, ClassTitle = "Toán 01/2027 Lớp 01", SourceKey = "s-101",
+            AccruedAmount = 4_000_000m, ProjectedAmount = 4_000_000m, IsCompleted = true,
+            PaymentStatus = "pending", StartTime = DateTime.UtcNow.AddDays(-10)
+        };
+        var sClass2 = new CscaTeacherCostSnapshot
+        {
+            CompanyId = company.Id, Employee = employee, TeacherName = employee.FullName,
+            ClassLmsId = 202, ClassTitle = "Lớp học thử toán CSCA", SourceKey = "s-202",
+            AccruedAmount = 2_000_000m, ProjectedAmount = 2_000_000m, IsCompleted = true,
+            PaymentStatus = "pending", StartTime = DateTime.UtcNow.AddDays(-5)
+        };
+        var sClass3 = new CscaTeacherCostSnapshot
+        {
+            CompanyId = company.Id, Employee = employee, TeacherName = employee.FullName,
+            ClassLmsId = 303, ClassTitle = "Luyện đề cấp tốc", SourceKey = "s-303",
+            AccruedAmount = 3_000_000m, ProjectedAmount = 3_000_000m, IsCompleted = true,
+            PaymentStatus = "pending", StartTime = DateTime.UtcNow.AddDays(-2)
+        };
+        db.AddRange(company, employee, sClass1, sClass2, sClass3);
+        await db.SaveChangesAsync();
+
+        var service = Service(db, company.Id);
+
+        // Overpaying a single targeted class must be rejected even though total teacher unpaid is higher.
+        var overpay = await service.PayTeacherAsync(
+            new PayTeacherRequest(employee.Id, 2_500_000m, IdempotencyKey: "overpay-202", TargetClassLmsIds: [202L]),
+            default);
+        overpay.Succeeded.Should().BeFalse();
+
+        // Pay ONLY class 202 (even though class 101 is chronologically earlier).
+        var paySingle = await service.PayTeacherAsync(
+            new PayTeacherRequest(employee.Id, 2_000_000m, IdempotencyKey: "pay-202", TargetClassLmsIds: [202L]),
+            default);
+        paySingle.Succeeded.Should().BeTrue();
+        paySingle.Value!.SettledAmount.Should().Be(2_000_000m);
+        paySingle.Value.UnpaidEarned.Should().Be(7_000_000m);
+
+        var wsAfterSingle = await service.GetWorkspaceAsync(DateTime.Today, 3, 85, 1, 0, default);
+        wsAfterSingle.Succeeded.Should().BeTrue();
+        wsAfterSingle.Value!.TeacherSessionDetails.Single(x => x.ClassLmsId == 202).AllocatedAmount.Should().Be(2_000_000m);
+        wsAfterSingle.Value.TeacherSessionDetails.Single(x => x.ClassLmsId == 202).PaymentStatus.Should().Be("paid");
+        wsAfterSingle.Value.TeacherSessionDetails.Single(x => x.ClassLmsId == 101).AllocatedAmount.Should().Be(0m);
+        wsAfterSingle.Value.TeacherSessionDetails.Single(x => x.ClassLmsId == 101).PaymentStatus.Should().Be("pending");
+
+        // Saving a payroll edit (including session time override) must update time & preserve class 202's paid status.
+        var newStart = new DateTime(2027, 1, 15, 12, 30, 0, DateTimeKind.Utc);
+        var newEnd = new DateTime(2027, 1, 15, 15, 0, 0, DateTimeKind.Utc);
+        var editRes = await service.UpdateTeacherPayrollFullAsync(
+            employee.Id,
+            new UpdateTeacherPayrollFullRequest(
+                SettlementNotes: "Đã thanh toán lớp học thử",
+                SessionOverrides: [new UpdateTeacherSessionSalaryRequest(sClass1.Id, 0, DurationHours: 2.5m, HourlyRateOverride: 1_600_000m, IsPayable: true, IsCompletedOverride: true, StartTimeUtc: newStart, EndTimeUtc: newEnd)]),
+            default);
+        editRes.Succeeded.Should().BeTrue();
+        (await db.CscaTeacherCostSnapshots.AsNoTracking().SingleAsync(x => x.ClassLmsId == 202)).PaymentStatus.Should().Be("paid");
+        var editedClass1 = await db.CscaTeacherCostSnapshots.AsNoTracking().SingleAsync(x => x.ClassLmsId == 101);
+        editedClass1.StartTime.Should().Be(newStart);
+        editedClass1.EndTime.Should().Be(newEnd);
+        editedClass1.DurationHours.Should().Be(2.5m);
+
+        // Pay classes 101 + 303 together in ONE batch payout.
+        var payBatch = await service.PayTeacherAsync(
+            new PayTeacherRequest(employee.Id, 7_000_000m, IdempotencyKey: "pay-101-303", TargetClassLmsIds: [101L, 303L]),
+            default);
+        payBatch.Succeeded.Should().BeTrue();
+        payBatch.Value!.UnpaidEarned.Should().Be(0m);
+        payBatch.Value.PaymentStatus.Should().Be("paid");
+        (await db.CscaTeacherCostSnapshots.AsNoTracking().Where(x => x.EmployeeId == employee.Id).AllAsync(x => x.PaymentStatus == "paid")).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UpdateTeacherPayrollFull_SupportsAddingManualSessions_AndDeletingManualOrLmsSessions()
+    {
+        await using var db = NewDb();
+        var (company, employee, lmsSnapshot) = await SeedTeacher(db);
+        lmsSnapshot.ClassLmsId = 101;
+        lmsSnapshot.ClassTitle = "Toán 01/2027 Lớp 01";
+        lmsSnapshot.DurationHours = 2m;
+        lmsSnapshot.EffectiveHourlyRate = 200_000m;
+        lmsSnapshot.AccruedAmount = 400_000m;
+        lmsSnapshot.ProjectedAmount = 400_000m;
+        await db.SaveChangesAsync();
+
+        var service = Service(db, company.Id);
+
+        // 1. Add a manual extra teaching session
+        var manualStart = new DateTime(2026, 12, 10, 13, 0, 0, DateTimeKind.Utc);
+        var manualEnd = new DateTime(2026, 12, 10, 15, 30, 0, DateTimeKind.Utc);
+        var addRes = await service.UpdateTeacherPayrollFullAsync(
+            employee.Id,
+            new UpdateTeacherPayrollFullRequest(
+                AddedSessions:
+                [
+                    new AddTeacherManualSessionRequest(
+                        ClassLmsId: 101,
+                        ClassTitle: "Toán 01/2027 Lớp 01",
+                        CourseTitle: "Khóa Toán CSCA",
+                        SessionTitle: "Dạy bù ôn thi",
+                        TeachingRole: "lead",
+                        StartTimeUtc: manualStart,
+                        EndTimeUtc: manualEnd,
+                        DurationHours: 2.5m,
+                        HourlyRate: 200_000m,
+                        CustomAmount: null,
+                        IsPayable: true,
+                        Note: "Thêm thủ công")
+                ]),
+            default);
+        addRes.Succeeded.Should().BeTrue();
+        addRes.Value!.Teacher.EarnedAmount.Should().Be(900_000m);
+
+        var manualSnapshot = await db.CscaTeacherCostSnapshots.AsNoTracking()
+            .SingleAsync(x => x.EmployeeId == employee.Id && x.SourceKey.StartsWith("manual:"));
+        manualSnapshot.AccruedAmount.Should().Be(500_000m);
+        manualSnapshot.IsCurrent.Should().BeTrue();
+
+        // 2. Delete both the manual session (soft-deactivated) and the LMS session (cancelled + zero accrued)
+        var deleteRes = await service.UpdateTeacherPayrollFullAsync(
+            employee.Id,
+            new UpdateTeacherPayrollFullRequest(
+                SessionOverrides:
+                [
+                    new UpdateTeacherSessionSalaryRequest(manualSnapshot.Id, 0, Delete: true),
+                    new UpdateTeacherSessionSalaryRequest(lmsSnapshot.Id, 0, Delete: true)
+                ]),
+            default);
+        deleteRes.Succeeded.Should().BeTrue();
+        deleteRes.Value!.Teacher.EarnedAmount.Should().Be(0m);
+
+        var manualAfter = await db.CscaTeacherCostSnapshots.AsNoTracking().SingleAsync(x => x.Id == manualSnapshot.Id);
+        manualAfter.IsCurrent.Should().BeFalse();
+        manualAfter.Status.Should().Be("cancelled");
+
+        var lmsAfter = await db.CscaTeacherCostSnapshots.AsNoTracking().SingleAsync(x => x.Id == lmsSnapshot.Id);
+        lmsAfter.Status.Should().Be("cancelled");
+        lmsAfter.IsPayable.Should().BeFalse();
+        lmsAfter.AccruedAmount.Should().Be(0m);
+    }
+
     private static ApplicationDbContext NewDb() => new(new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private static FinanceWorkspaceService Service(ApplicationDbContext db, Guid company, Guid? unit = null)
     {

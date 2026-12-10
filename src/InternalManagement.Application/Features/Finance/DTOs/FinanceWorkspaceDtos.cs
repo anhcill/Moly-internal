@@ -151,7 +151,8 @@ public sealed record FinanceMolyTeacherSessionDto(
     string? AdminOverrideNote = null,
     bool IsPayable = true,
     decimal? CustomAmount = null,
-    string? SessionOverrideNote = null);
+    string? SessionOverrideNote = null,
+    decimal AllocatedAmount = 0);
 
 public sealed record UpdateTeacherClassRateRequest(long ClassLmsId, decimal? HourlyRateOverride);
 
@@ -164,7 +165,24 @@ public sealed record UpdateTeacherSessionSalaryRequest(
     bool? IsPayable = null,
     bool? IsCompletedOverride = null,
     string? Note = null,
-    bool Reset = false);
+    bool Reset = false,
+    DateTime? StartTimeUtc = null,
+    DateTime? EndTimeUtc = null,
+    bool Delete = false);
+
+public sealed record AddTeacherManualSessionRequest(
+    long ClassLmsId,
+    string ClassTitle,
+    string? CourseTitle,
+    string SessionTitle,
+    string TeachingRole,
+    DateTime StartTimeUtc,
+    DateTime EndTimeUtc,
+    decimal DurationHours,
+    decimal HourlyRate,
+    decimal? CustomAmount = null,
+    bool IsPayable = true,
+    string? Note = null);
 
 public sealed record UpdateTeacherPayrollFullRequest(
     decimal? TeacherHourlyRate = null,
@@ -174,7 +192,8 @@ public sealed record UpdateTeacherPayrollFullRequest(
     string? PaymentStatus = null,
     string? SettlementNotes = null,
     IReadOnlyList<UpdateTeacherClassRateRequest>? ClassOverrides = null,
-    IReadOnlyList<UpdateTeacherSessionSalaryRequest>? SessionOverrides = null);
+    IReadOnlyList<UpdateTeacherSessionSalaryRequest>? SessionOverrides = null,
+    IReadOnlyList<AddTeacherManualSessionRequest>? AddedSessions = null);
 
 public sealed record TeacherPayrollFullEditResultDto(
     TeacherCostWorkspaceDto Teacher,
@@ -194,7 +213,8 @@ public sealed record PayTeacherRequest(
     string? TransferReference = null,
     string? PeriodLabel = null,
     decimal? BonusAmount = null,
-    decimal? DeductionAmount = null);
+    decimal? DeductionAmount = null,
+    IReadOnlyList<long>? TargetClassLmsIds = null);
 
 public sealed record FinanceWorkspaceMonthDto(DateTime Month, string Kind, decimal OpeningCash, decimal TotalInflow, decimal TotalOutflow, decimal StudentCollections, decimal TeacherPayments, decimal PlannedIncome, decimal PlannedExpense, decimal ClosingCash)
 {

@@ -335,8 +335,13 @@ public sealed partial class ApiClient
         string? AdminOverrideNote = null,
         bool IsPayable = true,
         decimal? CustomAmount = null,
-        string? SessionOverrideNote = null)
+        string? SessionOverrideNote = null,
+        decimal AllocatedAmount = 0)
     {
+        public decimal EffectiveSettledAmount => Math.Min(
+            AccruedAmount,
+            Math.Max(IsSettled ? AccruedAmount : 0m, AllocatedAmount));
+        public decimal UnpaidSessionAmount => Math.Max(0m, AccruedAmount - EffectiveSettledAmount);
         public DateTime LocalStartTime => StartTime.AddHours(7);
         public DateTime LocalEndTime => EndTime.AddHours(7);
         public DateTime? LocalCheckInAt => CheckInAt?.AddHours(7);
@@ -402,9 +407,9 @@ public sealed partial class ApiClient
                 return "Chưa đối soát";
             }
         }
-        public decimal EffectiveAmount => IsCompleted || AccruedAmount > 0
-            ? AccruedAmount
-            : (ProjectedAmount ?? 0m);
+        public decimal EffectiveAmount => !IsPayable
+            ? 0m
+            : (IsCompleted || AccruedAmount > 0 ? AccruedAmount : (ProjectedAmount ?? 0m));
         public string EffectiveAmountDisplay => FormatVnd(EffectiveAmount);
         public bool IsSettled => PaidAt.HasValue
             || string.Equals(PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase)
@@ -432,7 +437,24 @@ public sealed partial class ApiClient
         bool? IsPayable = null,
         bool? IsCompletedOverride = null,
         string? Note = null,
-        bool Reset = false);
+        bool Reset = false,
+        DateTime? StartTimeUtc = null,
+        DateTime? EndTimeUtc = null,
+        bool Delete = false);
+
+    public sealed record AddTeacherManualSessionPayload(
+        long ClassLmsId,
+        string ClassTitle,
+        string? CourseTitle,
+        string SessionTitle,
+        string TeachingRole,
+        DateTime StartTimeUtc,
+        DateTime EndTimeUtc,
+        decimal DurationHours,
+        decimal HourlyRate,
+        decimal? CustomAmount = null,
+        bool IsPayable = true,
+        string? Note = null);
 
     public sealed record UpdateTeacherPayrollFullPayload(
         decimal? TeacherHourlyRate = null,
@@ -442,7 +464,8 @@ public sealed partial class ApiClient
         string? PaymentStatus = null,
         string? SettlementNotes = null,
         IReadOnlyList<UpdateTeacherClassRatePayload>? ClassOverrides = null,
-        IReadOnlyList<UpdateTeacherSessionSalaryPayload>? SessionOverrides = null);
+        IReadOnlyList<UpdateTeacherSessionSalaryPayload>? SessionOverrides = null,
+        IReadOnlyList<AddTeacherManualSessionPayload>? AddedSessions = null);
 
     public sealed record TeacherPayrollFullEditResultItem(
         FinanceTeacherCostItem Teacher,

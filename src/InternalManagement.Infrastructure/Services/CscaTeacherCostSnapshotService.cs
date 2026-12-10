@@ -204,7 +204,12 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
             .Where(x => !string.IsNullOrWhiteSpace(x))
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        foreach (var stale in existingScope) stale.IsCurrent = false;
+        foreach (var stale in existingScope)
+        {
+            if (stale.SourceKey.StartsWith("manual:", StringComparison.OrdinalIgnoreCase))
+                continue;
+            stale.IsCurrent = false;
+        }
 
         var keys = report.Items.Select(BuildSourceKey).Distinct(StringComparer.Ordinal).ToList();
         var existing = keys.Count == 0

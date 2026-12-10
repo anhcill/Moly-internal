@@ -25,6 +25,8 @@ public partial class TeacherPayrollEditorWindow : Window
     private bool _saving;
 
     public bool DidMutateData { get; private set; }
+    public bool CanWriteMode => _canWrite;
+    public bool IsReadOnlyMode => !_canWrite;
 
     public TeacherPayrollEditorWindow(
         ApiClient apiClient,
@@ -45,6 +47,7 @@ public partial class TeacherPayrollEditorWindow : Window
         PromptDialog.AttachCurrencyFormatting(ClassRateOverrideBox);
         PromptDialog.AttachCurrencyFormatting(BonusBox);
         PromptDialog.AttachCurrencyFormatting(DeductionBox);
+        PromptDialog.AttachCurrencyFormatting(AddSessionRateBox);
 
         if (!_canWrite)
         {
@@ -58,6 +61,11 @@ public partial class TeacherPayrollEditorWindow : Window
             SettlementNotesBox.IsReadOnly = true;
             SalaryVisibleCheck.IsEnabled = false;
             StatusCombo.IsEnabled = false;
+            SelectedSessionQuickBar.IsEnabled = false;
+            AddSessionToggleButton.IsEnabled = false;
+            DuplicateSessionButton.IsEnabled = false;
+            BulkEnableButton.IsEnabled = false;
+            BulkDisableFutureButton.IsEnabled = false;
         }
 
         BindTeacherList(initialEmployeeId);
@@ -98,11 +106,15 @@ public partial class TeacherPayrollEditorWindow : Window
             _editedClassRates.Clear();
             _hasHeaderEdits = false;
             _allSessionRows = [];
+            _activeClassLmsId = null;
+            _checkedClassLmsIds.Clear();
+            _classOptions = [];
 
             if (teacher is null)
             {
                 SessionsEditorGrid.ItemsSource = null;
                 ClassRateCombo.ItemsSource = null;
+                ClassScopeCardsPanel?.Children.Clear();
                 SubtitleText.Text = "Chưa có giáo viên nào trong báo cáo tài chính hiện tại.";
                 return;
             }
@@ -156,6 +168,7 @@ public partial class TeacherPayrollEditorWindow : Window
                     g.Select(s => s.EffectiveHourlyRate).FirstOrDefault(r => r > 0m)))
                 .OrderBy(x => x.ClassTitle)
                 .ToList();
+            _classOptions = classOptions;
             ClassRateCombo.ItemsSource = classOptions;
             ClassRateCombo.SelectedItem = classOptions.FirstOrDefault();
             ClassRateOverrideBox.Text = classOptions.FirstOrDefault() is { } firstClass
@@ -169,8 +182,11 @@ public partial class TeacherPayrollEditorWindow : Window
                 _allSessionRows.Add(row);
             }
 
+            UpdateActiveScopeBadge();
             ApplySessionFilter();
             RecalculateLiveKpis();
+            RebuildClassScopeCards();
+            UpdateDeletedUndoChip();
         }
         finally
         {
@@ -182,6 +198,7 @@ public partial class TeacherPayrollEditorWindow : Window
     {
         if (_loadingTeacher) return;
         RecalculateLiveKpis();
+        RebuildClassScopeCards();
     }
 
     private void TeacherSettingChanged(object sender, RoutedEventArgs e)
@@ -214,6 +231,7 @@ public partial class TeacherPayrollEditorWindow : Window
                 ? edited.Value
                 : opt.CurrentRate;
             ClassRateOverrideBox.Text = FormatMoney(rate);
+            SetActiveClassScope(opt.ClassLmsId, syncRateCombo: false);
         }
     }
 
@@ -229,6 +247,7 @@ public partial class TeacherPayrollEditorWindow : Window
             row.ApplyRateWithoutCustomAmount(rate);
         _hasHeaderEdits = true;
         RecalculateLiveKpis();
+        RebuildClassScopeCards();
     }
 
     private void ApplyClassRate_Click(object sender, RoutedEventArgs e)
@@ -250,6 +269,7 @@ public partial class TeacherPayrollEditorWindow : Window
             row.ApplyRateWithoutCustomAmount(rate);
         _hasHeaderEdits = true;
         RecalculateLiveKpis();
+        RebuildClassScopeCards();
     }
 
     private void QuickAddBonus_Click(object sender, RoutedEventArgs e)
@@ -268,52 +288,163 @@ public partial class TeacherPayrollEditorWindow : Window
         DeductionBox.Text = FormatMoney(current + delta);
     }
 
-    private void AdjustSelectedSession_Click(object sender, RoutedEventArgs e)
+    private void SessionsEditorGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        => UpdateSelectedSessionQuickBar();
+
+    private void UpdateSelectedSessionQuickBar()
     {
-        if (!_canWrite) return;
-        if (SessionsEditorGrid.SelectedItem is not EditableTeacherSessionRow row)
+        if (SelectedSessionLabelText is null) return;
+        if (SessionsEditorGrid?.SelectedItem is EditableTeacherSessionRow row)
         {
-            MessageBox.Show(this, "Vui lòng chọn 1 buổi dạy trong bảng để cộng hoặc trừ tiền.", "Chọn buổi dạy", MessageBoxButton.OK, MessageBoxImage.Information);
+            SelectedSessionLabelText.Text = $"{row.TeachingDateDisplay} · {row.ScheduleTimeDisplay}";
+        }
+        else
+        {
+            SelectedSessionLabelText.Text = "Chọn 1 buổi để thao tác nhanh:";
+        }
+    }
+
+    private void InlineCellInput_GotFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox tb)
+        {
+            if (tb.DataContext is EditableTeacherSessionRow row)
+                SessionsEditorGrid.SelectedItem = row;
+            tb.Dispatcher.BeginInvoke(() => tb.SelectAll());
+        }
+    }
+
+    private void InlineCellInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || sender is not TextBox tb)
+            return;
+        tb.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+        System.Windows.Input.Keyboard.ClearFocus();
+        e.Handled = true;
+    }
+
+    private void InlinePayToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: EditableTeacherSessionRow row })
+            SessionsEditorGrid.SelectedItem = row;
+    }
+
+    private void StepDurationDown_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canWrite || sender is not FrameworkElement { DataContext: EditableTeacherSessionRow row }) return;
+        SessionsEditorGrid.SelectedItem = row;
+        row.StepDuration(-0.5m);
+        UpdateSelectedSessionQuickBar();
+    }
+
+    private void StepDurationUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canWrite || sender is not FrameworkElement { DataContext: EditableTeacherSessionRow row }) return;
+        SessionsEditorGrid.SelectedItem = row;
+        row.StepDuration(0.5m);
+        UpdateSelectedSessionQuickBar();
+    }
+
+    private void InlineResetRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canWrite || sender is not FrameworkElement { DataContext: EditableTeacherSessionRow row }) return;
+        SessionsEditorGrid.SelectedItem = row;
+        ResetSessionRow(row);
+    }
+
+    private EditableTeacherSessionRow? ResolveTargetSessionRow()
+    {
+        if (SessionsEditorGrid.SelectedItem is EditableTeacherSessionRow selected)
+            return selected;
+        if (SessionsEditorGrid.ItemsSource is IEnumerable<EditableTeacherSessionRow> visible)
+        {
+            var first = visible.FirstOrDefault();
+            if (first is not null)
+            {
+                SessionsEditorGrid.SelectedItem = first;
+                return first;
+            }
+        }
+        return null;
+    }
+
+    private void QuickSetDuration_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canWrite || sender is not Button { Tag: string raw } || !decimal.TryParse(raw, CultureInfo.InvariantCulture, out var hours))
+            return;
+        var row = ResolveTargetSessionRow();
+        if (row is null) return;
+        row.SetDuration(hours);
+        UpdateSelectedSessionQuickBar();
+    }
+
+    private void QuickDeltaSession_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_canWrite || sender is not Button { Tag: string raw } || !decimal.TryParse(raw, CultureInfo.InvariantCulture, out var signed))
+            return;
+        var row = ResolveTargetSessionRow();
+        if (row is null) return;
+        var reason = signed > 0 ? $"Cộng +{FormatMoney(signed)}đ" : $"Trừ -{FormatMoney(Math.Abs(signed))}đ";
+        row.ApplyDeltaAmount(signed, reason);
+        UpdateSelectedSessionQuickBar();
+    }
+
+    private void InlineDeltaBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (InlineDeltaPlaceholder is not null)
+            InlineDeltaPlaceholder.Visibility = string.IsNullOrWhiteSpace(InlineDeltaBox?.Text)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+    }
+
+    private void InlineDeltaBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Enter || !_canWrite) return;
+        var raw = (InlineDeltaBox.Text ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(raw)) return;
+
+        var isNegative = raw.StartsWith('-') || raw.StartsWith('−');
+        var cleaned = raw.TrimStart('+', '-', '−', ' ');
+        var multiplier = 1m;
+        if (cleaned.EndsWith("k", StringComparison.OrdinalIgnoreCase))
+        {
+            multiplier = 1000m;
+            cleaned = cleaned[..^1].Trim();
+        }
+        if (!PromptDialog.TryParseVnd(cleaned, 1m, 500_000_000m, out var magnitude))
+        {
+            FooterStatusText.Text = "⚠ Nhập số tiền hợp lệ rồi Enter (VD: +150000, +150k, -50k).";
             return;
         }
+        var row = ResolveTargetSessionRow();
+        if (row is null) return;
 
-        var fields = new[]
-        {
-            new PromptField("mode", "Loại điều chỉnh buổi", "add", true,
-                new[] { new PromptOption("add", "Cộng thêm (+) vào buổi"), new PromptOption("sub", "Trừ bớt (−) buổi này") }),
-            new PromptField("amount", "Số tiền điều chỉnh (VNĐ)", "50000"),
-            new PromptField("reason", "Lý do điều chỉnh", row.Note, IsRequired: false)
-        };
-        if (!PromptDialog.TryShow(this, $"Cộng / Trừ buổi · {row.TeachingDateDisplay}", fields, out var values))
-            return;
-        if (!PromptDialog.TryParseVnd(values["amount"], 1m, 500_000_000m, out var amount))
-        {
-            MessageBox.Show(this, "Số tiền điều chỉnh phải lớn hơn 0.", "Kiểm tra số liệu", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        var signed = values["mode"] == "sub" ? -amount : amount;
-        var defaultReason = signed > 0 ? $"Cộng +{FormatMoney(amount)} đ" : $"Trừ -{FormatMoney(amount)} đ";
-        row.ApplyDeltaAmount(signed, string.IsNullOrWhiteSpace(values["reason"]) ? defaultReason : values["reason"]);
-        ApplySessionFilter();
-        RecalculateLiveKpis();
+        var signed = (isNegative ? -1m : 1m) * magnitude * multiplier;
+        var reason = signed > 0 ? $"Cộng +{FormatMoney(signed)}đ" : $"Trừ -{FormatMoney(Math.Abs(signed))}đ";
+        row.ApplyDeltaAmount(signed, reason);
+        InlineDeltaBox.Text = string.Empty;
+        UpdateSelectedSessionQuickBar();
+        e.Handled = true;
     }
 
     private void ResetSelectedSession_Click(object sender, RoutedEventArgs e)
     {
         if (!_canWrite) return;
-        if (SessionsEditorGrid.SelectedItem is not EditableTeacherSessionRow row)
-        {
-            MessageBox.Show(this, "Vui lòng chọn 1 buổi dạy để đặt lại mặc định.", "Chọn buổi dạy", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
+        var row = ResolveTargetSessionRow();
+        if (row is null) return;
+        ResetSessionRow(row);
+    }
 
+    private void ResetSessionRow(EditableTeacherSessionRow row)
+    {
         var fallbackRate = PromptDialog.TryParseVnd(BaseHourlyRateBox.Text, 0m, 100_000_000m, out var baseRate) && baseRate > 0m
             ? baseRate
             : row.OriginalHourlyRate;
         row.MarkReset(fallbackRate);
         ApplySessionFilter();
         RecalculateLiveKpis();
+        RebuildClassScopeCards();
+        UpdateSelectedSessionQuickBar();
     }
 
     private void SessionFilter_Changed(object sender, RoutedEventArgs e)
@@ -330,7 +461,19 @@ public partial class TeacherPayrollEditorWindow : Window
             SessionSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
 
         var mode = (SessionFilterCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
-        IEnumerable<EditableTeacherSessionRow> query = _allSessionRows;
+        IEnumerable<EditableTeacherSessionRow> query = _allSessionRows.Where(x => !x.IsDeleted);
+        if (_activeClassLmsId.HasValue)
+        {
+            query = query.Where(x => x.ClassLmsId == _activeClassLmsId.Value);
+        }
+        if (FilterFromDateBox is not null && EditableTeacherSessionRow.TryParseLocalDate(FilterFromDateBox.Text, out var filterFrom))
+        {
+            query = query.Where(x => x.LocalStartTime.Date >= filterFrom.Date);
+        }
+        if (FilterToDateBox is not null && EditableTeacherSessionRow.TryParseLocalDate(FilterToDateBox.Text, out var filterTo))
+        {
+            query = query.Where(x => x.LocalStartTime.Date <= filterTo.Date);
+        }
         if (mode == "SelectedMonth")
         {
             var startUtc = new DateTime(_selectedMonth.Year, _selectedMonth.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
@@ -359,22 +502,50 @@ public partial class TeacherPayrollEditorWindow : Window
         }
 
         SessionsEditorGrid.ItemsSource = query.ToList();
+        UpdateSelectedSessionQuickBar();
     }
 
     private void RecalculateLiveKpis()
     {
         if (_currentTeacher is null) return;
-        var payableRows = _allSessionRows.Where(x => x.CountForPay).ToList();
+        var activeRows = _allSessionRows.Where(x => !x.IsDeleted).ToList();
+        var scopedRows = _activeClassLmsId.HasValue
+            ? activeRows.Where(x => x.ClassLmsId == _activeClassLmsId.Value).ToList()
+            : activeRows;
+        var payableRows = scopedRows.Where(x => x.CountForPay).ToList();
         var gross = payableRows.Sum(x => x.EffectiveEarnedAmount);
         var totalHours = payableRows.Sum(x => x.ParsedDurationHours);
         var bonus = PromptDialog.TryParseVnd(BonusBox.Text, 0m, 500_000_000m, out var parsedBonus) ? parsedBonus : 0m;
         var deduction = PromptDialog.TryParseVnd(DeductionBox.Text, 0m, 500_000_000m, out var parsedDed) ? parsedDed : 0m;
-        var net = Math.Max(0m, gross + bonus - deduction);
-        var settled = Math.Min(net, _currentTeacher.SettledAmount);
-        var remaining = Math.Max(0m, net - settled);
+
+        decimal net;
+        decimal settled;
+        decimal remaining;
+        if (_activeClassLmsId.HasValue)
+        {
+            net = gross;
+            settled = payableRows.Sum(x => x.EffectiveSettledAmount);
+            remaining = Math.Max(0m, gross - settled);
+            KpiGrossLabelText.Text = "CÔNG ĐÃ DẠY (LỚP NÀY)";
+            KpiNetLabelText.Text = "THÙ LAO LỚP NÀY";
+            KpiNetHintText.Text = "Thưởng/trừ tính ở tổng kỳ";
+            KpiSettledLabelText.Text = "ĐÃ TRẢ LỚP NÀY";
+            KpiRemainingLabelText.Text = "CÒN CHUYỂN LỚP NÀY";
+        }
+        else
+        {
+            net = Math.Max(0m, gross + bonus - deduction);
+            settled = Math.Min(net, _currentTeacher.SettledAmount);
+            remaining = Math.Max(0m, net - settled);
+            KpiGrossLabelText.Text = "CÔNG BUỔI ĐÃ DẠY";
+            KpiNetLabelText.Text = "LƯƠNG THỰC NHẬN";
+            KpiNetHintText.Text = "Công + Thưởng − Khấu trừ";
+            KpiSettledLabelText.Text = "ĐÃ TRẢ & CẤN ỨNG";
+            KpiRemainingLabelText.Text = "CÒN PHẢI CHUYỂN";
+        }
 
         KpiGrossText.Text = $"{FormatMoney(gross)} đ";
-        KpiSessionsHintText.Text = $"{payableRows.Count}/{_allSessionRows.Count} buổi · {totalHours:0.##} giờ";
+        KpiSessionsHintText.Text = $"{payableRows.Count}/{scopedRows.Count} buổi · {totalHours:0.##} giờ";
         KpiBonusText.Text = $"{FormatMoney(bonus)} đ";
         KpiDeductionText.Text = $"{FormatMoney(deduction)} đ";
         KpiNetText.Text = $"{FormatMoney(net)} đ";
@@ -391,14 +562,21 @@ public partial class TeacherPayrollEditorWindow : Window
                     ? "Trả 1 phần (còn nợ)"
                     : "Chờ chuyển lương";
 
-        var dirtyCount = _allSessionRows.Count(x => x.IsDirty);
+        var addedCount = _allSessionRows.Count(x => x.IsNewManual && !x.IsDeleted);
+        var deletedCount = _allSessionRows.Count(x => !x.IsNewManual && x.IsDeleted);
+        var editedCount = _allSessionRows.Count(x => !x.IsNewManual && !x.IsDeleted && x.IsDirty);
         if (HasUnsavedChanges)
         {
-            FooterStatusText.Text = $"● Có thay đổi chưa lưu ({dirtyCount} buổi chỉnh sửa) — bấm 'Lưu & Đồng bộ Course' để cập nhật cho giáo viên.";
+            var parts = new List<string>();
+            if (addedCount > 0) parts.Add($"+{addedCount} thêm");
+            if (editedCount > 0) parts.Add($"{editedCount} sửa");
+            if (deletedCount > 0) parts.Add($"{deletedCount} xóa");
+            var detail = parts.Count > 0 ? string.Join(" · ", parts) : "thông tin chung";
+            FooterStatusText.Text = $"● Có thay đổi chưa lưu ({detail}) — bấm 'Lưu & Đồng bộ Course' để chốt.";
         }
         else
         {
-            FooterStatusText.Text = "✓ Đã đồng bộ mới nhất. Chỉnh trực tiếp bất kỳ ô có ký hiệu (✎) rồi bấm 'Lưu & Đồng bộ Course'.";
+            FooterStatusText.Text = "✓ Đã đồng bộ mới nhất. Chỉnh trực tiếp ngày/giờ/tiền, thêm hoặc xóa buổi rồi bấm 'Lưu & Đồng bộ Course'.";
         }
     }
 
@@ -436,6 +614,7 @@ public partial class TeacherPayrollEditorWindow : Window
 
         SessionsEditorGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         SessionsEditorGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        System.Windows.Input.Keyboard.ClearFocus();
 
         if (!PromptDialog.TryParseVnd(BaseHourlyRateBox.Text, 0m, 100_000_000m, out var baseRate))
         {
@@ -456,8 +635,12 @@ public partial class TeacherPayrollEditorWindow : Window
         var statusTag = (StatusCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "auto";
         var explicitStatus = statusTag == "auto" ? null : statusTag;
         var sessionPayloads = _allSessionRows
-            .Where(x => x.IsDirty)
+            .Where(x => !x.IsNewManual && x.IsDirty)
             .Select(x => x.ToPayload())
+            .ToList();
+        var addedPayloads = _allSessionRows
+            .Where(x => x.IsNewManual && !x.IsDeleted)
+            .Select(x => x.ToAddedPayload())
             .ToList();
         var classPayloads = _editedClassRates
             .Select(kv => new ApiClient.UpdateTeacherClassRatePayload(kv.Key, kv.Value))
@@ -471,7 +654,8 @@ public partial class TeacherPayrollEditorWindow : Window
             PaymentStatus: explicitStatus,
             SettlementNotes: SettlementNotesBox.Text?.Trim() ?? string.Empty,
             ClassOverrides: classPayloads,
-            SessionOverrides: sessionPayloads);
+            SessionOverrides: sessionPayloads,
+            AddedSessions: addedPayloads);
 
         try
         {
@@ -487,7 +671,10 @@ public partial class TeacherPayrollEditorWindow : Window
                 _report = reloaded;
 
             var employeeId = _currentTeacher.EmployeeId;
+            var previousClassId = _activeClassLmsId;
             BindTeacherList(employeeId);
+            if (previousClassId.HasValue && _classOptions.Any(x => x.ClassLmsId == previousClassId.Value))
+                SetActiveClassScope(previousClassId.Value, syncRateCombo: true);
 
             if (showSuccessMessage)
             {
@@ -527,6 +714,16 @@ public partial class TeacherPayrollEditorWindow : Window
 
     private async void PayTeacher_Click(object sender, RoutedEventArgs e)
     {
+        IReadOnlyCollection<long>? preselected = _checkedClassLmsIds.Count > 0
+            ? _checkedClassLmsIds.ToList()
+            : _activeClassLmsId.HasValue
+                ? new[] { _activeClassLmsId.Value }
+                : null;
+        await OpenPayTeacherFlowAsync(preselected);
+    }
+
+    private async Task OpenPayTeacherFlowAsync(IReadOnlyCollection<long>? preselectedClassLmsIds)
+    {
         if (!_canWrite || _currentTeacher is null) return;
         if (HasUnsavedChanges)
         {
@@ -543,7 +740,10 @@ public partial class TeacherPayrollEditorWindow : Window
 
         var teacher = _currentTeacher;
         if (teacher is null) return;
-        if (!TeacherPayoutDialog.TryShow(this, teacher, _selectedMonth, out var submission) || submission is null)
+        var teacherSessions = _report.TeacherSessionDetails
+            .Where(x => x.EmployeeId == teacher.EmployeeId || (teacher.TeacherLmsId.HasValue && x.TeacherLmsId == teacher.TeacherLmsId.Value))
+            .ToList();
+        if (!TeacherPayoutDialog.TryShow(this, teacher, _selectedMonth, out var submission, teacherSessions, preselectedClassLmsIds) || submission is null)
             return;
 
         try
@@ -562,7 +762,8 @@ public partial class TeacherPayrollEditorWindow : Window
                 submission.TransferReference,
                 submission.PeriodLabel,
                 submission.BonusAmount,
-                submission.DeductionAmount);
+                submission.DeductionAmount,
+                submission.TargetClassLmsIds);
 
             string? proofWarning = null;
             var paymentId = paidTeacher?.LatestPaymentId ?? paidTeacher?.Payments?.FirstOrDefault()?.Id;
@@ -583,7 +784,10 @@ public partial class TeacherPayrollEditorWindow : Window
             if (reloaded is not null)
                 _report = reloaded;
 
+            var previousClassId = _activeClassLmsId;
             BindTeacherList(teacher.EmployeeId);
+            if (previousClassId.HasValue && _classOptions.Any(x => x.ClassLmsId == previousClassId.Value))
+                SetActiveClassScope(previousClassId.Value, syncRateCombo: true);
 
             if (!string.IsNullOrWhiteSpace(proofWarning))
                 MessageBox.Show(this, proofWarning, "Cảnh báo chứng từ", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -617,18 +821,15 @@ public partial class TeacherPayrollEditorWindow : Window
         if (_currentTeacher is null) return;
         try
         {
-            var sessions = _report.TeacherSessionDetails
-                .Where(x => x.EmployeeId == _currentTeacher.EmployeeId || (_currentTeacher.TeacherLmsId.HasValue && x.TeacherLmsId == _currentTeacher.TeacherLmsId.Value))
-                .OrderBy(x => x.StartTime)
-                .ToList();
+            var (liveTeacher, liveSessions, _) = BuildLiveExportSnapshot();
             var monthStart = new DateTime(_selectedMonth.Year, _selectedMonth.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
             var html = FinanceReportExporter.BuildTeacherStatementHtml(
-                _currentTeacher,
-                _report.AsOf,
-                sessions,
+                liveTeacher,
+                DateTime.UtcNow,
+                liveSessions,
                 monthStart,
                 monthStart.AddMonths(1));
-            await FinanceReportExporter.SaveAndOpenHtmlReportAsync($"phieu-luong-{SanitizeFileName(_currentTeacher.TeacherName)}", html);
+            await FinanceReportExporter.SaveAndOpenHtmlReportAsync($"phieu-luong-{SanitizeFileName(liveTeacher.TeacherName)}", html);
         }
         catch (Exception ex)
         {
@@ -641,10 +842,8 @@ public partial class TeacherPayrollEditorWindow : Window
         if (_currentTeacher is null) return;
         try
         {
-            var sessions = _report.TeacherSessionDetails
-                .Where(x => x.EmployeeId == _currentTeacher.EmployeeId || (_currentTeacher.TeacherLmsId.HasValue && x.TeacherLmsId == _currentTeacher.TeacherLmsId.Value))
-                .OrderBy(x => x.StartTime)
-                .ToList();
+            var (liveTeacher, liveSessions, scopeSuffix) = BuildLiveExportSnapshot();
+            var fileScope = string.IsNullOrWhiteSpace(scopeSuffix) ? string.Empty : $"_{SanitizeFileName(scopeSuffix)}";
             var dialog = new SaveFileDialog
             {
                 Title = "Xuất bảng lương giáo viên (.xlsx)",
@@ -652,20 +851,24 @@ public partial class TeacherPayrollEditorWindow : Window
                 DefaultExt = ".xlsx",
                 AddExtension = true,
                 OverwritePrompt = true,
-                FileName = $"BangLuong_{SanitizeFileName(_currentTeacher.TeacherName)}_{_selectedMonth:yyyyMM}.xlsx"
+                FileName = $"BangLuong_{SanitizeFileName(_currentTeacher.TeacherName)}{fileScope}_{_selectedMonth:yyyyMM}.xlsx"
             };
             if (dialog.ShowDialog(this) != true) return;
 
             var monthStart = new DateTime(_selectedMonth.Year, _selectedMonth.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
             var bytes = FinanceExcelExporter.BuildTeacherDetailedPayrollWorkbook(
-                [_currentTeacher],
-                sessions,
+                [liveTeacher],
+                liveSessions,
                 monthStart,
                 monthStart.AddMonths(1));
             await File.WriteAllBytesAsync(dialog.FileName, bytes);
+
+            var unsavedHint = HasUnsavedChanges
+                ? "\n\n(Tệp đã xuất đúng số liệu mới bạn vừa chỉnh trên màn hình — nhớ bấm 'Lưu & Đồng bộ Course' để lưu vào hệ thống.)"
+                : string.Empty;
             if (MessageBox.Show(
                 this,
-                $"Đã xuất bảng lương Excel thành công:\n{dialog.FileName}\n\nBạn có muốn mở tệp ngay không?",
+                $"Đã xuất bảng lương Excel thành công:\n{dialog.FileName}{unsavedHint}\n\nBạn có muốn mở tệp ngay không?",
                 "Xuất Excel thành công",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Information) == MessageBoxResult.Yes)

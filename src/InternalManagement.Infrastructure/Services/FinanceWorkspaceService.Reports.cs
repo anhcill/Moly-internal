@@ -130,51 +130,63 @@ public sealed partial class FinanceWorkspaceService
             warnings.Add("Có tháng thiếu tiền theo kịch bản. Kiểm tra lịch thu nợ, lịch trả giáo viên và kế hoạch chi.");
         var unmappedPayable = snapshots.Where(x => !x.EmployeeId.HasValue && !IsSettledLmsSession(x.PaymentStatus)
             && !IsCancelledSession(x.Status)).Sum(x => x.AccruedAmount);
+        var snapshotAllocations = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company.Value)
+            .GroupBy(a => a.TeacherCostSnapshotId)
+            .Select(g => new { SnapshotId = g.Key, Amount = g.Sum(a => a.Amount) })
+            .ToDictionaryAsync(x => x.SnapshotId, x => x.Amount, ct);
         var sessionDetails = snapshots
             .Where(x => !IsCancelledSession(x.Status))
             .OrderByDescending(x => x.StartTime)
             .ThenBy(x => x.TeacherName)
-            .Select(x => new FinanceMolyTeacherSessionDto(
-                x.Id,
-                x.EmployeeId,
-                x.TeacherLmsId,
-                x.TeacherName,
-                x.TeacherUsername,
-                x.CourseTitle,
-                x.ClassSourceId,
-                x.ClassLmsId,
-                x.ClassTitle,
-                x.TeachingRole,
-                x.SessionSourceId,
-                x.SessionLmsId,
-                x.SessionTitle,
-                x.StartTime,
-                x.EndTime,
-                x.Status,
-                x.IsCompleted,
-                x.DurationHours,
-                x.EffectiveHourlyRate,
-                x.AccruedAmount,
-                x.ProjectedAmount,
-                x.BonusAmount,
-                x.DeductionAmount,
-                x.PaymentStatus,
-                x.PaidAt,
-                x.SyncedAt,
-                x.ActualDurationMinutes,
-                x.AttendanceRequired,
-                x.CheckInAt,
-                x.CheckInStatus,
-                x.LateMinutes,
-                x.CheckOutAt,
-                x.CheckOutStatus,
-                x.EarlyLeaveMinutes,
-                x.PayrollEligible,
-                x.AdminOverrideStatus,
-                x.AdminOverrideNote,
-                x.IsPayable,
-                x.CustomAmount,
-                x.SessionOverrideNote))
+            .Select(x =>
+            {
+                var explicitAlloc = snapshotAllocations.GetValueOrDefault(x.Id);
+                var settledAlloc = Math.Min(
+                    x.AccruedAmount,
+                    Math.Max(IsSourcePaid(x.PaymentStatus, x.PaidAt) ? x.AccruedAmount : 0m, explicitAlloc));
+                return new FinanceMolyTeacherSessionDto(
+                    x.Id,
+                    x.EmployeeId,
+                    x.TeacherLmsId,
+                    x.TeacherName,
+                    x.TeacherUsername,
+                    x.CourseTitle,
+                    x.ClassSourceId,
+                    x.ClassLmsId,
+                    x.ClassTitle,
+                    x.TeachingRole,
+                    x.SessionSourceId,
+                    x.SessionLmsId,
+                    x.SessionTitle,
+                    x.StartTime,
+                    x.EndTime,
+                    x.Status,
+                    x.IsCompleted,
+                    x.DurationHours,
+                    x.EffectiveHourlyRate,
+                    x.AccruedAmount,
+                    x.ProjectedAmount,
+                    x.BonusAmount,
+                    x.DeductionAmount,
+                    x.PaymentStatus,
+                    x.PaidAt,
+                    x.SyncedAt,
+                    x.ActualDurationMinutes,
+                    x.AttendanceRequired,
+                    x.CheckInAt,
+                    x.CheckInStatus,
+                    x.LateMinutes,
+                    x.CheckOutAt,
+                    x.CheckOutStatus,
+                    x.EarlyLeaveMinutes,
+                    x.PayrollEligible,
+                    x.AdminOverrideStatus,
+                    x.AdminOverrideNote,
+                    x.IsPayable,
+                    x.CustomAmount,
+                    x.SessionOverrideNote,
+                    settledAlloc);
+            })
             .ToList();
         var payoutHistories = await BuildPayoutHistoryItemsAsync(company.Value, teachers, ct);
         return Result<FinanceWorkspaceReportDto>.Success(new(start, end, cash,

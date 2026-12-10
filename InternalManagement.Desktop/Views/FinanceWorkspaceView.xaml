@@ -315,7 +315,8 @@
                             </Border>
                         </WrapPanel>
                         <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="Mở Bảng lương Full" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ bảng lương toàn màn hình: chỉnh từng buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, quyền xem Course, chuyển lương, in A4 &amp; xuất Excel" />
+                            <Button Content="Mở Bảng lương Full" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ bảng lương toàn màn hình: thêm/sửa/xóa buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, chuyển lương, gửi Gmail, in A4 &amp; xuất Excel" />
+                            <Button Content="✉ Gửi Gmail" Click="SendTeacherPayrollGmail_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Gửi phiếu lương chi tiết + file Excel (.xlsx) qua Gmail cho giảng viên đang chọn" />
                             <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Chuyển lương nhanh (trả đủ / 1 phần, upload bill Cloudinary &amp; đồng bộ Course)" />
                             <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Ghi nhận ứng trước cho bất kỳ giáo viên/nhân sự nào (kể cả khóa mới chưa khai giảng) — hệ thống tự động cấn trừ khi phát sinh buổi dạy" />
                             <Button Content="Hoàn ứng" Click="ReturnAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />

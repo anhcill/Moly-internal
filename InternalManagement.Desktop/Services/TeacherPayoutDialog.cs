@@ -20,9 +20,10 @@ public sealed record TeacherPayoutDraft(
     string PeriodLabel,
     string Notes,
     string? ProofFilePath,
-    bool OpenPayslipAfterSave);
+    bool OpenPayslipAfterSave,
+    IReadOnlyList<long>? TargetClassLmsIds = null);
 
-public static class TeacherPayoutDialog
+public static partial class TeacherPayoutDialog
 {
     private static readonly CultureInfo Vi = CultureInfo.GetCultureInfo("vi-VN");
     private static readonly string[] ImageExtensions = [".jpg", ".jpeg", ".png", ".webp", ".gif"];
@@ -31,7 +32,9 @@ public static class TeacherPayoutDialog
         Window? owner,
         ApiClient.FinanceTeacherCostItem teacher,
         DateTime fromMonth,
-        out TeacherPayoutDraft draft)
+        out TeacherPayoutDraft draft,
+        IReadOnlyList<ApiClient.FinanceMolyTeacherSessionItem>? sessions = null,
+        IReadOnlyCollection<long>? preselectedClassLmsIds = null)
     {
         draft = null!;
         string? selectedProofPath = null;
@@ -192,6 +195,50 @@ public static class TeacherPayoutDialog
             Style = Application.Current.TryFindResource("ModernTextBox") as Style,
             Margin = new Thickness(0, 0, 0, 10)
         };
+        var notesEditedManually = false;
+        var updatingNotesProgrammatically = false;
+        notesBox.TextChanged += (_, _) =>
+        {
+            if (!updatingNotesProgrammatically)
+                notesEditedManually = true;
+        };
+
+        ClassScopePickerState? scopeState = null;
+        Action? refreshPreviewRef = null;
+        var (scopeCard, builtScopeState) = BuildClassScopePicker(sessions, preselectedClassLmsIds, autoFillCash =>
+        {
+            if (scopeState is null) return;
+            var selected = scopeState.GetSelectedClasses();
+            if (autoFillCash)
+            {
+                var targetCash = scopeState.IsClassSpecificMode
+                    ? Math.Min(teacher.UnpaidEarned, selected.Sum(x => x.UnpaidAmount))
+                    : teacher.UnpaidEarned;
+                applyAdvanceBox.Text = "0";
+                cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(targetCash, 0, MidpointRounding.AwayFromZero));
+            }
+            if (!notesEditedManually)
+            {
+                updatingNotesProgrammatically = true;
+                notesBox.Text = BuildDefaultPayoutNotes(teacher.TeacherName, fromMonth, selected);
+                updatingNotesProgrammatically = false;
+            }
+            refreshPreviewRef?.Invoke();
+        });
+        scopeState = builtScopeState;
+        if (scopeCard is not null)
+        {
+            root.Children.Add(scopeCard);
+            if (scopeState.IsClassSpecificMode)
+            {
+                var preSelected = scopeState.GetSelectedClasses();
+                var initialScopedCash = Math.Min(teacher.UnpaidEarned, preSelected.Sum(x => x.UnpaidAmount));
+                cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(initialScopedCash, 0, MidpointRounding.AwayFromZero));
+                updatingNotesProgrammatically = true;
+                notesBox.Text = BuildDefaultPayoutNotes(teacher.TeacherName, fromMonth, preSelected);
+                updatingNotesProgrammatically = false;
+            }
+        }
 
         // Row 0: Bonus & Deduction
         AddFormField(formGrid, 0, 0, "Tiền thưởng / phụ cấp (VNĐ · 000.000)", bonusBox);
@@ -389,33 +436,48 @@ public static class TeacherPayoutDialog
         decimal ReadNonNegative(TextBox box) =>
             PromptDialog.TryParseVnd(box.Text, 0, decimal.MaxValue, out var v) ? v : 0m;
 
-        (decimal Bonus, decimal Deduction, decimal NetEarned, decimal MaxDue, decimal Cash, decimal Advance, decimal RemainingAfter) ComputeState()
+        (decimal Bonus, decimal Deduction, decimal NetEarned, decimal GlobalMaxDue, decimal ScopeMaxDue, decimal Cash, decimal Advance, decimal GlobalRemainingAfter, decimal ScopeRemainingAfter, List<TeacherClassPayoutOption> SelectedClasses) ComputeState()
         {
             var bonus = ReadNonNegative(bonusBox);
             var deduction = ReadNonNegative(deductionBox);
             var netEarned = Math.Max(0m, teacher.GrossEarnedAmount + bonus - deduction);
             var settledBefore = Math.Min(netEarned, teacher.SettledAmount);
-            var maxDue = Math.Max(0m, netEarned - settledBefore);
+            var globalMaxDue = Math.Max(0m, netEarned - settledBefore);
+            var selectedClasses = scopeState?.GetSelectedClasses() ?? [];
+            var scopeMaxDue = scopeState?.IsClassSpecificMode == true
+                ? Math.Min(globalMaxDue, selectedClasses.Sum(x => x.UnpaidAmount) + Math.Max(0m, bonus - deduction))
+                : globalMaxDue;
             var cash = ReadNonNegative(cashAmountBox);
             var adv = teacher.RemainingAdvance > 0 ? ReadNonNegative(applyAdvanceBox) : 0m;
-            var remAfter = Math.Max(0m, maxDue - cash - adv);
-            return (bonus, deduction, netEarned, maxDue, cash, adv, remAfter);
+            var globalRemAfter = Math.Max(0m, globalMaxDue - cash - adv);
+            var scopeRemAfter = Math.Max(0m, scopeMaxDue - cash - adv);
+            return (bonus, deduction, netEarned, globalMaxDue, scopeMaxDue, cash, adv, globalRemAfter, scopeRemAfter, selectedClasses);
         }
 
         void RefreshLivePreview()
         {
             var s = ComputeState();
-            grossValueText.Text = Money(teacher.GrossEarnedAmount);
+            var isScoped = scopeState?.IsClassSpecificMode == true;
+            grossValueText.Text = Money(isScoped ? s.SelectedClasses.Sum(x => x.EarnedAmount) : teacher.GrossEarnedAmount);
             netValueText.Text = Money(s.NetEarned);
-            settledValueText.Text = Money(Math.Min(s.NetEarned, teacher.SettledAmount));
-            dueValueText.Text = Money(s.MaxDue);
+            settledValueText.Text = Money(isScoped ? s.SelectedClasses.Sum(x => x.SettledAmount) : Math.Min(s.NetEarned, teacher.SettledAmount));
+            dueValueText.Text = Money(s.ScopeMaxDue);
 
-            if (s.Cash + s.Advance > s.MaxDue)
+            if (isScoped && s.SelectedClasses.Count == 0)
+            {
+                statusBanner.Background = new SolidColorBrush(Color.FromArgb(24, 245, 158, 11));
+                statusBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+                statusBannerText.Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9));
+                statusBannerText.Text = "⚠ Bạn đang ở chế độ thanh toán theo khóa/lớp nhưng chưa tích chọn khóa/lớp nào.";
+            }
+            else if (s.Cash + s.Advance > s.ScopeMaxDue)
             {
                 statusBanner.Background = new SolidColorBrush(Color.FromArgb(26, 239, 68, 68));
                 statusBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(239, 68, 68));
                 statusBannerText.Foreground = new SolidColorBrush(Color.FromRgb(220, 38, 38));
-                statusBannerText.Text = $"⚠ Tổng chuyển + cấn ứng ({Money(s.Cash + s.Advance)}) vượt mức còn phải trả ({Money(s.MaxDue)}). Vui lòng điều chỉnh lại.";
+                statusBannerText.Text = isScoped
+                    ? $"⚠ Tổng chuyển + cấn ứng ({Money(s.Cash + s.Advance)}) vượt công nợ của {s.SelectedClasses.Count} khóa/lớp đã chọn ({Money(s.ScopeMaxDue)})."
+                    : $"⚠ Tổng chuyển + cấn ứng ({Money(s.Cash + s.Advance)}) vượt mức còn phải trả ({Money(s.ScopeMaxDue)}). Vui lòng điều chỉnh lại.";
             }
             else if (s.Cash + s.Advance <= 0)
             {
@@ -424,21 +486,26 @@ public static class TeacherPayoutDialog
                 statusBannerText.Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9));
                 statusBannerText.Text = "Nhập số tiền chuyển hoặc phần cấn trừ tạm ứng lớn hơn 0 đ.";
             }
-            else if (s.RemainingAfter == 0m)
+            else if (s.ScopeRemainingAfter == 0m)
             {
                 statusBanner.Background = new SolidColorBrush(Color.FromArgb(26, 16, 185, 129));
                 statusBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129));
                 statusBannerText.Foreground = new SolidColorBrush(Color.FromRgb(5, 150, 105));
-                statusBannerText.Text = $"✓ TRẢ ĐỦ 100% ({Money(s.Cash + s.Advance)} · bằng chữ: {VietnameseNumberToWords.ToVndWords(s.Cash)}) — Sau khi lưu sẽ SẠCH CÔNG NỢ và đồng bộ CSCA Course sang 'Đã thanh toán xong'.";
+                statusBannerText.Text = isScoped && s.GlobalRemainingAfter > 0m
+                    ? $"✓ TRẢ ĐỦ 100% CHO {s.SelectedClasses.Count} KHÓA/LỚP ĐÃ CHỌN ({Money(s.Cash + s.Advance)} · {VietnameseNumberToWords.ToVndWords(s.Cash)}) — Các khóa/lớp khác chưa chọn còn lại {Money(s.GlobalRemainingAfter)}."
+                    : $"✓ TRẢ ĐỦ 100% ({Money(s.Cash + s.Advance)} · bằng chữ: {VietnameseNumberToWords.ToVndWords(s.Cash)}) — Sau khi lưu sẽ SẠCH CÔNG NỢ và đồng bộ CSCA Course sang 'Đã thanh toán xong'.";
             }
             else
             {
                 statusBanner.Background = new SolidColorBrush(Color.FromArgb(24, 99, 102, 241));
                 statusBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241));
                 statusBannerText.Foreground = new SolidColorBrush(Color.FromRgb(79, 70, 229));
-                statusBannerText.Text = $"◐ THANH TOÁN MỘT PHẦN ({Money(s.Cash + s.Advance)}) — Còn nợ lại {Money(s.RemainingAfter)}. Hệ thống vẫn đồng bộ CSCA Course trạng thái 'Trả 1 phần (còn nợ)' để theo dõi tiếp.";
+                statusBannerText.Text = isScoped
+                    ? $"◐ THANH TOÁN 1 PHẦN CHO {s.SelectedClasses.Count} KHÓA/LỚP ĐÃ CHỌN ({Money(s.Cash + s.Advance)}) — Phạm vi chọn còn {Money(s.ScopeRemainingAfter)} (tổng nợ toàn bộ GV còn {Money(s.GlobalRemainingAfter)})."
+                    : $"◐ THANH TOÁN MỘT PHẦN ({Money(s.Cash + s.Advance)}) — Còn nợ lại {Money(s.GlobalRemainingAfter)}. Hệ thống vẫn đồng bộ CSCA Course trạng thái 'Trả 1 phần (còn nợ)' để theo dõi tiếp.";
             }
         }
+        refreshPreviewRef = RefreshLivePreview;
 
         bonusBox.TextChanged += (_, _) => RefreshLivePreview();
         deductionBox.TextChanged += (_, _) => RefreshLivePreview();
@@ -449,25 +516,25 @@ public static class TeacherPayoutDialog
         {
             var s = ComputeState();
             applyAdvanceBox.Text = "0";
-            cashAmountBox.Text = string.Format(Vi, "{0:N0}", s.MaxDue);
+            cashAmountBox.Text = string.Format(Vi, "{0:N0}", s.ScopeMaxDue);
         };
         payHalfBtn.Click += (_, _) =>
         {
             var s = ComputeState();
             applyAdvanceBox.Text = "0";
-            cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(s.MaxDue * 0.5m / 1000m, 0) * 1000m);
+            cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(s.ScopeMaxDue * 0.5m / 1000m, 0) * 1000m);
         };
         payQuarterBtn.Click += (_, _) =>
         {
             var s = ComputeState();
             applyAdvanceBox.Text = "0";
-            cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(s.MaxDue * 0.3m / 1000m, 0) * 1000m);
+            cashAmountBox.Text = string.Format(Vi, "{0:N0}", Math.Round(s.ScopeMaxDue * 0.3m / 1000m, 0) * 1000m);
         };
         clearAmountBtn.Click += (_, _) =>
         {
             var s = ComputeState();
             cashAmountBox.Text = "0";
-            applyAdvanceBox.Text = string.Format(Vi, "{0:N0}", Math.Min(teacher.RemainingAdvance, s.MaxDue));
+            applyAdvanceBox.Text = string.Format(Vi, "{0:N0}", Math.Min(teacher.RemainingAdvance, s.ScopeMaxDue));
             methodCombo.SelectedValue = "AdvanceOffset";
         };
 
@@ -499,6 +566,12 @@ public static class TeacherPayoutDialog
         confirmBtn.Click += (_, _) =>
         {
             var s = ComputeState();
+            var isScoped = scopeState?.IsClassSpecificMode == true;
+            if (isScoped && s.SelectedClasses.Count == 0)
+            {
+                MessageBox.Show(dialog, "Vui lòng tích chọn ít nhất 1 khóa/lớp cần thanh toán, hoặc chuyển sang chế độ 'Toàn bộ công nợ giáo viên'.", "Chưa chọn khóa/lớp", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (s.Cash + s.Advance <= 0)
             {
                 MessageBox.Show(dialog, "Tổng tiền mặt chuyển và phần cấn trừ ứng phải lớn hơn 0 đ.", "Chưa hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -509,9 +582,9 @@ public static class TeacherPayoutDialog
                 MessageBox.Show(dialog, $"Phần cấn trừ ứng không được vượt số ứng còn dư ({Money(teacher.RemainingAdvance)}).", "Chưa hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-            if (s.Cash + s.Advance > s.MaxDue)
+            if (s.Cash + s.Advance > s.ScopeMaxDue)
             {
-                MessageBox.Show(dialog, $"Tổng tiền thanh toán + cấn ứng ({Money(s.Cash + s.Advance)}) vượt số còn phải trả ({Money(s.MaxDue)}).", "Chưa hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(dialog, $"Tổng tiền thanh toán + cấn ứng ({Money(s.Cash + s.Advance)}) vượt số còn phải trả của phạm vi đang chọn ({Money(s.ScopeMaxDue)}).", "Chưa hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
             if (!datePicker.SelectedDate.HasValue || datePicker.SelectedDate.Value.Date > DateTime.Today)
@@ -520,14 +593,20 @@ public static class TeacherPayoutDialog
                 return;
             }
 
-            var modeText = s.RemainingAfter == 0m
-                ? "TRẢ ĐỦ (SẠCH CÔNG NỢ)"
-                : $"TRẢ MỘT PHẦN (còn nợ {Money(s.RemainingAfter)})";
+            var scopeLine = isScoped
+                ? $"• Khóa/lớp thanh toán ({s.SelectedClasses.Count}): {string.Join(", ", s.SelectedClasses.Select(c => c.ClassTitle))}\n"
+                : "• Phạm vi: Toàn bộ công nợ giáo viên\n";
+            var modeText = s.ScopeRemainingAfter == 0m
+                ? (isScoped && s.GlobalRemainingAfter > 0m
+                    ? $"TRẢ ĐỦ {s.SelectedClasses.Count} KHÓA/LỚP ĐÃ CHỌN (các lớp khác còn {Money(s.GlobalRemainingAfter)})"
+                    : "TRẢ ĐỦ (SẠCH CÔNG NỢ)")
+                : $"TRẢ MỘT PHẦN (phạm vi chọn còn {Money(s.ScopeRemainingAfter)} · tổng nợ còn {Money(s.GlobalRemainingAfter)})";
             var proofLine = selectedProofPath is not null
                 ? $"Ảnh bill đính kèm: {Path.GetFileName(selectedProofPath)} (tải lên Cloudinary)"
                 : "Ảnh bill đính kèm: Chưa chọn (có thể bổ sung sau ở tab Lịch sử)";
             var confirmMsg =
                 $"Xác nhận ghi nhận chuyển lương cho {teacher.TeacherName}?\n\n" +
+                scopeLine +
                 $"• Hình thức: {modeText}\n" +
                 $"• Tiền mặt chuyển đợt này: {Money(s.Cash)} ({VietnameseNumberToWords.ToVndWords(s.Cash)})\n" +
                 $"• Cấn trừ thêm tạm ứng: {Money(s.Advance)}\n" +
@@ -549,7 +628,8 @@ public static class TeacherPayoutDialog
                 PeriodLabel: string.IsNullOrWhiteSpace(periodLabelBox.Text) ? $"T{fromMonth:MM/yyyy}" : periodLabelBox.Text.Trim(),
                 Notes: notesBox.Text.Trim(),
                 ProofFilePath: selectedProofPath,
-                OpenPayslipAfterSave: autoPayslipCheck.IsChecked == true);
+                OpenPayslipAfterSave: autoPayslipCheck.IsChecked == true,
+                TargetClassLmsIds: scopeState?.TargetClassIds);
             dialog.DialogResult = true;
         };
         buttons.Children.Add(cancelBtn);

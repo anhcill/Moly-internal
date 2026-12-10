@@ -681,7 +681,7 @@ public partial class FinanceWorkspaceView : UserControl
             return;
         }
 
-        if (!TeacherPayoutDialog.TryShow(DialogOwner, row, FromMonth, out var draft))
+        if (!TeacherPayoutDialog.TryShow(DialogOwner, row, FromMonth, out var draft, GetTeacherAllSessions(row)))
             return;
 
         if (_working || _apiClient is null) return;
@@ -701,7 +701,8 @@ public partial class FinanceWorkspaceView : UserControl
                 transferReference: draft.TransferReference,
                 periodLabel: draft.PeriodLabel,
                 bonusAmount: draft.BonusAmount != row.BonusAmount ? draft.BonusAmount : null,
-                deductionAmount: draft.DeductionAmount != row.DeductionAmount ? draft.DeductionAmount : null);
+                deductionAmount: draft.DeductionAmount != row.DeductionAmount ? draft.DeductionAmount : null,
+                targetClassLmsIds: draft.TargetClassLmsIds);
 
             string? proofWarning = null;
             var createdPaymentId = updatedTeacher?.LatestPaymentId;

@@ -203,6 +203,179 @@ public sealed class FinanceExtrasTests
         Assert.DoesNotContain("quá hạn", noDueMsg, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Fact]
+    public void TeacherPayoutDialog_BuildClassPayoutOptionsAndDefaultNotes_GroupsPerClassAndFormatsSingleOrBatch()
+    {
+        var now = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        var sessions = new[]
+        {
+            new ApiClient.FinanceMolyTeacherSessionItem(
+                Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sang", "Khóa Toán CSCA",
+                "cls-1", 101, "Toán 01/2027 Lớp 01", "teacher", "s-1", 1001, "Buổi 1",
+                now.AddDays(-5), now.AddDays(-5).AddHours(2), "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+                0m, 0m, "pending", null, now, AllocatedAmount: 0m),
+            new ApiClient.FinanceMolyTeacherSessionItem(
+                Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sang", "Khóa Toán CSCA",
+                "cls-1", 101, "Toán 01/2027 Lớp 01", "teacher", "s-2", 1002, "Buổi 2",
+                now.AddDays(-3), now.AddDays(-3).AddHours(2), "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+                0m, 0m, "partial", null, now, AllocatedAmount: 100_000m),
+            new ApiClient.FinanceMolyTeacherSessionItem(
+                Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sang", "Học thử",
+                "cls-2", 202, "Lớp học thử toán CSCA", "teacher", "s-3", 2001, "Buổi thử",
+                now.AddDays(-2), now.AddDays(-2).AddHours(2), "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+                0m, 0m, "paid", now.AddDays(-1), now, AllocatedAmount: 400_000m)
+        };
+
+        var options = TeacherPayoutDialog.BuildClassPayoutOptions(sessions);
+        Assert.Equal(2, options.Count);
+        Assert.Equal(101, options[0].ClassLmsId);
+        Assert.Equal(800_000m, options[0].EarnedAmount);
+        Assert.Equal(100_000m, options[0].SettledAmount);
+        Assert.Equal(700_000m, options[0].UnpaidAmount);
+        Assert.Equal(202, options[1].ClassLmsId);
+        Assert.True(options[1].IsFullyPaid);
+        Assert.Equal(0m, options[1].UnpaidAmount);
+
+        var singleNote = TeacherPayoutDialog.BuildDefaultPayoutNotes("Lê Bá Quang Sang", new DateTime(2026, 12, 1), [options[0]]);
+        Assert.Contains("Toán 01/2027 Lớp 01", singleNote);
+        var batchNote = TeacherPayoutDialog.BuildDefaultPayoutNotes("Lê Bá Quang Sang", new DateTime(2026, 12, 1), options);
+        Assert.Contains("gộp 2 khóa/lớp", batchNote);
+    }
+
+    [Fact]
+    public void EditableTeacherSessionRow_SupportsInlineDateTimeRangeDurationStepperAndDelta()
+    {
+        var startUtc = new DateTime(2027, 1, 12, 13, 0, 0, DateTimeKind.Utc); // 20:00 VN
+        var endUtc = new DateTime(2027, 1, 12, 15, 0, 0, DateTimeKind.Utc);   // 22:00 VN
+        var item = new ApiClient.FinanceMolyTeacherSessionItem(
+            Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sang", "Khóa Toán",
+            "cls-1", 101, "Toán 01/2027 Lớp 01", "teacher", "s-1", 1001, "Buổi 1",
+            startUtc, endUtc, "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+            0m, 0m, "pending", null, DateTime.UtcNow);
+
+        var row = new InternalManagement.Desktop.Views.EditableTeacherSessionRow(item);
+        Assert.Equal("12/01/2027", row.TeachingDateText);
+        Assert.Equal("20:00–22:00", row.TimeRangeText);
+        Assert.Equal(400_000m, row.EffectiveEarnedAmount);
+
+        row.TimeRangeText = "19:30-21:00";
+        Assert.Equal("19:30–21:00", row.TimeRangeText);
+        Assert.Equal("1.5", row.DurationText);
+        Assert.Equal(300_000m, row.EffectiveEarnedAmount);
+
+        row.TeachingDateText = "15/01/2027";
+        Assert.Equal("15/01/2027", row.TeachingDateText);
+
+        row.StepDuration(0.5m);
+        Assert.Equal("2", row.DurationText);
+        Assert.Equal("19:30–21:30", row.TimeRangeText);
+        Assert.Equal(400_000m, row.EffectiveEarnedAmount);
+
+        row.ApplyDeltaAmount(50_000m, "Cộng +50.000đ");
+        Assert.Equal(450_000m, row.EffectiveEarnedAmount);
+        var payload = row.ToPayload();
+        Assert.NotNull(payload.StartTimeUtc);
+        Assert.NotNull(payload.EndTimeUtc);
+        Assert.Equal(new DateTime(2027, 1, 15, 12, 30, 0, DateTimeKind.Utc), payload.StartTimeUtc);
+        Assert.Equal(new DateTime(2027, 1, 15, 14, 30, 0, DateTimeKind.Utc), payload.EndTimeUtc);
+        Assert.Equal(450_000m, payload.CustomAmount);
+
+        var liveSession = item with
+        {
+            StartTime = row.StartTime,
+            EndTime = row.EndTime,
+            DurationHours = row.ParsedDurationHours,
+            EffectiveHourlyRate = row.ParsedHourlyRate,
+            IsCompleted = row.CountForPay,
+            IsPayable = row.CountForPay,
+            CustomAmount = row.ParsedCustomAmount,
+            AccruedAmount = row.EffectiveEarnedAmount,
+            ProjectedAmount = row.CountForPay ? row.ComputedBaseAmount : 0m,
+            SessionOverrideNote = row.Note
+        };
+        var liveTeacher = new ApiClient.FinanceTeacherCostItem(
+            Guid.NewGuid(), "Lê Bá Quang Sang · Toán 01/2027 Lớp 01",
+            450_000m, 0m, 0m, 0m, 0m, 0m, 450_000m);
+        var excelBytes = FinanceExcelExporter.BuildTeacherDetailedPayrollWorkbook([liveTeacher], [liveSession]);
+        AssertValidWorkbook(excelBytes, ["Tổng hợp lương GV", "Chi tiết buổi dạy (Moly)"], expectSumFormula: true, requiredInlineText: "19:30–21:30");
+    }
+
+    [Fact]
+    public void EditableTeacherSessionRow_CreateManualAndDelete_ProducesValidPayloads()
+    {
+        var teacher = new ApiClient.FinanceTeacherCostItem(
+            Guid.NewGuid(), "Lê Bá Quang Sang", 0m, 0m, 0m, 0m, 0m, 0m, 0m)
+        {
+            TeacherLmsId = 13
+        };
+        var localStart = new DateTime(2026, 12, 10, 20, 0, 0);
+        var manual = InternalManagement.Desktop.Views.EditableTeacherSessionRow.CreateManual(
+            teacher, 101, "Toán 01/2027 Lớp 01", "Khóa Toán CSCA", "Dạy bù", "lead",
+            localStart, 2.5m, 200_000m, null, "Thêm thủ công");
+
+        Assert.True(manual.IsNewManual);
+        Assert.True(manual.IsDirty);
+        Assert.Equal(500_000m, manual.EffectiveEarnedAmount);
+        var addedPayload = manual.ToAddedPayload();
+        Assert.Equal(101, addedPayload.ClassLmsId);
+        Assert.Equal(2.5m, addedPayload.DurationHours);
+        Assert.Equal(200_000m, addedPayload.HourlyRate);
+        Assert.Equal("Dạy bù", addedPayload.SessionTitle);
+
+        manual.MarkDeleted(true);
+        Assert.True(manual.IsDeleted);
+        var deletePayload = manual.ToPayload();
+        Assert.True(deletePayload.Delete);
+    }
+
+    [Fact]
+    public void TeacherPayrollEmailService_BuildsSubjectPlainTextEscapedHtmlAndGmailComposeUrl()
+    {
+        var teacher = new ApiClient.FinanceTeacherCostItem(
+            Guid.NewGuid(), "Thầy <Quang Sang> & Cộng sự",
+            4_500_000m, 0m, 1_500_000m, 0m, 0m, 0m, 3_000_000m)
+        {
+            GrossEarnedAmount = 4_000_000m,
+            BonusAmount = 500_000m,
+            DeductionAmount = 0m,
+            BankName = "Vietcombank",
+            BankAccountNumber = "001100999",
+            BankAccountHolder = "LE BA QUANG SANG",
+            SettlementNotes = "Lương tháng 12 <đã duyệt>"
+        };
+        var sessions = new[]
+        {
+            new ApiClient.FinanceMolyTeacherSessionItem(
+                Guid.NewGuid(), teacher.EmployeeId, 13, teacher.TeacherName, "sang", "Khóa Toán",
+                "cls-1", 101, "Toán 01/2027 Lớp 01", "lead", "s-1", 1001, "Buổi <1>",
+                new DateTime(2026, 12, 10, 13, 0, 0, DateTimeKind.Utc),
+                new DateTime(2026, 12, 10, 15, 0, 0, DateTimeKind.Utc),
+                "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+                0m, 0m, "pending", null, DateTime.UtcNow, SessionOverrideNote: "Đã xác nhận")
+        };
+
+        var subject = TeacherPayrollEmailService.BuildDefaultSubject(teacher, new DateTime(2026, 12, 1), "Toán 01/2027");
+        Assert.Contains("12/2026", subject);
+        Assert.Contains("Toán 01/2027", subject);
+
+        var plain = TeacherPayrollEmailService.BuildPlainTextSummary(teacher, sessions, new DateTime(2026, 12, 1), "Nhắn riêng");
+        Assert.Contains("Nhắn riêng", plain);
+        Assert.Contains("3.000.000 đ", plain);
+
+        var html = TeacherPayrollEmailService.BuildPayslipEmailHtml(teacher, sessions, new DateTime(2026, 12, 1), "Kiểm tra <script>x()</script>");
+        Assert.DoesNotContain("<script>", html, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("&lt;script&gt;x()&lt;/script&gt;", html);
+        Assert.Contains("Thầy &lt;Quang Sang&gt; &amp; Cộng sự", html);
+        Assert.Contains("Ba triệu đồng chẵn", html);
+        Assert.Contains("Toán 01/2027 Lớp 01", html);
+        Assert.Contains("Đã xác nhận", html);
+
+        var url = TeacherPayrollEmailService.BuildGmailWebComposeUrl("gv@gmail.com", "ketoan@moly.vn", subject, plain);
+        Assert.StartsWith("https://mail.google.com/mail/?view=cm&fs=1", url);
+        Assert.Contains("to=gv%40gmail.com", url);
+        Assert.Contains("cc=ketoan%40moly.vn", url);
+    }
+
     private static void AssertValidWorkbook(byte[] bytes, string[] expectedSheets, bool expectSumFormula, string? requiredInlineText = null)
     {
         Assert.NotEmpty(bytes);
