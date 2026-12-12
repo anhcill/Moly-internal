@@ -1,0 +1,568 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using InternalManagement.Desktop.Services;
+
+namespace InternalManagement.Desktop.Views;
+
+public partial class CscaMolyVipView : UserControl
+{
+    private ApiClient? _apiClient;
+    private Action<string, bool>? _statusCallback;
+    private bool _isLoading;
+    private bool _suppressFilterEvents;
+    private bool _hasLoadedOnce;
+
+    private readonly ObservableCollection<StudentRowVm> _students = [];
+    private readonly ObservableCollection<ClassRowVm> _classes = [];
+
+    public CscaMolyVipView()
+    {
+        InitializeComponent();
+        StudentsDataGrid.ItemsSource = _students;
+        ClassesDataGrid.ItemsSource = _classes;
+    }
+
+    public void Configure(ApiClient apiClient, Action<string, bool>? statusCallback = null)
+    {
+        _apiClient = apiClient;
+        _statusCallback = statusCallback;
+    }
+
+    public async Task EnsureLoadedAsync()
+    {
+        if (_hasLoadedOnce || _apiClient is null) return;
+        await LoadWorkspaceAsync();
+    }
+
+    public async Task LoadWorkspaceAsync()
+    {
+        if (_apiClient is null || _isLoading) return;
+        _isLoading = true;
+        try
+        {
+            var selectedClassId = (ClassFilterCombo.SelectedItem as ComboBoxItem)?.Tag as Guid?;
+            var subjectCode = GetComboTag(SubjectFilterCombo, "ALL");
+            var syncStatus = GetComboTag(StatusFilterCombo, "ALL");
+            var paymentFilter = GetComboTag(PaymentFilterCombo, "PaidOrPartial");
+            var classType = GetComboTag(ClassTypeFilterCombo, "LIVE");
+            var lifecycle = GetComboTag(LifecycleFilterCombo, "ALL");
+            var includeTrial = ExcludeTrialCheckBox.IsChecked != true;
+
+            var data = await _apiClient.GetMolyVipLiveStudentsAsync(
+                search: StudentSearchBox.Text,
+                classId: selectedClassId,
+                subjectCode: subjectCode,
+                syncStatus: syncStatus,
+                classType: classType,
+                paymentFilter: paymentFilter,
+                classLifecycle: lifecycle,
+                includeTrial: includeTrial,
+                includeEndedClasses: true);
+
+            if (data is null) return;
+            _hasLoadedOnce = true;
+
+            ConnectionStatusText.Text = data.Connected ? "● Đã kết nối Moly Studio" : "⚠ Chưa kết nối Moly Studio";
+            ConnectionBadge.Background = data.Connected
+                ? new SolidColorBrush(Color.FromArgb(40, 16, 185, 129))
+                : new SolidColorBrush(Color.FromArgb(40, 245, 158, 11));
+            ConnectionStatusText.Foreground = data.Connected
+                ? new SolidColorBrush(Color.FromRgb(16, 185, 129))
+                : new SolidColorBrush(Color.FromRgb(245, 158, 11));
+
+            if (!string.IsNullOrWhiteSpace(data.ConnectionMessage) && !data.Connected)
+            {
+                WorkspaceHintText.Text = data.ConnectionMessage;
+            }
+            else
+            {
+                WorkspaceHintText.Text =
+                    $"Duyệt tay theo từng học viên hoặc cả lớp — tự động lọc đúng môn học viên đang theo học. Có {data.Summary.UnmappedClassCount} lớp chưa gán môn.";
+            }
+
+            KpiTotalStudents.Text = data.Summary.TotalStudents.ToString();
+            KpiNeedsApproval.Text = data.Summary.NeedsApprovalCount.ToString();
+            KpiMissingSubjects.Text = data.Summary.MissingSubjectsCount.ToString();
+            KpiPendingWaiting.Text = data.Summary.PendingWaitingCount.ToString();
+            KpiCovered.Text = data.Summary.CoveredCount.ToString();
+            KpiClassLifecycle.Text = $"{data.Summary.EndingSoonClassCount} / {data.Summary.EndedClassCount}";
+            MissingEmailNoticeText.Text = data.Summary.StudentsMissingEmailCount > 0
+                ? $"⚠ {data.Summary.StudentsMissingEmailCount} lượt ghi danh chưa có email (không thể cấp VIP)."
+                : string.Empty;
+
+            PopulateClassFilter(data.Classes, selectedClassId);
+
+            _students.Clear();
+            foreach (var s in data.Students)
+            {
+                _students.Add(new StudentRowVm(s));
+            }
+
+            _suppressFilterEvents = true;
+            _classes.Clear();
+            foreach (var c in data.Classes)
+            {
+                _classes.Add(new ClassRowVm(c));
+            }
+            _suppressFilterEvents = false;
+
+            _statusCallback?.Invoke($"Đã tải {data.Students.Count} học viên & đối chiếu VIP Moly.", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback?.Invoke($"Lỗi tải dữ liệu VIP Moly: {ex.Message}", true);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void PopulateClassFilter(IReadOnlyList<ApiClient.MolyVipClassOverviewItem> classes, Guid? currentSelection)
+    {
+        _suppressFilterEvents = true;
+        try
+        {
+            ClassFilterCombo.Items.Clear();
+            ClassFilterCombo.Items.Add(new ComboBoxItem { Content = "Tất cả lớp học", Tag = null, IsSelected = !currentSelection.HasValue });
+            foreach (var c in classes)
+            {
+                var suffix = c.LifecycleStatus == "Ended" ? " [Đã KT]"
+                    : c.LifecycleStatus == "EndingSoon" ? $" [Sắp KT {c.DaysRemaining}n]"
+                    : string.Empty;
+                var item = new ComboBoxItem
+                {
+                    Content = $"{c.Code} — {c.Name}{suffix}",
+                    Tag = c.ClassId,
+                    IsSelected = currentSelection.HasValue && currentSelection.Value == c.ClassId
+                };
+                ClassFilterCombo.Items.Add(item);
+            }
+            if (ClassFilterCombo.SelectedIndex < 0)
+                ClassFilterCombo.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressFilterEvents = false;
+        }
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        if (_apiClient is null) return;
+        try
+        {
+            var items = await _apiClient.GetMolyVipGrantHistoryAsync(HistorySearchBox.Text, 150) ?? [];
+            HistoryDataGrid.ItemsSource = items;
+        }
+        catch (Exception ex)
+        {
+            _statusCallback?.Invoke($"Lỗi tải lịch sử cấp VIP: {ex.Message}", true);
+        }
+    }
+
+    private async void SyncCatalogAndRefresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiClient is null) return;
+        try
+        {
+            var catalog = await _apiClient.SyncMolyVipCatalogAsync();
+            await LoadWorkspaceAsync();
+            if (catalog is not null)
+            {
+                _statusCallback?.Invoke(
+                    catalog.Connected
+                        ? $"Đồng bộ Moly thành công ({catalog.Subjects.Count} môn, {catalog.Packages.Count} gói VIP)."
+                        : catalog.ConnectionMessage ?? "Chưa kết nối được Moly Studio.",
+                    !catalog.Connected);
+            }
+        }
+        catch (Exception ex)
+        {
+            _statusCallback?.Invoke($"Đồng bộ Moly thất bại: {ex.Message}", true);
+        }
+    }
+
+    private async void AutoMapSubjects_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiClient is null) return;
+        try
+        {
+            var res = await _apiClient.AutoMapClassMolySubjectsAsync();
+            await LoadWorkspaceAsync();
+            if (res is not null)
+            {
+                var msg = $"Đã tự động gán môn cho {res.UpdatedCount} lớp." +
+                    (res.UnresolvedCount > 0 ? $" Còn {res.UnresolvedCount} lớp chưa nhận diện được: {string.Join(", ", res.UnresolvedClasses)}" : string.Empty);
+                MessageBox.Show(Window.GetWindow(this), msg, "Tự động gán môn học Moly", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this), ex.Message, "Lỗi gán môn", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void ClassSubjectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFilterEvents || _apiClient is null) return;
+        if (sender is not ComboBox combo || combo.Tag is not ClassRowVm row) return;
+        var newCode = (combo.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        var normalizedNew = string.IsNullOrWhiteSpace(newCode) ? null : newCode;
+        if (string.Equals(row.Source.MolySubjectCode, normalizedNew, StringComparison.OrdinalIgnoreCase)) return;
+
+        try
+        {
+            await _apiClient.UpdateClassMolySubjectAsync(row.ClassId, normalizedNew);
+            await LoadWorkspaceAsync();
+            _statusCallback?.Invoke($"Đã cập nhật môn Moly cho lớp {row.Code}.", false);
+        }
+        catch (Exception ex)
+        {
+            _statusCallback?.Invoke($"Lỗi cập nhật môn lớp {row.Code}: {ex.Message}", true);
+        }
+    }
+
+    private void FilterControl_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressFilterEvents || !_hasLoadedOnce) return;
+        _ = LoadWorkspaceAsync();
+    }
+
+    private void ApplyFilters_Click(object sender, RoutedEventArgs e) => _ = LoadWorkspaceAsync();
+
+    private void StudentSearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) _ = LoadWorkspaceAsync();
+    }
+
+    private void SelectAllNeedsGrant_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var row in _students)
+        {
+            row.IsSelected = row.Source.SyncStatus is "NeedsGrant" or "MissingSubjects" or "NeedsPending" or "Expired";
+        }
+    }
+
+    private void ClearSelection_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var row in _students) row.IsSelected = false;
+    }
+
+    private void ApproveSingleRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button btn && btn.Tag is StudentRowVm row)
+        {
+            _ = ApproveStudentsAsync([row]);
+        }
+    }
+
+    private void ApproveSelected_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = _students.Where(s => s.IsSelected).ToList();
+        if (selected.Count == 0)
+        {
+            MessageBox.Show(Window.GetWindow(this), "Hãy tích chọn ít nhất 1 học viên để duyệt cấp VIP.", "Chưa chọn học viên", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        _ = ApproveStudentsAsync(selected);
+    }
+
+    private async Task ApproveStudentsAsync(List<StudentRowVm> targets)
+    {
+        if (_apiClient is null) return;
+        var hasEnded = targets.Any(t => t.Source.HasEndedClassOnly);
+        var hasEndingSoon = targets.Any(t => t.Source.HasEndingSoonClass);
+        string? warning = null;
+        if (hasEnded)
+            warning = "⚠ Lưu ý: Có học viên chỉ thuộc lớp ĐÃ KẾT THÚC. Hãy kiểm tra lại trước khi xác nhận duyệt cấp.";
+        else if (hasEndingSoon)
+            warning = "ℹ Gợi ý: Có học viên thuộc lớp SẮP KẾT THÚC (≤ 14 ngày). Bạn có thể tích 'Dùng ngày kết thúc lớp' hoặc chọn số ngày phù hợp.";
+
+        var preview = targets.Select(t =>
+        {
+            var subjects = t.Source.MissingSubjects.Count > 0 ? t.Source.MissingSubjects : t.Source.RequiredSubjects;
+            var hint = t.Source.MolyExists ? "Cấp trực tiếp" : "Tạo Pending + Gửi mail mời";
+            return (t.StudentName, t.Email, ApiClient.FormatMolySubjectList(subjects), hint);
+        }).ToList();
+
+        var owner = Window.GetWindow(this);
+        if (!MolyVipGrantDialog.TryShow(
+            owner,
+            "Duyệt tay cấp VIP CSCA-MOLI.STUDIO",
+            $"Xác nhận cấp VIP cho {targets.Count} học viên theo đúng môn học đã đăng ký:",
+            preview,
+            warning,
+            "Học viên lớp Live",
+            out var options))
+        {
+            return;
+        }
+
+        try
+        {
+            var payload = new ApiClient.GrantMolyVipPayload(
+                Targets: targets.Select(t => new ApiClient.GrantMolyVipTargetPayload(
+                    t.Email,
+                    t.StudentName,
+                    SourceClassCodes: string.Join(", ", t.Source.Enrollments.Select(en => en.ClassCode).Distinct()),
+                    FixedExpiresAt: options.UseClassEndDate ? t.Source.SuggestedEndDate : null)).ToList(),
+                SubjectMode: options.SubjectMode,
+                Tier: options.Tier,
+                DurationDays: options.DurationDays,
+                UseClassEndDate: options.UseClassEndDate,
+                AllowPending: options.AllowPending,
+                SendEmail: options.SendEmail,
+                Reason: options.Reason,
+                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"));
+
+            var res = await _apiClient.GrantMolyVipAsync(payload);
+            await LoadWorkspaceAsync();
+            if (res is not null)
+            {
+                MessageBox.Show(
+                    owner,
+                    $"Hoàn tất duyệt cấp VIP:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (chờ HV vào web + đã gửi mail): {res.PendingCount}\n• Bỏ qua (đã đủ môn): {res.SkippedCount}\n• Lỗi: {res.FailedCount}",
+                    "Kết quả duyệt cấp VIP Moly",
+                    MessageBoxButton.OK,
+                    res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(owner, ex.Message, "Lỗi duyệt cấp VIP", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private async void ApproveEntireClass_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiClient is null || sender is not Button btn || btn.Tag is not ClassRowVm cls) return;
+        var owner = Window.GetWindow(this);
+
+        if (string.IsNullOrWhiteSpace(cls.SelectedSubjectCode))
+        {
+            MessageBox.Show(owner, $"Lớp {cls.Code} chưa được gán môn Moly Studio. Hãy chọn môn trước khi duyệt cả lớp.", "Chưa gán môn học", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        string? warning = cls.LifecycleStatus switch
+        {
+            "Ended" => $"⚠ CẢNH BÁO: Lớp {cls.Code} ({cls.Name}) ĐÃ KẾT THÚC ({cls.EndDateDisplay}). Chỉ tiếp tục nếu bạn thực sự muốn cấp VIP cho lớp đã kết thúc.",
+            "EndingSoon" => $"ℹ GỢI Ý: Lớp {cls.Code} sắp kết thúc vào {cls.EndDateDisplay} (còn {cls.Source.DaysRemaining} ngày).",
+            _ => null
+        };
+
+        var classStudents = await _apiClient.GetMolyVipLiveStudentsAsync(
+            classId: cls.ClassId,
+            classType: "ALL",
+            paymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"),
+            includeTrial: true,
+            includeEndedClasses: true);
+
+        var eligible = (classStudents?.Students ?? [])
+            .Where(s => s.MissingSubjects.Count > 0)
+            .ToList();
+
+        if (eligible.Count == 0)
+        {
+            MessageBox.Show(owner, $"Tất cả học viên đủ điều kiện trong lớp {cls.Code} đã có đủ VIP (hoặc chưa có email).", "Không có học viên cần cấp", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var preview = eligible.Select(s => (
+            s.StudentName,
+            s.Email,
+            ApiClient.FormatMolySubjectList(s.MissingSubjects),
+            s.MolyExists ? "Cấp trực tiếp" : "Tạo Pending + Gửi mail mời")).ToList();
+
+        if (!MolyVipGrantDialog.TryShow(
+            owner,
+            $"Duyệt cấp VIP cho cả lớp {cls.Code}",
+            $"Lớp {cls.Name} ({cls.Source.SubjectDisplay}) — {eligible.Count} học viên đang chờ duyệt:",
+            preview,
+            warning,
+            $"Học viên lớp {cls.Code} ({cls.Name})",
+            out var options))
+        {
+            return;
+        }
+
+        try
+        {
+            var payload = new ApiClient.GrantMolyVipPayload(
+                Targets: [],
+                ApproveClassId: cls.ClassId,
+                SubjectMode: options.SubjectMode,
+                Tier: options.Tier,
+                DurationDays: options.DurationDays,
+                UseClassEndDate: options.UseClassEndDate,
+                AllowPending: options.AllowPending,
+                SendEmail: options.SendEmail,
+                Reason: options.Reason,
+                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"));
+
+            var res = await _apiClient.GrantMolyVipAsync(payload);
+            await LoadWorkspaceAsync();
+            if (res is not null)
+            {
+                MessageBox.Show(
+                    owner,
+                    $"Hoàn tất duyệt lớp {cls.Code}:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (đã gửi mail mời): {res.PendingCount}\n• Bỏ qua: {res.SkippedCount}\n• Lỗi: {res.FailedCount}",
+                    "Kết quả duyệt lớp",
+                    MessageBoxButton.OK,
+                    res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(owner, ex.Message, "Lỗi duyệt lớp", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void FilterByClassRow_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not ClassRowVm cls) return;
+        _suppressFilterEvents = true;
+        foreach (ComboBoxItem item in ClassFilterCombo.Items)
+        {
+            if (item.Tag is Guid id && id == cls.ClassId)
+            {
+                ClassFilterCombo.SelectedItem = item;
+                break;
+            }
+        }
+        _suppressFilterEvents = false;
+        InnerTabControl.SelectedItem = InnerTabStudents;
+        _ = LoadWorkspaceAsync();
+    }
+
+    private async void RevokeSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiClient is null) return;
+        var row = StudentsDataGrid.SelectedItem as StudentRowVm ?? _students.FirstOrDefault(s => s.IsSelected);
+        if (row is null)
+        {
+            MessageBox.Show(Window.GetWindow(this), "Hãy chọn học viên cần thu hồi VIP.", "Chưa chọn học viên", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        var confirm = MessageBox.Show(
+            Window.GetWindow(this),
+            $"Chắc chắn thu hồi toàn bộ VIP & hủy Pending VIP trên Moly Studio của {row.StudentName} ({row.Email})?",
+            "Xác nhận thu hồi VIP",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            var res = await _apiClient.RevokeMolyVipAsync(row.Email, cancelPending: true);
+            await LoadWorkspaceAsync();
+            _statusCallback?.Invoke(res?.Message ?? "Đã thu hồi VIP.", false);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this), ex.Message, "Lỗi thu hồi VIP", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void InnerTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.Source, InnerTabControl)) return;
+        if (InnerTabControl.SelectedItem == InnerTabHistory)
+            _ = LoadHistoryAsync();
+    }
+
+    private void LoadHistory_Click(object sender, RoutedEventArgs e) => _ = LoadHistoryAsync();
+
+    private void KpiAll_Click(object sender, MouseButtonEventArgs e) => SelectStatusFilter("ALL");
+    private void KpiNeedsApproval_Click(object sender, MouseButtonEventArgs e) => SelectStatusFilter("NeedsAction");
+    private void KpiMissingSubjects_Click(object sender, MouseButtonEventArgs e) => SelectStatusFilter("MissingSubjects");
+    private void KpiPending_Click(object sender, MouseButtonEventArgs e) => SelectStatusFilter("PendingCreated");
+    private void KpiCovered_Click(object sender, MouseButtonEventArgs e) => SelectStatusFilter("Covered");
+    private void KpiClassesHint_Click(object sender, MouseButtonEventArgs e) => InnerTabControl.SelectedItem = InnerTabClasses;
+
+    private void SelectStatusFilter(string tag)
+    {
+        InnerTabControl.SelectedItem = InnerTabStudents;
+        _suppressFilterEvents = true;
+        foreach (ComboBoxItem item in StatusFilterCombo.Items)
+        {
+            if (string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
+            {
+                StatusFilterCombo.SelectedItem = item;
+                break;
+            }
+        }
+        _suppressFilterEvents = false;
+        _ = LoadWorkspaceAsync();
+    }
+
+    private static string GetComboTag(ComboBox combo, string fallback)
+        => (combo.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? fallback;
+
+    private sealed class StudentRowVm : INotifyPropertyChanged
+    {
+        private bool _isSelected;
+
+        public StudentRowVm(ApiClient.MolyVipLiveStudentItem source) => Source = source;
+
+        public ApiClient.MolyVipLiveStudentItem Source { get; }
+        public string StudentName => Source.StudentName;
+        public string Email => Source.Email;
+        public string ClassesSummary => string.Join(", ", Source.Enrollments.Select(e => $"{e.ClassCode} ({e.ClassName})"));
+        public string RequiredSubjectsDisplay => ApiClient.FormatMolySubjectList(Source.RequiredSubjects);
+        public string CurrentVipDisplay => Source.MolyIsActiveVip
+            ? $"{(Source.MolyTier == "premium" ? "Pre" : "VIP")}: {ApiClient.FormatMolySubjectList(Source.MolyCurrentSubjects)}"
+            : Source.MolyPendingSubjects.Count > 0
+                ? $"Pending: {ApiClient.FormatMolySubjectList(Source.MolyPendingSubjects)}"
+                : "Chưa có";
+        public string MissingSubjectsDisplay => Source.MissingSubjects.Count > 0
+            ? ApiClient.FormatMolySubjectList(Source.MissingSubjects)
+            : "Đủ môn";
+        public string ExpiresDisplay => Source.MolyExpiresAt.HasValue ? Source.MolyExpiresAt.Value.ToString("dd/MM/yyyy") : "—";
+        public string StatusWithLifecycleHint => Source.HasEndedClassOnly
+            ? $"{Source.SyncStatusLabel} · [Lớp đã KT]"
+            : Source.HasEndingSoonClass
+                ? $"{Source.SyncStatusLabel} · [Sắp KT]"
+                : Source.SyncStatusLabel;
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value) return;
+                _isSelected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private sealed class ClassRowVm
+    {
+        public ClassRowVm(ApiClient.MolyVipClassOverviewItem source)
+        {
+            Source = source;
+            SelectedSubjectCode = source.MolySubjectCode ?? string.Empty;
+        }
+
+        public ApiClient.MolyVipClassOverviewItem Source { get; }
+        public Guid ClassId => Source.ClassId;
+        public string Code => Source.Code;
+        public string Name => Source.Name;
+        public string Batch => Source.Batch;
+        public string ClassType => Source.ClassType;
+        public string LifecycleStatus => Source.LifecycleStatus;
+        public string LifecycleDisplay => Source.LifecycleDisplay;
+        public string EndDateDisplay => Source.EndDateDisplay;
+        public int EligiblePendingApprovalCount => Source.EligiblePendingApprovalCount;
+        public string StudentsCountDisplay => $"{Source.TotalStudents} ({Source.StudentsWithEmail})";
+        public string SelectedSubjectCode { get; set; }
+    }
+}

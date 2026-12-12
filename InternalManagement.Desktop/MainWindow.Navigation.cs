@@ -26,7 +26,7 @@ public partial class MainWindow
         SetNavigationAccess(NavCourses, "Permissions.Courses.View", "Permissions.CscaClasses.View");
         SetNavigationAccess(NavCscaMoly, "Permissions.Courses.View", "Permissions.CscaClasses.View");
         SetPayrollSubNavigationAccess(
-            new[] { NavCourseClasses, NavCourseFinance, NavCourseMaterials, NavCourseVocabulary, NavCourseCommunity },
+            new[] { NavCourseClasses, NavCourseFinance, NavCourseMaterials, NavCourseVocabulary, NavCourseCommunity, NavCourseMolyVip },
             "Permissions.Courses.View", "Permissions.CscaClasses.View");
         SetNavigationAccess(NavQuestions, "Permissions.Questions.View");
         SetNavigationAccess(NavInterview, "Permissions.InterviewCustomers.View");
@@ -414,7 +414,7 @@ public partial class MainWindow
             SetPayrollSubmenuVisibility(false, false);
             SetFashionSubmenuVisibility(false);
         }
-        else if (NavCscaMoly.IsChecked == true || NavCourseMaterials.IsChecked == true || NavCourseVocabulary.IsChecked == true || NavCourseCommunity.IsChecked == true)
+        else if (NavCscaMoly.IsChecked == true || NavCourseMaterials.IsChecked == true || NavCourseVocabulary.IsChecked == true || NavCourseCommunity.IsChecked == true || NavCourseMolyVip.IsChecked == true)
         {
             SetCoursesSubmenuVisibility(false);
             SetCscaMolySubmenuVisibility(true);
@@ -484,6 +484,7 @@ public partial class MainWindow
             (Item: NavCourseMaterials, Label: "Tài liệu"),
             (Item: NavCourseVocabulary, Label: "Từ vựng"),
             (Item: NavCourseCommunity, Label: "Cộng đồng"),
+            (Item: NavCourseMolyVip, Label: "Cấp VIP Moly"),
             (Item: NavLms, Label: "Đồng bộ Web CSCA"),
             (Item: NavInterview, Label: "Mock Interview"),
             (Item: NavQuestions, Label: "Ngân hàng đề & câu hỏi"),
@@ -554,6 +555,7 @@ public partial class MainWindow
         "NavCourseMaterials" => "\uE8B7",
         "NavCourseVocabulary" => "\uE8FD",
         "NavCourseCommunity" => "\uE8F2",
+        "NavCourseMolyVip" => "\uE734",
         "NavLms" => "\uE71B",
         "NavInterview" => "\uE77B",
         "NavQuestions" => "\uE8FD",
@@ -585,7 +587,7 @@ public partial class MainWindow
         => sender == NavCourses || sender == NavCourseClasses || sender == NavCourseFinance;
 
     private bool IsCscaMolyNavigationItem(object sender)
-        => sender == NavCscaMoly || sender == NavCourseMaterials || sender == NavCourseVocabulary || sender == NavCourseCommunity;
+        => sender == NavCscaMoly || sender == NavCourseMaterials || sender == NavCourseVocabulary || sender == NavCourseCommunity || sender == NavCourseMolyVip;
 
     private bool IsEducationNavigationItem(object sender)
         => IsCourseNavigationItem(sender) || IsCscaMolyNavigationItem(sender);
@@ -614,10 +616,10 @@ public partial class MainWindow
         {
             var index = sender == NavCourseClasses ? 1
                 : sender == NavCourseFinance ? 2
-                : sender == NavCourseMaterials || sender == NavCourseVocabulary || sender == NavCourseCommunity || sender == NavCscaMoly ? 3
+                : sender == NavCourseMaterials || sender == NavCourseVocabulary || sender == NavCourseCommunity || sender == NavCourseMolyVip || sender == NavCscaMoly ? 3
                 : 0;
 
-            var children = new[] { NavCourseClasses, NavCourseFinance, NavCourseMaterials, NavCourseVocabulary, NavCourseCommunity };
+            var children = new[] { NavCourseClasses, NavCourseFinance, NavCourseMaterials, NavCourseVocabulary, NavCourseCommunity, NavCourseMolyVip };
             foreach (var child in children) child.IsChecked = false;
 
             if (sender == NavCourseClasses) NavCourseClasses.IsChecked = true;
@@ -625,6 +627,7 @@ public partial class MainWindow
             else if (sender == NavCourseMaterials) NavCourseMaterials.IsChecked = true;
             else if (sender == NavCourseVocabulary) NavCourseVocabulary.IsChecked = true;
             else if (sender == NavCourseCommunity) NavCourseCommunity.IsChecked = true;
+            else if (sender == NavCourseMolyVip) NavCourseMolyVip.IsChecked = true;
 
             if (sender != NavCscaMoly && IsCscaMolyNavigationItem(sender))
             {
@@ -647,6 +650,7 @@ public partial class MainWindow
                 {
                     CscaMolyTabControl.SelectedIndex = sender == NavCourseVocabulary ? 1
                         : sender == NavCourseCommunity ? 2
+                        : sender == NavCourseMolyVip ? 3
                         : 0;
                 }
             }
@@ -668,6 +672,7 @@ public partial class MainWindow
             NavCourseMaterials.IsChecked = false;
             NavCourseVocabulary.IsChecked = false;
             NavCourseCommunity.IsChecked = false;
+            NavCourseMolyVip.IsChecked = false;
 
             if (index == 1)
             {
@@ -692,6 +697,7 @@ public partial class MainWindow
                 NavCourseMaterials.IsChecked = molyIndex == 0;
                 NavCourseVocabulary.IsChecked = molyIndex == 1;
                 NavCourseCommunity.IsChecked = molyIndex == 2;
+                NavCourseMolyVip.IsChecked = molyIndex == 3;
             }
             else
             {
@@ -731,6 +737,7 @@ public partial class MainWindow
             NavCourseMaterials.IsChecked = index == 0;
             NavCourseVocabulary.IsChecked = index == 1;
             NavCourseCommunity.IsChecked = index == 2;
+            NavCourseMolyVip.IsChecked = index == 3;
             NavCscaMoly.IsChecked = true;
         }
         finally

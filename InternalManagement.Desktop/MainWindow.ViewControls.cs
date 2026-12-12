@@ -15,6 +15,8 @@ public partial class MainWindow
     private System.Windows.Controls.TabItem TabItemMaterials => ViewCoursesContainer.TabItemMaterials;
     private System.Windows.Controls.TabItem TabItemVocabulary => ViewCoursesContainer.TabItemVocabulary;
     private System.Windows.Controls.TabItem TabItemCommunity => ViewCoursesContainer.TabItemCommunity;
+    private System.Windows.Controls.TabItem TabItemMolyVip => ViewCoursesContainer.TabItemMolyVip;
+    private Views.CscaMolyVipView CscaMolyVipTabView => ViewCoursesContainer.CscaMolyVipTabView;
     private System.Windows.Controls.Border CscaCourseFilterBanner => ViewCoursesContainer.CscaCourseFilterBanner;
     private System.Windows.Controls.TextBlock CscaCourseFilterText => ViewCoursesContainer.CscaCourseFilterText;
     private System.Windows.Controls.TextBlock CscaFinanceScopeText => ViewCoursesContainer.CscaFinanceScopeText;

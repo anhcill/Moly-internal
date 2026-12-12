@@ -720,6 +720,11 @@ public partial class MainWindow
     {
         if (!ReferenceEquals(e.Source, CscaMolyTabControl)) return;
         SyncCscaMolyNavigationSelection(CscaMolyTabControl.SelectedIndex);
+        if (CscaMolyTabControl.SelectedItem == TabItemMolyVip)
+        {
+            CscaMolyVipTabView.Configure(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
+            _ = CscaMolyVipTabView.EnsureLoadedAsync();
+        }
     }
 
     private async void CreateQuestionDialog_Click(object sender, RoutedEventArgs e)

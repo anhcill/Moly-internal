@@ -122,6 +122,7 @@
                                     <RadioButton x:Name="NavCourseMaterials" GroupName="TechnologyCscaMolyNavigation" Content="Tài liệu" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavCourseVocabulary" GroupName="TechnologyCscaMolyNavigation" Content="Từ vựng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavCourseCommunity" GroupName="TechnologyCscaMolyNavigation" Content="Cộng đồng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                    <RadioButton x:Name="NavCourseMolyVip" GroupName="TechnologyCscaMolyNavigation" Content="Cấp VIP Moly" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 </StackPanel>
                                 <RadioButton x:Name="NavLms" GroupName="MainNavigation" Content="Đồng bộ Web CSCA" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavInterview" GroupName="MainNavigation" Content="Mock Interview" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />

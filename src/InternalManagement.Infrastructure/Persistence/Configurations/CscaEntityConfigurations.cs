@@ -18,7 +18,8 @@ public sealed class CscaEntityConfigurations :
     IEntityTypeConfiguration<CscaLessonSession>,
     IEntityTypeConfiguration<CscaLessonAttendance>,
     IEntityTypeConfiguration<InterviewCustomer>,
-    IEntityTypeConfiguration<ProfitAllocation>
+    IEntityTypeConfiguration<ProfitAllocation>,
+    IEntityTypeConfiguration<MolyVipGrantLog>
 {
     // CSCA & Interview
     public void Configure(EntityTypeBuilder<CscaClass> builder)
@@ -30,6 +31,7 @@ public sealed class CscaEntityConfigurations :
         builder.Property(c => c.TuitionFee).HasPrecision(18, 2);
         builder.Property(c => c.IsTrial).HasDefaultValue(false);
         builder.Property(c => c.ClassType).HasMaxLength(20).HasDefaultValue("LIVE").IsRequired();
+        builder.Property(c => c.MolySubjectCode).HasMaxLength(32);
         builder.Property(c => c.RecordingContentMode).HasMaxLength(20);
         builder.Property(c => c.CurriculumExcludedSessionIdsJson).HasColumnType("jsonb").HasDefaultValue("[]").IsRequired();
         builder.HasIndex(c => c.SourceClassId);
@@ -163,6 +165,23 @@ public sealed class CscaEntityConfigurations :
         builder.Property(p => p.IncomeAmount).HasPrecision(18, 2);
         builder.Property(p => p.ExpenseAmount).HasPrecision(18, 2);
         builder.HasIndex(p => new { p.ReferenceType, p.ReferenceId }).IsUnique();
+    }
+
+    public void Configure(EntityTypeBuilder<MolyVipGrantLog> builder)
+    {
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.StudentEmail).HasMaxLength(255).IsRequired();
+        builder.Property(x => x.StudentName).HasMaxLength(200).IsRequired();
+        builder.Property(x => x.GrantedSubjectsJson).HasColumnType("jsonb").HasDefaultValue("[]").IsRequired();
+        builder.Property(x => x.Tier).HasMaxLength(20).HasDefaultValue("vip").IsRequired();
+        builder.Property(x => x.Mode).HasMaxLength(32).HasDefaultValue("GrantedImmediate").IsRequired();
+        builder.Property(x => x.SourceClassCodes).HasMaxLength(500);
+        builder.Property(x => x.Reason).HasMaxLength(1000);
+        builder.Property(x => x.MolyPendingGrantIdsJson).HasMaxLength(500);
+        builder.Property(x => x.PerformedBy).HasMaxLength(200).IsRequired();
+        builder.Property(x => x.ErrorMessage).HasMaxLength(1000);
+        builder.HasIndex(x => new { x.CompanyId, x.CreatedAt });
+        builder.HasIndex(x => x.StudentEmail);
     }
 
 }

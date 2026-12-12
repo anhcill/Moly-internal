@@ -82,15 +82,20 @@ public partial class MainWindow
                 : sender == NavCourseMaterials ? "Kho Tài Liệu & Giáo Trình Trực Tuyến"
                 : sender == NavCourseVocabulary ? "Kho Từ Vựng Chuyên Ngành CSCA"
                 : sender == NavCourseCommunity ? "Cộng Đồng Hỏi Đáp & Thảo Luận"
+                : sender == NavCourseMolyVip ? "Duyệt & Cấp VIP CSCA Moly"
                 : "Khóa Học & Lớp Học";
             ViewHeaderSubtitle.Text = sender == NavCourseClasses ? "Quản lý danh sách lớp học, sĩ số và giáo viên phụ trách"
                 : sender == NavCourseFinance ? "Báo cáo doanh thu, công nợ học phí và thù lao giảng dạy"
-                : sender == NavCscaMoly ? "Tài liệu, từ vựng và cộng đồng dành cho CSCA Moly"
+                : sender == NavCscaMoly ? "Tài liệu, từ vựng, cộng đồng và cấp VIP dành cho CSCA Moly"
                 : sender == NavCourseMaterials ? "Tài liệu bài giảng đồng bộ từ hệ thống CSCA Web"
                 : sender == NavCourseVocabulary ? "Bộ từ điển HSK, thương mại và giao tiếp đa ngôn ngữ"
                 : sender == NavCourseCommunity ? "Kiểm duyệt câu hỏi, bài viết và tương tác người học"
+                : sender == NavCourseMolyVip ? "Duyệt tay cấp VIP theo từng học viên hoặc cả lớp Live, đồng bộ môn học với CSCA-MOLI.STUDIO"
                 : "Quản lý khóa học, danh sách lớp học, tài chính & công nợ học phí";
             SelectCourseFunction(sender);
+            CscaMolyVipTabView.Configure(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
+            if (sender == NavCourseMolyVip)
+                _ = CscaMolyVipTabView.EnsureLoadedAsync();
 
             _ = LoadViewOnceAsync("courses_classes", "Đang tải dữ liệu Khóa học & Lớp học...", async () =>
             {

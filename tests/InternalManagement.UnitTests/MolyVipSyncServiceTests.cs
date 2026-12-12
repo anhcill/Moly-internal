@@ -1,0 +1,243 @@
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using InternalManagement.Application.Common.Interfaces;
+using InternalManagement.Application.Features.CscaInterview.DTOs;
+using InternalManagement.Domain.Entities.CscaInterview;
+using InternalManagement.Domain.Entities.EdTech;
+using InternalManagement.Domain.Entities.Identity;
+using InternalManagement.Domain.Enums;
+using InternalManagement.Infrastructure.Persistence;
+using InternalManagement.Infrastructure.Services;
+using Xunit;
+
+namespace InternalManagement.UnitTests;
+
+public sealed class MolyVipSyncServiceTests
+{
+    [Theory]
+    [InlineData("Toán CSCA - Lớp 01", "Khóa học csca tháng 10", "CSCA-2026-01", "MATH")]
+    [InlineData("Vật Lý CSCA- Lớp 02", "Khóa học csca tháng 10", "CSCA-2026-02", "PHYSICS")]
+    [InlineData("Tiếng trung xã hội tháng 01/2027", "Khóa học csca tháng 10", "CSCA-2026-13", "CHINESE_SOC")]
+    [InlineData("Tiếng trung tự nhiên K01", "Khóa học csca tháng 10", "CSCA-2026-14", "CHINESE_SCI")]
+    [InlineData("Hóa học cấp tốc", "Khóa học csca tháng 10", "CSCA-2026-15", "CHEMISTRY")]
+    [InlineData("Khóa record tiếng trung xã hội", "Khóa học record TTXH", "CSCA-2026-09", "CHINESE_SOC")]
+    [InlineData("01", "Khóa học csca tháng 10", "01", null)]
+    public void InferSubjectCode_MatchesProductionClassNames(string className, string courseTitle, string code, string? expected)
+    {
+        MolySubjectClassifier.InferSubjectCode(className, courseTitle, code).Should().Be(expected);
+    }
+
+    [Fact]
+    public void IsTrialEffective_DetectsFlagZeroFeeAndTrialName()
+    {
+        MolySubjectClassifier.IsTrialEffective(true, 1_000_000m, "Toán CSCA").Should().BeTrue();
+        MolySubjectClassifier.IsTrialEffective(false, 0m, "Toán CSCA").Should().BeTrue();
+        MolySubjectClassifier.IsTrialEffective(false, 500_000m, "Lớp học thử toán CSCA").Should().BeTrue();
+        MolySubjectClassifier.IsTrialEffective(false, 2_000_000m, "Toán CSCA - Lớp 01").Should().BeFalse();
+    }
+
+    [Fact]
+    public void EvaluateClassLifecycle_DetectsEndedEndingSoonAndActive()
+    {
+        var now = new DateTime(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
+
+        MolySubjectClassifier.EvaluateClassLifecycle("Active", now.AddDays(-2), now).LifecycleStatus.Should().Be("Ended");
+        MolySubjectClassifier.EvaluateClassLifecycle("Completed", now.AddDays(30), now).LifecycleStatus.Should().Be("Ended");
+        MolySubjectClassifier.EvaluateClassLifecycle("Active", now.AddDays(7), now).LifecycleStatus.Should().Be("EndingSoon");
+        MolySubjectClassifier.EvaluateClassLifecycle("Active", now.AddDays(45), now).LifecycleStatus.Should().Be("Active");
+        MolySubjectClassifier.EvaluateClassLifecycle("Active", null, now).LifecycleStatus.Should().Be("NoEndDate");
+    }
+
+    [Fact]
+    public async Task GetLiveStudentsWorkspace_GroupsMultiSubjectStudentsAndComputesMissingSubjects()
+    {
+        await using var db = CreateDb();
+        var companyId = SeedClassesAndStudents(db, out var mathClassId, out var physicsClassId, out _);
+
+        var fakeClient = new FakeMolyStudioVipClient
+        {
+            LookupData =
+            [
+                new MolyStudioLookupUser(
+                    "multi@student.vn", "multi@student.vn", true, 10, "Nguyễn Đa Môn",
+                    IsActiveVip: true, IsExpiredVip: false, SubscriptionTier: "vip",
+                    VipExpiresAt: DateTime.UtcNow.AddDays(40),
+                    AllowedSubjects: ["MATH"],
+                    PendingGrants: []),
+                new MolyStudioLookupUser(
+                    "new@student.vn", "new@student.vn", false, null, null,
+                    IsActiveVip: false, IsExpiredVip: false, SubscriptionTier: "basic",
+                    VipExpiresAt: null,
+                    AllowedSubjects: [],
+                    PendingGrants: [])
+            ]
+        };
+
+        var service = new MolyVipSyncService(db, new StubCurrentUser(companyId), fakeClient, NullLogger<MolyVipSyncService>.Instance);
+
+        var workspace = await service.GetLiveStudentsWorkspaceAsync(new MolyVipLiveStudentsQuery());
+
+        workspace.Connected.Should().BeTrue();
+        // Trial student is excluded by default
+        workspace.Students.Should().HaveCount(2);
+
+        var multi = workspace.Students.Single(s => s.Email == "multi@student.vn");
+        multi.RequiredSubjects.Should().BeEquivalentTo(["MATH", "PHYSICS"]);
+        multi.MolyCurrentSubjects.Should().BeEquivalentTo(["MATH"]);
+        multi.MissingSubjects.Should().BeEquivalentTo(["PHYSICS"]);
+        multi.SyncStatus.Should().Be("MissingSubjects");
+
+        var pendingCandidate = workspace.Students.Single(s => s.Email == "new@student.vn");
+        pendingCandidate.RequiredSubjects.Should().BeEquivalentTo(["PHYSICS"]);
+        pendingCandidate.MissingSubjects.Should().BeEquivalentTo(["PHYSICS"]);
+        pendingCandidate.SyncStatus.Should().Be("NeedsPending");
+
+        // Approve entire Physics class manually: grants ONLY missing PHYSICS to multi@student.vn and creates Pending for new@student.vn
+        var grantResult = await service.GrantVipAsync(new GrantMolyVipRequest
+        {
+            ApproveClassId = physicsClassId,
+            SubjectMode = "MissingOnly",
+            DurationDays = 90,
+            AllowPending = true,
+            SendEmail = true,
+            Reason = "Duyệt lớp Vật Lý"
+        });
+
+        grantResult.Succeeded.Should().BeTrue();
+        grantResult.Value!.GrantedCount.Should().Be(1);
+        grantResult.Value!.PendingCount.Should().Be(1);
+        fakeClient.LastGrantBatch.Should().HaveCount(2);
+        fakeClient.LastGrantBatch.Single(i => i.Email == "multi@student.vn").AllowedSubjects.Should().BeEquivalentTo(["PHYSICS"]);
+        fakeClient.LastGrantBatch.Single(i => i.Email == "new@student.vn").AllowedSubjects.Should().BeEquivalentTo(["PHYSICS"]);
+
+        var logs = await db.MolyVipGrantLogs.AsNoTracking().ToListAsync();
+        logs.Should().HaveCount(2);
+        logs.Select(l => l.Mode).Should().BeEquivalentTo(["GrantedImmediate", "PendingCreated"]);
+    }
+
+    private static ApplicationDbContext CreateDb()
+    {
+        var opts = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseInMemoryDatabase($"MolyVipTests_{Guid.NewGuid():N}")
+            .Options;
+        return new ApplicationDbContext(opts);
+    }
+
+    private static Guid SeedClassesAndStudents(
+        ApplicationDbContext db,
+        out Guid mathClassId,
+        out Guid physicsClassId,
+        out Guid trialClassId)
+    {
+        var company = new Company { Name = "MOLY", Code = "MOLY" };
+        db.Companies.Add(company);
+
+        var course = new Course { CompanyId = company.Id, CourseSourceId = "c1", Title = "Khóa học CSCA tháng 10" };
+        db.Courses.Add(course);
+
+        var mathClass = new CscaClass
+        {
+            CompanyId = company.Id,
+            CourseId = course.Id,
+            Code = "CSCA-2026-01",
+            Name = "Toán CSCA - Lớp 01",
+            Batch = "Đợt 1",
+            ClassType = "LIVE",
+            MolySubjectCode = "MATH",
+            TuitionFee = 2_000_000m,
+            EndDate = DateTime.UtcNow.AddDays(60),
+            Status = "Active"
+        };
+        var physicsClass = new CscaClass
+        {
+            CompanyId = company.Id,
+            CourseId = course.Id,
+            Code = "CSCA-2026-02",
+            Name = "Vật Lý CSCA - Lớp 02",
+            Batch = "Đợt 1",
+            ClassType = "LIVE",
+            MolySubjectCode = "PHYSICS",
+            TuitionFee = 2_000_000m,
+            EndDate = DateTime.UtcNow.AddDays(10), // EndingSoon!
+            Status = "Active"
+        };
+        var trialClass = new CscaClass
+        {
+            CompanyId = company.Id,
+            CourseId = course.Id,
+            Code = "CSCA-2026-03",
+            Name = "Lớp học thử toán CSCA",
+            Batch = "Đợt 1",
+            ClassType = "LIVE",
+            MolySubjectCode = "MATH",
+            TuitionFee = 0m,
+            Status = "Active"
+        };
+        db.CscaClasses.AddRange(mathClass, physicsClass, trialClass);
+
+        db.CscaClassStudents.AddRange(
+            new CscaClassStudent { ClassId = mathClass.Id, StudentName = "Nguyễn Đa Môn", Email = "multi@student.vn", PaidAmount = 2_000_000m, PaymentStatus = PaymentStatus.Paid },
+            new CscaClassStudent { ClassId = physicsClass.Id, StudentName = "Nguyễn Đa Môn", Email = "multi@student.vn", PaidAmount = 1_000_000m, PaymentStatus = PaymentStatus.Partial },
+            new CscaClassStudent { ClassId = physicsClass.Id, StudentName = "Trần Mới", Email = "new@student.vn", PaidAmount = 2_000_000m, PaymentStatus = PaymentStatus.Paid },
+            new CscaClassStudent { ClassId = trialClass.Id, StudentName = "Lê Học Thử", Email = "trial@student.vn", PaidAmount = 0m, PaymentStatus = PaymentStatus.Paid }
+        );
+
+        db.SaveChanges();
+        mathClassId = mathClass.Id;
+        physicsClassId = physicsClass.Id;
+        trialClassId = trialClass.Id;
+        return company.Id;
+    }
+
+    private sealed class StubCurrentUser(Guid companyId) : ICurrentUserService
+    {
+        public Guid? UserId => Guid.NewGuid();
+        public string? Username => "admin.test";
+        public Guid? CompanyId => companyId;
+        public Guid? BusinessUnitId => null;
+        public IReadOnlyList<string> Roles => ["SuperAdmin"];
+        public IReadOnlyList<string> Permissions => [];
+        public bool IsAuthenticated => true;
+        public bool HasPermission(string permission) => true;
+    }
+
+    private sealed class FakeMolyStudioVipClient : IMolyStudioVipClient
+    {
+        public bool IsConfigured => true;
+        public List<MolyStudioLookupUser> LookupData { get; init; } = [];
+        public List<MolyStudioGrantRequestItem> LastGrantBatch { get; private set; } = [];
+
+        public Task<MolyStudioCatalogResult> GetCatalogAsync(CancellationToken ct = default)
+            => Task.FromResult(new MolyStudioCatalogResult(
+                true,
+                "Connected",
+                [new(1, "MATH", "Toán", "toan"), new(2, "PHYSICS", "Vật lý", "vat-ly")],
+                []));
+
+        public Task<IReadOnlyList<MolyStudioLookupUser>> LookupEmailsAsync(IReadOnlyList<string> emails, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<MolyStudioLookupUser>>(LookupData);
+
+        public Task<MolyStudioBatchGrantResult> GrantBatchAsync(string actorName, IReadOnlyList<MolyStudioGrantRequestItem> items, CancellationToken ct = default)
+        {
+            LastGrantBatch = items.ToList();
+            var results = items.Select(i =>
+            {
+                var exists = LookupData.Any(u => u.EmailNormalized == i.Email.ToLowerInvariant() && u.ExistsInMoly);
+                return new MolyStudioGrantResultItem(
+                    i.Email,
+                    true,
+                    exists ? "granted" : "pending_created",
+                    exists ? "Đã cấp" : "Đã tạo Pending",
+                    exists ? 10 : null,
+                    DateTime.UtcNow.AddDays(i.DurationDays),
+                    i.AllowedSubjects,
+                    exists ? null : [501]);
+            }).ToList();
+            return Task.FromResult(new MolyStudioBatchGrantResult(true, results));
+        }
+
+        public Task<RevokeMolyVipResponseDto> RevokeAsync(string email, bool cancelPending, string actorName, CancellationToken ct = default)
+            => Task.FromResult(new RevokeMolyVipResponseDto(true, "Revoked", 10, 0));
+    }
+}

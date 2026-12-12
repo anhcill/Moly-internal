@@ -78,6 +78,7 @@ public interface IApplicationDbContext
     DbSet<CscaLessonAttendance> CscaLessonAttendances { get; }
     DbSet<InterviewCustomer> InterviewCustomers { get; }
     DbSet<ProfitAllocation> ProfitAllocations { get; }
+    DbSet<MolyVipGrantLog> MolyVipGrantLogs { get; }
 
     // HR & Payroll
     DbSet<Employee> Employees { get; }

@@ -105,6 +105,11 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("is_trial");
 
+                    b.Property<string>("MolySubjectCode")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("moly_subject_code");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -821,6 +826,114 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_interview_customers_source_system_source_id");
 
                     b.ToTable("interview_customers", (string)null);
+                });
+
+            modelBuilder.Entity("InternalManagement.Domain.Entities.CscaInterview.MolyVipGrantLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("BusinessUnitId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("business_unit_id");
+
+                    b.Property<Guid>("CompanyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("company_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<int>("DurationDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("duration_days");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("error_message");
+
+                    b.Property<DateTime?>("FixedExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("fixed_expires_at");
+
+                    b.Property<string>("GrantedSubjectsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasDefaultValue("[]")
+                        .HasColumnName("granted_subjects_json");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("GrantedImmediate")
+                        .HasColumnName("mode");
+
+                    b.Property<DateTime?>("MolyExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("moly_expires_at");
+
+                    b.Property<string>("MolyPendingGrantIdsJson")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("moly_pending_grant_ids_json");
+
+                    b.Property<int?>("MolyUserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("moly_user_id");
+
+                    b.Property<string>("PerformedBy")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("performed_by");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("SourceClassCodes")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("source_class_codes");
+
+                    b.Property<string>("StudentEmail")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("student_email");
+
+                    b.Property<string>("StudentName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("student_name");
+
+                    b.Property<string>("Tier")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("vip")
+                        .HasColumnName("tier");
+
+                    b.HasKey("Id")
+                        .HasName("pk_moly_vip_grant_logs");
+
+                    b.HasIndex("StudentEmail")
+                        .HasDatabaseName("ix_moly_vip_grant_logs_student_email");
+
+                    b.HasIndex("CompanyId", "CreatedAt")
+                        .HasDatabaseName("ix_moly_vip_grant_logs_company_id_created_at");
+
+                    b.ToTable("moly_vip_grant_logs", (string)null);
                 });
 
             modelBuilder.Entity("InternalManagement.Domain.Entities.CscaInterview.ProfitAllocation", b =>

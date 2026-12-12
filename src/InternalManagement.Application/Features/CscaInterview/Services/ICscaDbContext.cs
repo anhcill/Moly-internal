@@ -13,6 +13,7 @@ public interface ICscaDbContext
     DbSet<Company> Companies { get; }
     DbSet<BusinessUnit> BusinessUnits { get; }
     DbSet<Course> Courses { get; }
+    DbSet<Subject> Subjects { get; }
     DbSet<CscaClass> CscaClasses { get; }
     DbSet<CscaClassroom> CscaClassrooms { get; }
     DbSet<CscaClassSchedule> CscaClassSchedules { get; }
@@ -23,6 +24,7 @@ public interface ICscaDbContext
     DbSet<Employee> Employees { get; }
     DbSet<LmsAccessGrant> LmsAccessGrants { get; }
     DbSet<ProfitAllocation> ProfitAllocations { get; }
+    DbSet<MolyVipGrantLog> MolyVipGrantLogs { get; }
     DbSet<StudentReceivable> StudentReceivables { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);

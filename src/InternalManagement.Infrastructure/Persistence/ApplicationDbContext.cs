@@ -99,6 +99,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext,
     public DbSet<CscaLessonAttendance> CscaLessonAttendances => Set<CscaLessonAttendance>();
     public DbSet<InterviewCustomer> InterviewCustomers => Set<InterviewCustomer>();
     public DbSet<ProfitAllocation> ProfitAllocations => Set<ProfitAllocation>();
+    public DbSet<MolyVipGrantLog> MolyVipGrantLogs => Set<MolyVipGrantLog>();
 
     // HR & Payroll
     public DbSet<Employee> Employees => Set<Employee>();

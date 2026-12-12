@@ -1,7 +1,8 @@
 <UserControl x:Class="InternalManagement.Desktop.Views.CourseManagementView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:InternalManagement.Desktop.Controls">
+             xmlns:controls="clr-namespace:InternalManagement.Desktop.Controls"
+             xmlns:views="clr-namespace:InternalManagement.Desktop.Views">
     <UserControl.Resources>
         <Style x:Key="ClassModeSegmentRadioButton" TargetType="RadioButton">
             <Setter Property="Cursor" Value="Hand" />
@@ -568,6 +569,11 @@
                         </DataGrid>
                     </Border>
                 </Grid>
+            </TabItem>
+
+            <!-- CSCA MOLY: CẤP VIP MOLY -->
+            <TabItem x:Name="TabItemMolyVip" Header="Cấp VIP Moly" FontWeight="SemiBold">
+                <views:CscaMolyVipView x:Name="CscaMolyVipTabView" />
             </TabItem>
                 </TabControl>
             </TabItem>

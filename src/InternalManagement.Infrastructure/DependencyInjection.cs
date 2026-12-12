@@ -141,6 +141,8 @@ public static class DependencyInjection
         services.AddScoped<IEdTechService, EdTechService>();
         services.AddScoped<ICscaService, CscaService>();
         services.AddHttpClient<ICscaOnlineService, CscaOnlineService>();
+        services.AddHttpClient<IMolyStudioVipClient, MolyStudioVipClient>();
+        services.AddScoped<IMolyVipSyncService, MolyVipSyncService>();
         services.AddScoped<IInterviewService, InterviewService>();
         services.AddScoped<IProfitAllocationService, ProfitAllocationService>();
         services.AddScoped<IFinancePostingService, FinancePostingService>();
