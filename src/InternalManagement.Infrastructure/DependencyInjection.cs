@@ -130,6 +130,7 @@ public static class DependencyInjection
         services.AddScoped<ILmsOutboxDispatcher, LmsOutboxDispatcher>();
         services.AddScoped<ILmsIntegrationOperationsService, LmsIntegrationOperationsService>();
         services.AddScoped<IApplicationOrchestrationService, ApplicationOrchestrationService>();
+        services.AddSingleton<SePayOutgoingPayoutStore>();
         if (!isInMemory)
         {
             services.AddHostedService<LmsOutboxWorker>();

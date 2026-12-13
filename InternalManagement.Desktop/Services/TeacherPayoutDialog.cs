@@ -34,7 +34,8 @@ public static partial class TeacherPayoutDialog
         DateTime fromMonth,
         out TeacherPayoutDraft draft,
         IReadOnlyList<ApiClient.FinanceMolyTeacherSessionItem>? sessions = null,
-        IReadOnlyCollection<long>? preselectedClassLmsIds = null)
+        IReadOnlyCollection<long>? preselectedClassLmsIds = null,
+        ApiClient? apiClient = null)
     {
         draft = null!;
         string? selectedProofPath = null;
@@ -43,8 +44,8 @@ public static partial class TeacherPayoutDialog
         var dialog = new Window
         {
             Title = $"Chuyển lương giáo viên · {teacher.TeacherName}",
-            Width = 760,
-            MinWidth = 680,
+            Width = 820,
+            MinWidth = 720,
             MaxHeight = Math.Max(680, SystemParameters.WorkArea.Height - 40),
             SizeToContent = SizeToContent.Height,
             ResizeMode = ResizeMode.NoResize,
@@ -299,6 +300,24 @@ public static partial class TeacherPayoutDialog
         });
         root.Children.Add(notesBox);
 
+        // Live SePay VietQR Card (visible for BankTransfer)
+        var qrController = BuildSePayVietQrPanel(
+            dialog,
+            teacher,
+            apiClient,
+            getCashAmount: () => PromptDialog.TryParseVnd(cashAmountBox.Text, 0, decimal.MaxValue, out var v) ? v : 0m,
+            getRawNotes: () => notesBox.Text ?? string.Empty,
+            transferRefBox: transferRefBox,
+            datePicker: datePicker);
+        qrController.SetVisible(string.Equals(methodCombo.SelectedValue as string, "BankTransfer", StringComparison.OrdinalIgnoreCase));
+        root.Children.Add(qrController.Container);
+
+        methodCombo.SelectionChanged += (_, _) =>
+        {
+            qrController.SetVisible(string.Equals(methodCombo.SelectedValue as string, "BankTransfer", StringComparison.OrdinalIgnoreCase));
+        };
+        notesBox.TextChanged += (_, _) => qrController.RefreshQr();
+
         // Cloudinary Bill/Proof Upload Section
         var proofCard = new Border
         {
@@ -509,7 +528,11 @@ public static partial class TeacherPayoutDialog
 
         bonusBox.TextChanged += (_, _) => RefreshLivePreview();
         deductionBox.TextChanged += (_, _) => RefreshLivePreview();
-        cashAmountBox.TextChanged += (_, _) => RefreshLivePreview();
+        cashAmountBox.TextChanged += (_, _) =>
+        {
+            RefreshLivePreview();
+            qrController.RefreshQr();
+        };
         applyAdvanceBox.TextChanged += (_, _) => RefreshLivePreview();
 
         payFullBtn.Click += (_, _) =>

@@ -18,22 +18,29 @@ public partial class TeacherPayrollEditorWindow
         ClassScopeCardsPanel.Children.Clear();
 
         var activeRows = _allSessionRows.Where(x => !x.IsDeleted).ToList();
+        var unpaidClassOptions = _classOptions.Where(opt => !IsClassFullyPaidOut(opt.ClassLmsId)).ToList();
+        if (_activeClassLmsId.HasValue && unpaidClassOptions.All(x => x.ClassLmsId != _activeClassLmsId.Value))
+        {
+            _activeClassLmsId = null;
+        }
+
         var totalEarned = activeRows.Where(x => x.CountForPay).Sum(x => x.EffectiveEarnedAmount);
         var totalSettled = _currentTeacher is null ? 0m : Math.Min(totalEarned + ReadNonNegativeMoney(BonusBox) - ReadNonNegativeMoney(DeductionBox), _currentTeacher.SettledAmount);
         var totalUnpaid = Math.Max(0m, totalEarned + ReadNonNegativeMoney(BonusBox) - ReadNonNegativeMoney(DeductionBox) - totalSettled);
 
-        // Card 0: All classes overview
-        ClassScopeCardsPanel.Children.Add(BuildAllClassesCard(_classOptions.Count, totalEarned, totalUnpaid));
+        // Card 0: All unpaid / in-progress classes overview
+        ClassScopeCardsPanel.Children.Add(BuildAllClassesCard(unpaidClassOptions.Count, totalEarned, totalUnpaid));
 
-        foreach (var opt in _classOptions)
+        foreach (var opt in unpaidClassOptions)
         {
-            var rows = activeRows.Where(x => x.ClassLmsId == opt.ClassLmsId).ToList();
+            var rows = activeRows.Where(x => x.ClassLmsId == opt.ClassLmsId && !x.IsPaidOut).ToList();
+            var allClassRows = activeRows.Where(x => x.ClassLmsId == opt.ClassLmsId).ToList();
             var completedCount = rows.Count(x => x.CountForPay);
             var hours = rows.Where(x => x.CountForPay).Sum(x => x.ParsedDurationHours);
-            var earned = rows.Where(x => x.CountForPay).Sum(x => x.EffectiveEarnedAmount);
-            var settled = rows.Sum(x => x.EffectiveSettledAmount);
+            var earned = allClassRows.Where(x => x.CountForPay).Sum(x => x.EffectiveEarnedAmount);
+            var settled = allClassRows.Sum(x => x.EffectiveSettledAmount);
             var unpaid = Math.Max(0m, earned - settled);
-            var courseTitle = rows.Select(x => x.Source.CourseTitle).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
+            var courseTitle = allClassRows.Select(x => x.Source.CourseTitle).FirstOrDefault(c => !string.IsNullOrWhiteSpace(c));
 
             ClassScopeCardsPanel.Children.Add(BuildSingleClassCard(
                 opt, courseTitle, completedCount, rows.Count, hours, earned, settled, unpaid));
@@ -45,6 +52,7 @@ public partial class TeacherPayrollEditorWindow
     private Border BuildAllClassesCard(int classCount, decimal totalEarned, decimal totalUnpaid)
     {
         var isActive = !_activeClassLmsId.HasValue;
+        var unpaidRows = _allSessionRows.Where(x => !x.IsDeleted && !x.IsPaidOut).ToList();
         var card = new Border
         {
             MinWidth = 178,
@@ -64,7 +72,7 @@ public partial class TeacherPayrollEditorWindow
         var stack = new StackPanel();
         stack.Children.Add(new TextBlock
         {
-            Text = $"Tất cả khóa / lớp ({classCount})",
+            Text = $"Lớp chưa trả ({classCount})",
             FontSize = 11.5,
             FontWeight = FontWeights.Bold,
             Foreground = isActive
@@ -73,7 +81,7 @@ public partial class TeacherPayrollEditorWindow
         });
         stack.Children.Add(new TextBlock
         {
-            Text = $"{_allSessionRows.Count(x => x.CountForPay)}/{_allSessionRows.Count} buổi tính công",
+            Text = $"{unpaidRows.Count(x => x.CountForPay)}/{unpaidRows.Count} buổi chưa trả",
             FontSize = 10,
             Foreground = ThemeService.GetBrush("TextMutedBrush", "#64748B"),
             Margin = new Thickness(0, 2, 0, 3)

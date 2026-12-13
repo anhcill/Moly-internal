@@ -335,6 +335,16 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     public decimal EffectiveEarnedAmount => _countForPay ? ComputedBaseAmount : 0m;
     public decimal EffectiveSettledAmount => Math.Min(EffectiveEarnedAmount, Source.EffectiveSettledAmount);
     public decimal EffectiveUnpaidAmount => Math.Max(0m, EffectiveEarnedAmount - EffectiveSettledAmount);
+    public bool IsPaidOut =>
+        !IsNewManual
+        && !_isDirty
+        && _countForPay
+        && EffectiveEarnedAmount > 0m
+        && EffectiveUnpaidAmount <= 0m;
+    public string EffectiveSettledDisplay => $"{FormatMoney(EffectiveSettledAmount)} đ";
+    public string PaidAtDisplay => Source.PaidAt.HasValue
+        ? Source.PaidAt.Value.AddHours(7).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+        : (EffectiveSettledAmount > 0m ? "Đã thanh toán" : "—");
 
     public string ComputedAmountDisplay => $"{FormatMoney(EffectiveEarnedAmount)} đ";
     public bool HasPositiveEarned => EffectiveEarnedAmount > 0m;

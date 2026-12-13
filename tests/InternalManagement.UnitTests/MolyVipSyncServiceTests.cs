@@ -1,5 +1,8 @@
+using System.Net;
+using System.Text;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.CscaInterview.DTOs;
@@ -116,6 +119,84 @@ public sealed class MolyVipSyncServiceTests
         logs.Select(l => l.Mode).Should().BeEquivalentTo(["GrantedImmediate", "PendingCreated"]);
     }
 
+    [Fact]
+    public async Task GetLiveStudentsWorkspace_ReturnsCscaClassesWhenCurrentUserBelongsToHqBusinessUnit()
+    {
+        await using var db = CreateDb();
+        var companyId = SeedClassesAndStudents(db, out _, out _, out _);
+
+        var hqBu = new BusinessUnit { CompanyId = companyId, Code = "HQ", Name = "Headquarter" };
+        var cscaBu = new BusinessUnit { CompanyId = companyId, Code = "CSCA", Name = "CSCA Academy" };
+        db.BusinessUnits.AddRange(hqBu, cscaBu);
+        foreach (var cls in await db.CscaClasses.ToListAsync())
+            cls.BusinessUnitId = cscaBu.Id;
+        await db.SaveChangesAsync();
+
+        var service = new MolyVipSyncService(
+            db,
+            new StubCurrentUser(companyId, hqBu.Id),
+            new FakeMolyStudioVipClient(),
+            NullLogger<MolyVipSyncService>.Instance);
+
+        var workspace = await service.GetLiveStudentsWorkspaceAsync(new MolyVipLiveStudentsQuery());
+
+        workspace.Connected.Should().BeTrue();
+        workspace.Classes.Should().HaveCount(2);
+        workspace.Students.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task MolyClients_StripUtf8BomAndWhitespaceFromIntegrationKeyHeader()
+    {
+        var capturedKeys = new List<string>();
+        using var handler = new CaptureHeaderHandler(capturedKeys);
+        using var httpClient = new HttpClient(handler, disposeHandler: false);
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Integrations:CscaMoliStudio:BaseUrl"] = "https://example.test",
+                ["Integrations:CscaMoliStudio:IntegrationKey"] = "\uFEFF  test-ascii-key-123  \r\n"
+            })
+            .Build();
+
+        var vipClient = new MolyStudioVipClient(httpClient, config, NullLogger<MolyStudioVipClient>.Instance);
+        var catalog = await vipClient.GetCatalogAsync();
+
+        catalog.Connected.Should().BeTrue();
+        capturedKeys.Should().ContainSingle().Which.Should().Be("test-ascii-key-123");
+
+        using var onlineHttpClient = new HttpClient(handler, disposeHandler: false);
+        var onlineService = new CscaOnlineService(onlineHttpClient, config, NullLogger<CscaOnlineService>.Instance);
+        var materials = await onlineService.GetMaterialsAsync(null, 10, CancellationToken.None);
+
+        materials.Should().BeEmpty();
+        capturedKeys.Should().HaveCount(2);
+        capturedKeys[1].Should().Be("test-ascii-key-123");
+    }
+
+    private sealed class CaptureHeaderHandler(List<string> capturedKeys) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Headers.TryGetValues("X-Integration-Key", out var values))
+            {
+                var key = values.First();
+                key.All(char.IsAscii).Should().BeTrue();
+                capturedKeys.Add(key);
+            }
+
+            var json = request.RequestUri!.AbsolutePath.Contains("catalog", StringComparison.OrdinalIgnoreCase)
+                ? """{"success":true,"data":{"subjects":[],"packages":[]}}"""
+                : """{"data":[]}""";
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private static ApplicationDbContext CreateDb()
     {
         var opts = new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -190,12 +271,12 @@ public sealed class MolyVipSyncServiceTests
         return company.Id;
     }
 
-    private sealed class StubCurrentUser(Guid companyId) : ICurrentUserService
+    private sealed class StubCurrentUser(Guid companyId, Guid? businessUnitId = null) : ICurrentUserService
     {
         public Guid? UserId => Guid.NewGuid();
         public string? Username => "admin.test";
         public Guid? CompanyId => companyId;
-        public Guid? BusinessUnitId => null;
+        public Guid? BusinessUnitId => businessUnitId;
         public IReadOnlyList<string> Roles => ["SuperAdmin"];
         public IReadOnlyList<string> Permissions => [];
         public bool IsAuthenticated => true;

@@ -179,6 +179,38 @@ public sealed partial class ApiClient
     public Task<bool> CancelFinancePlanAsync(Guid planId, CancellationToken ct = default)
         => FinanceWorkspacePostAsync($"api/v1/finance/workspace/planned-movements/{planId:D}/cancel", new { }, ct);
 
+    public sealed record SePayOutgoingTransactionItem(
+        long SePayId,
+        string Gateway,
+        string AccountNumber,
+        string ReferenceCode,
+        decimal TransferAmount,
+        string Content,
+        string? Code,
+        DateTime TransactionDateUtc,
+        DateTime ReceivedAtUtc);
+
+    public sealed record SePayOutgoingMatchItem(
+        bool WebhookConfigured,
+        bool Matched,
+        SePayOutgoingTransactionItem? Transaction);
+
+    public async Task<SePayOutgoingMatchItem?> CheckSePayOutgoingMatchAsync(
+        string trackingCode,
+        decimal? expectedAmount = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(trackingCode)) return null;
+        var query = $"trackingCode={Uri.EscapeDataString(trackingCode.Trim())}";
+        if (expectedAmount.HasValue && expectedAmount.Value > 0m)
+            query += FormattableString.Invariant($"&expectedAmount={Math.Round(expectedAmount.Value, 0)}");
+
+        using var response = await SendFinanceWorkspaceAsync(HttpMethod.Get, $"api/v1/finance/workspace/sepay-outgoing-match?{query}", null, ct);
+        if (!response.IsSuccessStatusCode) return null;
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<SePayOutgoingMatchItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
     public Task<bool> CreateFinanceLedgerTransactionAsync(
         string transactionType,
         decimal amount,

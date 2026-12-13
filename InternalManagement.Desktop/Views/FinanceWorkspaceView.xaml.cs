@@ -681,7 +681,7 @@ public partial class FinanceWorkspaceView : UserControl
             return;
         }
 
-        if (!TeacherPayoutDialog.TryShow(DialogOwner, row, FromMonth, out var draft, GetTeacherAllSessions(row)))
+        if (!TeacherPayoutDialog.TryShow(DialogOwner, row, FromMonth, out var draft, GetTeacherAllSessions(row), apiClient: _apiClient))
             return;
 
         if (_working || _apiClient is null) return;

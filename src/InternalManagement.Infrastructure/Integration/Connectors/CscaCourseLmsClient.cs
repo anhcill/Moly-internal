@@ -231,10 +231,10 @@ public sealed class CscaCourseLmsClient : ICscaCourseLmsClient
     private LmsClientOptions GetRequiredOptions()
     {
         var section = _configuration.GetSection("Integrations:CscaCourseLms");
-        var baseUrl = section["BaseUrl"];
-        var serviceToken = section["ServiceToken"];
-        var integrationKey = section["IntegrationKey"];
-        var hmacSecret = section["HmacSecret"] ?? section["WebhookSecret"];
+        var baseUrl = SanitizeConfigValue(section["BaseUrl"]);
+        var serviceToken = SanitizeConfigValue(section["ServiceToken"]);
+        var integrationKey = SanitizeConfigValue(section["IntegrationKey"]);
+        var hmacSecret = SanitizeConfigValue(section["HmacSecret"]) ?? SanitizeConfigValue(section["WebhookSecret"]);
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var baseUri))
             throw new LmsIntegrationConfigurationException("CSCA Course LMS BaseUrl is not configured.");
         if (string.IsNullOrWhiteSpace(serviceToken) || string.IsNullOrWhiteSpace(integrationKey) || string.IsNullOrWhiteSpace(hmacSecret))
@@ -242,6 +242,13 @@ public sealed class CscaCourseLmsClient : ICscaCourseLmsClient
                 "CSCA Course LMS requires ServiceToken, IntegrationKey and HmacSecret from secret configuration.");
 
         return new LmsClientOptions(baseUri, serviceToken, integrationKey, hmacSecret);
+    }
+
+    private static string? SanitizeConfigValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var cleaned = value.Trim().Trim('\uFEFF', '\u200B', '\u200C', '\u200D').Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
     }
 
     private static string NormalizeBearerToken(string token) =>

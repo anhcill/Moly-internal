@@ -31,14 +31,14 @@ public sealed class CscaOnlineService : ICscaOnlineService
         _logger = logger;
 
         var section = configuration.GetSection("Integrations:CscaMoliStudio");
-        var baseUrl = section["BaseUrl"] ?? "https://csca-molistudio-production.up.railway.app";
+        var baseUrl = SanitizeConfigValue(section["BaseUrl"]) ?? "https://csca-molistudio-production.up.railway.app";
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBaseUrl))
             throw new InvalidOperationException("Invalid CSCA-MOLI.STUDIO BaseUrl.");
 
         _httpClient.BaseAddress = parsedBaseUrl;
         _httpClient.Timeout = TimeSpan.FromSeconds(30);
-        _bearerToken = section["BearerToken"] ?? configuration["CSCA_MOLI_STUDIO_BEARER_TOKEN"];
-        _integrationKey = section["IntegrationKey"] ?? configuration["CSCA_MOLI_STUDIO_INTEGRATION_KEY"];
+        _bearerToken = FirstNonEmpty(section["BearerToken"], configuration["CSCA_MOLI_STUDIO_BEARER_TOKEN"]);
+        _integrationKey = FirstNonEmpty(section["IntegrationKey"], configuration["CSCA_MOLI_STUDIO_INTEGRATION_KEY"]);
         _materialsPath = section["MaterialsPath"] ?? "/api/materials";
         _vocabularyPath = section["VocabularyPath"] ?? "/api/vocabulary";
         _postsPath = section["PostsPath"] ?? "/api/posts";
@@ -179,6 +179,16 @@ public sealed class CscaOnlineService : ICscaOnlineService
     private static bool Matches(string? search, params string?[] values)
         => string.IsNullOrWhiteSpace(search)
            || values.Any(value => value?.Contains(search, StringComparison.OrdinalIgnoreCase) == true);
+
+    private static string? FirstNonEmpty(params string?[] values)
+        => values.Select(SanitizeConfigValue).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static string? SanitizeConfigValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var cleaned = value.Trim().Trim('\uFEFF', '\u200B', '\u200C', '\u200D').Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

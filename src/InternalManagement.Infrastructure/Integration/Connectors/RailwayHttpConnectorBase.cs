@@ -33,7 +33,7 @@ public abstract class RailwayHttpConnectorBase : IExternalConnector
         _logger = logger;
 
         var section = configuration.GetSection($"Integrations:{configurationKey}");
-        var baseUrl = section["BaseUrl"] ?? defaultBaseUrl;
+        var baseUrl = SanitizeConfigValue(section["BaseUrl"]) ?? defaultBaseUrl;
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var parsedBaseUrl))
             throw new InvalidOperationException($"Invalid Railway connector BaseUrl for {configurationKey}.");
 
@@ -126,7 +126,14 @@ public abstract class RailwayHttpConnectorBase : IExternalConnector
     protected int PageSize => _pageSize;
 
     private static string? FirstNonEmpty(params string?[] values)
-        => values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        => values.Select(SanitizeConfigValue).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+
+    private static string? SanitizeConfigValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var cleaned = value.Trim().Trim('\uFEFF', '\u200B', '\u200C', '\u200D').Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
 
     protected string GetConfiguredPath(
         IConfiguration configuration,

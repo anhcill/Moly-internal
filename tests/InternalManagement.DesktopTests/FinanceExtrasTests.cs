@@ -445,4 +445,45 @@ public sealed class FinanceExtrasTests
         string studentName, decimal outstanding, DateTime? dueDate, string status, string? className = "CSCA K01") =>
         new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), studentName, className,
             10_000_000m, 10_000_000m - outstanding, 0m, outstanding, dueDate, status, status);
+
+    [Fact]
+    public void SePayVietQrHelper_ResolvesBanksBuildsAsciiMemoAndValidQrUrl()
+    {
+        Assert.Equal("MB", SePayVietQrHelper.ResolveBankCode("Ngân hàng TMCP Quân Đội (MB Bank)"));
+        Assert.Equal("VCB", SePayVietQrHelper.ResolveBankCode("Vietcombank"));
+        Assert.Equal("TCB", SePayVietQrHelper.ResolveBankCode("970407"));
+        Assert.Equal("0123456789", SePayVietQrHelper.SanitizeAccountNumber("0123 456-789"));
+
+        var code = SePayVietQrHelper.GenerateTrackingCode();
+        Assert.StartsWith("MOLYPAY", code);
+        Assert.Equal(13, code.Length);
+
+        var memo = SePayVietQrHelper.BuildTransferContent("Thanh toán lương T12/2026 - Lê Bá Quang Sang (Lớp 01)", code);
+        Assert.Contains(code, memo);
+        Assert.DoesNotContain("đ", memo);
+        Assert.DoesNotContain("Đ", memo);
+        Assert.True(memo.All(char.IsAscii));
+
+        var url = SePayVietQrHelper.BuildQrImageUrl("MB", "0123456789", 4_800_000m, memo);
+        Assert.StartsWith("https://qr.sepay.vn/img?acc=0123456789&bank=MB&amount=4800000&des=", url);
+        Assert.Contains("&template=compact", url);
+    }
+
+    [Fact]
+    public void EditableTeacherSessionRow_SeparatesPaidOutFromUnpaidSessions()
+    {
+        var now = new DateTime(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
+        var paidSession = new ApiClient.FinanceMolyTeacherSessionItem(
+            Guid.NewGuid(), Guid.NewGuid(), 13, "Lê Bá Quang Sang", "sang", "Khóa Toán",
+            "cls-1", 101, "Toán CSCA - Lớp 01", "lead", "s-paid", 1001, "Buổi 1",
+            now.AddDays(-5), now.AddDays(-5).AddHours(2), "completed", true, 2m, 200_000m, 400_000m, 400_000m,
+            0m, 0m, "paid", now.AddDays(-1), now, AllocatedAmount: 400_000m);
+        var unpaidSession = paidSession with { SessionSourceId = "s-unpaid", SessionLmsId = 1002, PaymentStatus = "pending", PaidAt = null, AllocatedAmount = 0m };
+
+        var paidRow = new InternalManagement.Desktop.Views.EditableTeacherSessionRow(paidSession);
+        var unpaidRow = new InternalManagement.Desktop.Views.EditableTeacherSessionRow(unpaidSession);
+
+        Assert.True(paidRow.IsPaidOut);
+        Assert.False(unpaidRow.IsPaidOut);
+    }
 }

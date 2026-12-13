@@ -95,7 +95,7 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
         _logger = logger;
 
         var section = configuration.GetSection("Integrations:CscaMoliStudio");
-        var baseUrl = section["BaseUrl"] ?? "https://csca-molistudio-production.up.railway.app";
+        var baseUrl = SanitizeConfigValue(section["BaseUrl"]) ?? "https://csca-molistudio-production.up.railway.app";
         if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri))
             throw new InvalidOperationException("Invalid Integrations:CscaMoliStudio:BaseUrl.");
 
@@ -234,7 +234,14 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
     }
 
     private static string? FirstNonEmpty(params string?[] values)
-        => values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+        => values.Select(SanitizeConfigValue).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    private static string? SanitizeConfigValue(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var cleaned = value.Trim().Trim('\uFEFF', '\u200B', '\u200C', '\u200D').Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? null : cleaned;
+    }
 
     private sealed record CatalogData(List<MolySubjectDto>? Subjects, List<MolyVipPackageDto>? Packages);
     private sealed record CatalogEnvelope(bool Success, CatalogData? Data);

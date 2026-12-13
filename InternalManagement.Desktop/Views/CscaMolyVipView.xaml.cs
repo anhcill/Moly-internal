@@ -1,20 +1,28 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using InternalManagement.Desktop.Services;
 
 namespace InternalManagement.Desktop.Views;
 
 public partial class CscaMolyVipView : UserControl
 {
+    private static readonly TimeSpan AutoSyncInterval = TimeSpan.FromSeconds(45);
+    private static readonly TimeSpan TabActivationMinRefreshInterval = TimeSpan.FromSeconds(3);
+
     private ApiClient? _apiClient;
     private Action<string, bool>? _statusCallback;
     private bool _isLoading;
+    private bool _isModalOpen;
     private bool _suppressFilterEvents;
     private bool _hasLoadedOnce;
+    private DateTime _lastSyncedAtUtc = DateTime.MinValue;
+    private readonly DispatcherTimer _autoSyncTimer;
 
     private readonly ObservableCollection<StudentRowVm> _students = [];
     private readonly ObservableCollection<ClassRowVm> _classes = [];
@@ -24,6 +32,11 @@ public partial class CscaMolyVipView : UserControl
         InitializeComponent();
         StudentsDataGrid.ItemsSource = _students;
         ClassesDataGrid.ItemsSource = _classes;
+
+        _autoSyncTimer = new DispatcherTimer { Interval = AutoSyncInterval };
+        _autoSyncTimer.Tick += AutoSyncTimer_Tick;
+        IsVisibleChanged += CscaMolyVipView_IsVisibleChanged;
+        Unloaded += CscaMolyVipView_Unloaded;
     }
 
     public void Configure(ApiClient apiClient, Action<string, bool>? statusCallback = null)
@@ -34,16 +47,60 @@ public partial class CscaMolyVipView : UserControl
 
     public async Task EnsureLoadedAsync()
     {
-        if (_hasLoadedOnce || _apiClient is null) return;
-        await LoadWorkspaceAsync();
+        if (_apiClient is null) return;
+        if (IsVisible && !_autoSyncTimer.IsEnabled)
+            _autoSyncTimer.Start();
+
+        var recentlySynced = _hasLoadedOnce && (DateTime.UtcNow - _lastSyncedAtUtc) < TabActivationMinRefreshInterval;
+        if (recentlySynced) return;
+
+        await LoadWorkspaceAsync(silent: _hasLoadedOnce);
+        if (InnerTabControl.SelectedItem == InnerTabHistory)
+            await LoadHistoryAsync();
     }
 
-    public async Task LoadWorkspaceAsync()
+    private void CscaMolyVipView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible)
+        {
+            if (!_autoSyncTimer.IsEnabled)
+                _autoSyncTimer.Start();
+            if (_apiClient is not null && (DateTime.UtcNow - _lastSyncedAtUtc) >= TabActivationMinRefreshInterval)
+                _ = EnsureLoadedAsync();
+        }
+        else if (_autoSyncTimer.IsEnabled)
+        {
+            _autoSyncTimer.Stop();
+        }
+    }
+
+    private void CscaMolyVipView_Unloaded(object sender, RoutedEventArgs e)
+    {
+        if (_autoSyncTimer.IsEnabled)
+            _autoSyncTimer.Stop();
+    }
+
+    private async void AutoSyncTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!IsVisible || _apiClient is null || _isLoading || _isModalOpen) return;
+        await LoadWorkspaceAsync(silent: true);
+        if (InnerTabControl.SelectedItem == InnerTabHistory)
+            await LoadHistoryAsync();
+    }
+
+    public Task LoadWorkspaceAsync() => LoadWorkspaceAsync(silent: false);
+
+    private async Task LoadWorkspaceAsync(bool silent)
     {
         if (_apiClient is null || _isLoading) return;
         _isLoading = true;
         try
         {
+            var selectedEmails = _students
+                .Where(s => s.IsSelected)
+                .Select(s => s.Email)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             var selectedClassId = (ClassFilterCombo.SelectedItem as ComboBoxItem)?.Tag as Guid?;
             var subjectCode = GetComboTag(SubjectFilterCombo, "ALL");
             var syncStatus = GetComboTag(StatusFilterCombo, "ALL");
@@ -65,8 +122,12 @@ public partial class CscaMolyVipView : UserControl
 
             if (data is null) return;
             _hasLoadedOnce = true;
+            _lastSyncedAtUtc = DateTime.UtcNow;
 
-            ConnectionStatusText.Text = data.Connected ? "● Đã kết nối Moly Studio" : "⚠ Chưa kết nối Moly Studio";
+            var syncedTime = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+            ConnectionStatusText.Text = data.Connected
+                ? $"● Đã kết nối Moly Studio · Tự đồng bộ {syncedTime}"
+                : "⚠ Chưa kết nối Moly Studio";
             ConnectionBadge.Background = data.Connected
                 ? new SolidColorBrush(Color.FromArgb(40, 16, 185, 129))
                 : new SolidColorBrush(Color.FromArgb(40, 245, 158, 11));
@@ -81,7 +142,7 @@ public partial class CscaMolyVipView : UserControl
             else
             {
                 WorkspaceHintText.Text =
-                    $"Duyệt tay theo từng học viên hoặc cả lớp — tự động lọc đúng môn học viên đang theo học. Có {data.Summary.UnmappedClassCount} lớp chưa gán môn.";
+                    $"Danh sách học viên & trạng thái VIP tự động đồng bộ mỗi 45 giây — duyệt cấp vẫn bấm tay. Có {data.Summary.UnmappedClassCount} lớp chưa gán môn.";
             }
 
             KpiTotalStudents.Text = data.Summary.TotalStudents.ToString();
@@ -99,7 +160,10 @@ public partial class CscaMolyVipView : UserControl
             _students.Clear();
             foreach (var s in data.Students)
             {
-                _students.Add(new StudentRowVm(s));
+                var vm = new StudentRowVm(s);
+                if (selectedEmails.Contains(vm.Email))
+                    vm.IsSelected = true;
+                _students.Add(vm);
             }
 
             _suppressFilterEvents = true;
@@ -110,7 +174,8 @@ public partial class CscaMolyVipView : UserControl
             }
             _suppressFilterEvents = false;
 
-            _statusCallback?.Invoke($"Đã tải {data.Students.Count} học viên & đối chiếu VIP Moly.", false);
+            if (!silent)
+                _statusCallback?.Invoke($"Đã đồng bộ {data.Students.Count} học viên & trạng thái VIP Moly ({syncedTime}).", false);
         }
         catch (Exception ex)
         {
@@ -291,16 +356,25 @@ public partial class CscaMolyVipView : UserControl
         }).ToList();
 
         var owner = Window.GetWindow(this);
-        if (!MolyVipGrantDialog.TryShow(
-            owner,
-            "Duyệt tay cấp VIP CSCA-MOLI.STUDIO",
-            $"Xác nhận cấp VIP cho {targets.Count} học viên theo đúng môn học đã đăng ký:",
-            preview,
-            warning,
-            "Học viên lớp Live",
-            out var options))
+        _isModalOpen = true;
+        MolyVipGrantDialogResult options;
+        try
         {
-            return;
+            if (!MolyVipGrantDialog.TryShow(
+                owner,
+                "Duyệt tay cấp VIP CSCA-MOLI.STUDIO",
+                $"Xác nhận cấp VIP cho {targets.Count} học viên theo đúng môn học đã đăng ký:",
+                preview,
+                warning,
+                "Học viên lớp Live",
+                out options))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _isModalOpen = false;
         }
 
         try
@@ -379,16 +453,25 @@ public partial class CscaMolyVipView : UserControl
             ApiClient.FormatMolySubjectList(s.MissingSubjects),
             s.MolyExists ? "Cấp trực tiếp" : "Tạo Pending + Gửi mail mời")).ToList();
 
-        if (!MolyVipGrantDialog.TryShow(
-            owner,
-            $"Duyệt cấp VIP cho cả lớp {cls.Code}",
-            $"Lớp {cls.Name} ({cls.Source.SubjectDisplay}) — {eligible.Count} học viên đang chờ duyệt:",
-            preview,
-            warning,
-            $"Học viên lớp {cls.Code} ({cls.Name})",
-            out var options))
+        _isModalOpen = true;
+        MolyVipGrantDialogResult options;
+        try
         {
-            return;
+            if (!MolyVipGrantDialog.TryShow(
+                owner,
+                $"Duyệt cấp VIP cho cả lớp {cls.Code}",
+                $"Lớp {cls.Name} ({cls.Source.SubjectDisplay}) — {eligible.Count} học viên đang chờ duyệt:",
+                preview,
+                warning,
+                $"Học viên lớp {cls.Code} ({cls.Name})",
+                out options))
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _isModalOpen = false;
         }
 
         try
@@ -449,12 +532,21 @@ public partial class CscaMolyVipView : UserControl
             MessageBox.Show(Window.GetWindow(this), "Hãy chọn học viên cần thu hồi VIP.", "Chưa chọn học viên", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        var confirm = MessageBox.Show(
-            Window.GetWindow(this),
-            $"Chắc chắn thu hồi toàn bộ VIP & hủy Pending VIP trên Moly Studio của {row.StudentName} ({row.Email})?",
-            "Xác nhận thu hồi VIP",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
+        _isModalOpen = true;
+        MessageBoxResult confirm;
+        try
+        {
+            confirm = MessageBox.Show(
+                Window.GetWindow(this),
+                $"Chắc chắn thu hồi toàn bộ VIP & hủy Pending VIP trên Moly Studio của {row.StudentName} ({row.Email})?",
+                "Xác nhận thu hồi VIP",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+        }
+        finally
+        {
+            _isModalOpen = false;
+        }
         if (confirm != MessageBoxResult.Yes) return;
 
         try

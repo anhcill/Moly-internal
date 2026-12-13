@@ -155,8 +155,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -234,8 +232,48 @@
             </Border>
         </UniformGrid>
 
-        <!-- ROW 2: COURSE / CLASS SCOPE SWITCHER & MULTI-CLASS BATCH PAYOUT BAR -->
-        <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+        <!-- ROW 2: 2-TAB WORKSPACE (UNPAID ACTIVE PAYROLL VS PAID ARCHIVE & RECEIPTS) -->
+        <TabControl x:Name="PayrollEditorTabs" Grid.Row="2" Background="Transparent" BorderThickness="0">
+            <!-- TAB 1: CHƯA THANH TOÁN / ĐANG XỬ LÝ -->
+            <TabItem x:Name="TabUnpaidPayroll">
+                <TabItem.Header>
+                    <TextBlock x:Name="UnpaidTabHeaderText" Text="Chưa thanh toán" FontSize="12" FontWeight="SemiBold" />
+                </TabItem.Header>
+                <Grid Margin="0,8,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- UNPAID EMPTY STATE BANNER -->
+                    <Border x:Name="UnpaidEmptyBanner"
+                            Grid.Row="0"
+                            Visibility="Collapsed"
+                            Background="{DynamicResource SurfaceSuccessBgBrush}"
+                            BorderBrush="{DynamicResource SurfaceSuccessBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            Padding="12,8"
+                            Margin="0,0,0,8">
+                        <DockPanel LastChildFill="False">
+                            <TextBlock DockPanel.Dock="Left"
+                                       Text="✓ Toàn bộ các buổi đã dạy của giáo viên này đã được thanh toán đủ. Bạn có thể xem lại ở tab 'Đã thanh toán' hoặc thêm buổi/thưởng mới nếu phát sinh."
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource SurfaceSuccessTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right"
+                                    Content="Xem tab Đã thanh toán →"
+                                    Click="SwitchToPaidTab_Click"
+                                    Style="{StaticResource QuickChipButtonStyle}"
+                                    Margin="10,0,0,0" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- COURSE / CLASS SCOPE SWITCHER & MULTI-CLASS BATCH PAYOUT BAR -->
+                    <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
             <StackPanel>
                 <DockPanel Margin="0,0,0,6" LastChildFill="False">
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -256,8 +294,8 @@
             </StackPanel>
         </Border>
 
-        <!-- ROW 3: COMPACT RATE & BONUS/DEDUCTION CONTROLS -->
-        <Grid Grid.Row="3" Margin="0,0,0,8">
+        <!-- COMPACT RATE & BONUS/DEDUCTION CONTROLS -->
+        <Grid Grid.Row="2" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1.05*" />
                 <ColumnDefinition Width="8" />
@@ -347,8 +385,8 @@
             </Border>
         </Grid>
 
-        <!-- ROW 4: SLEEK INLINE-EDITABLE SESSION PAYROLL WORKSPACE (ZERO POPUPS) -->
-        <Border Grid.Row="4" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="10,8">
+        <!-- SLEEK INLINE-EDITABLE SESSION PAYROLL WORKSPACE (ZERO POPUPS) -->
+        <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="11" Padding="10,8">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
@@ -719,9 +757,122 @@
                 </DataGrid>
             </Grid>
         </Border>
+                </Grid>
+            </TabItem>
 
-        <!-- ROW 5: FOOTER STATUS BAR -->
-        <DockPanel Grid.Row="5" Margin="2,8,2,0" LastChildFill="False">
+            <!-- TAB 2: ĐÃ THANH TOÁN (CÁC LỚP / BUỔI ĐÃ TRẢ & LỊCH SỬ PHIẾU CHI) -->
+            <TabItem x:Name="TabPaidPayroll">
+                <TabItem.Header>
+                    <TextBlock x:Name="PaidTabHeaderText" Text="Đã thanh toán" FontSize="12" FontWeight="SemiBold" />
+                </TabItem.Header>
+                <Grid Margin="0,8,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="1.15*" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="0.95*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- PAID CLASSES FILTER STRIP -->
+                    <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,8">
+                        <DockPanel LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left" MaxWidth="860">
+                                <TextBlock Text="KHÓA / LỚP ĐÃ THANH TOÁN" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,0,0,5" />
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="PaidClassScopeCardsPanel" Orientation="Horizontal" />
+                                </ScrollViewer>
+                            </StackPanel>
+                            <Grid DockPanel.Dock="Right" Width="210" Height="30" VerticalAlignment="Center">
+                                <TextBox x:Name="PaidSearchBox" Style="{StaticResource InlineGridInputStyle}" Height="30" Padding="24,0,8,0" TextChanged="PaidSearchBox_TextChanged" />
+                                <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#94A3B8" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                                <TextBlock x:Name="PaidSearchPlaceholder" Text="Tìm buổi đã trả..." Foreground="#94A3B8" FontSize="10.5" Margin="24,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
+                            </Grid>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- PAID SESSIONS READ-ONLY TABLE -->
+                    <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                                <TextBlock Text="BUỔI DẠY ĐÃ THANH TOÁN (CHỈ ĐỌC)" FontSize="10" FontWeight="Bold" Foreground="#10B981" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PaidSessionsCountText" DockPanel.Dock="Right" Text="0 buổi đã thanh toán" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <DataGrid x:Name="PaidSessionsGrid"
+                                      Grid.Row="1"
+                                      ColumnHeaderStyle="{StaticResource EditorGridHeaderStyle}"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="True"
+                                      CanUserAddRows="False"
+                                      CanUserDeleteRows="False"
+                                      RowHeight="38"
+                                      GridLinesVisibility="Horizontal"
+                                      BorderThickness="0">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="NGÀY DẠY" Binding="{Binding TeachingDateDisplay}" Width="96" />
+                                    <DataGridTextColumn Header="GIỜ DẠY" Binding="{Binding ScheduleTimeDisplay}" Width="105" />
+                                    <DataGridTextColumn Header="LỚP &amp; BUỔI HỌC" Binding="{Binding ClassAndSessionDisplay}" Width="1.6*" MinWidth="220" />
+                                    <DataGridTextColumn Header="GIỜ TÍNH" Binding="{Binding DurationText}" Width="74" />
+                                    <DataGridTextColumn Header="ĐƠN GIÁ" Binding="{Binding HourlyRateText}" Width="100" />
+                                    <DataGridTextColumn Header="ĐÃ THANH TOÁN" Binding="{Binding EffectiveSettledDisplay}" Width="120" FontWeight="Bold" />
+                                    <DataGridTextColumn Header="TRẠNG THÁI" Binding="{Binding PaidAtDisplay}" Width="118" />
+                                    <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Note}" Width="1*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+
+                    <!-- PAYOUT RECEIPT / TRANSACTION HISTORY FOR THIS TEACHER -->
+                    <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,6">
+                                <TextBlock Text="LỊCH SỬ GIAO DỊCH CHUYỂN LƯƠNG &amp; PHIẾU CHI" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="PaidHistorySummaryText" DockPanel.Dock="Right" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <DataGrid x:Name="PaidHistoryGrid"
+                                      Grid.Row="1"
+                                      ColumnHeaderStyle="{StaticResource EditorGridHeaderStyle}"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="True"
+                                      CanUserAddRows="False"
+                                      CanUserDeleteRows="False"
+                                      RowHeight="40"
+                                      GridLinesVisibility="Horizontal"
+                                      BorderThickness="0">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="MÃ PHIẾU" Binding="{Binding ReceiptCode}" Width="125" FontWeight="SemiBold" />
+                                    <DataGridTextColumn Header="NGÀY CHUYỂN" Binding="{Binding PaidAtDisplay}" Width="122" />
+                                    <DataGridTextColumn Header="SỐ TIỀN CHUYỂN" Binding="{Binding CashAmount, StringFormat={}{0:N0} đ}" Width="125" FontWeight="Bold" />
+                                    <DataGridTextColumn Header="PHƯƠNG THỨC &amp; MÃ GD" Binding="{Binding MethodAndRefDisplay}" Width="1.1*" MinWidth="170" />
+                                    <DataGridTextColumn Header="NỘI DUNG" Binding="{Binding Description}" Width="1.3*" MinWidth="180" />
+                                    <DataGridTextColumn Header="TRẠNG THÁI" Binding="{Binding StatusLabel}" Width="130" />
+                                    <DataGridTemplateColumn Header="PHIẾU / BILL" Width="154">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Button Content="In phiếu" Click="PaidHistoryPrintVoucher_Click" Style="{StaticResource QuickChipButtonStyle}" Height="24" Padding="8,0" FontSize="10" />
+                                                    <Button Content="Xem bill" Click="PaidHistoryOpenProof_Click" Style="{StaticResource QuickChipButtonStyle}" Height="24" Padding="8,0" FontSize="10" Margin="0" IsEnabled="{Binding HasProof}" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- ROW 3: FOOTER STATUS BAR -->
+        <DockPanel Grid.Row="3" Margin="2,8,2,0" LastChildFill="False">
             <TextBlock x:Name="FooterStatusText" DockPanel.Dock="Left" Text="Bấm trực tiếp vào ô ngày, giờ, đơn giá, tiền cố định hoặc nút Tính để sửa nhanh — bấm 'Lưu &amp; Đồng bộ Course' để chốt." FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
             <TextBlock x:Name="FooterHintText" DockPanel.Dock="Right" Text="Enter để áp ngay · Để trống 'Tiền cố định' sẽ tự tính = Giờ × Đơn giá." FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
         </DockPanel>

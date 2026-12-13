@@ -186,6 +186,7 @@ public partial class TeacherPayrollEditorWindow : Window
             ApplySessionFilter();
             RecalculateLiveKpis();
             RebuildClassScopeCards();
+            RefreshPaidTab();
             UpdateDeletedUndoChip();
         }
         finally
@@ -199,6 +200,7 @@ public partial class TeacherPayrollEditorWindow : Window
         if (_loadingTeacher) return;
         RecalculateLiveKpis();
         RebuildClassScopeCards();
+        RefreshPaidTab();
     }
 
     private void TeacherSettingChanged(object sender, RoutedEventArgs e)
@@ -243,7 +245,7 @@ public partial class TeacherPayrollEditorWindow : Window
             MessageBox.Show(this, "Đơn giá chuẩn không hợp lệ.", "Kiểm tra số liệu", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        foreach (var row in _allSessionRows)
+        foreach (var row in _allSessionRows.Where(x => !x.IsPaidOut))
             row.ApplyRateWithoutCustomAmount(rate);
         _hasHeaderEdits = true;
         RecalculateLiveKpis();
@@ -265,7 +267,7 @@ public partial class TeacherPayrollEditorWindow : Window
         }
 
         _editedClassRates[opt.ClassLmsId] = rate;
-        foreach (var row in _allSessionRows.Where(x => x.ClassLmsId == opt.ClassLmsId))
+        foreach (var row in _allSessionRows.Where(x => x.ClassLmsId == opt.ClassLmsId && !x.IsPaidOut))
             row.ApplyRateWithoutCustomAmount(rate);
         _hasHeaderEdits = true;
         RecalculateLiveKpis();
@@ -461,7 +463,8 @@ public partial class TeacherPayrollEditorWindow : Window
             SessionSearchPlaceholder.Visibility = string.IsNullOrEmpty(q) ? Visibility.Visible : Visibility.Collapsed;
 
         var mode = (SessionFilterCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
-        IEnumerable<EditableTeacherSessionRow> query = _allSessionRows.Where(x => !x.IsDeleted);
+        // Paid-out sessions live exclusively in the dedicated "Đã thanh toán" tab.
+        IEnumerable<EditableTeacherSessionRow> query = _allSessionRows.Where(x => !x.IsDeleted && !x.IsPaidOut);
         if (_activeClassLmsId.HasValue)
         {
             query = query.Where(x => x.ClassLmsId == _activeClassLmsId.Value);
@@ -743,7 +746,7 @@ public partial class TeacherPayrollEditorWindow : Window
         var teacherSessions = _report.TeacherSessionDetails
             .Where(x => x.EmployeeId == teacher.EmployeeId || (teacher.TeacherLmsId.HasValue && x.TeacherLmsId == teacher.TeacherLmsId.Value))
             .ToList();
-        if (!TeacherPayoutDialog.TryShow(this, teacher, _selectedMonth, out var submission, teacherSessions, preselectedClassLmsIds) || submission is null)
+        if (!TeacherPayoutDialog.TryShow(this, teacher, _selectedMonth, out var submission, teacherSessions, preselectedClassLmsIds, _apiClient) || submission is null)
             return;
 
         try

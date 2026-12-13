@@ -319,6 +319,7 @@ public sealed partial class CscaService
             StartDate = NormalizeClassDate(request.StartDate),
             EndDate = NormalizeClassDate(request.EndDate),
             Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim(),
+            MolySubjectCode = MolySubjectClassifier.InferSubjectCode(request.Name, courseResult.Value!.Title, codeUpper),
             CreatedAt = DateTime.UtcNow,
             CreatedBy = _currentUser.Username ?? "System"
         };
@@ -484,6 +485,10 @@ public sealed partial class CscaService
         cls.StartDate = NormalizeClassDate(request.StartDate);
         cls.EndDate = NormalizeClassDate(request.EndDate);
         cls.Status = normalizedStatus;
+        if (string.IsNullOrWhiteSpace(cls.MolySubjectCode))
+        {
+            cls.MolySubjectCode = MolySubjectClassifier.InferSubjectCode(cls.Name, cls.Course?.Title, cls.Code);
+        }
         cls.UpdatedAt = DateTime.UtcNow;
         cls.UpdatedBy = _currentUser.Username ?? "System";
 

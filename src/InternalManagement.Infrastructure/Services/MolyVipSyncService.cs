@@ -66,6 +66,10 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         var catalog = await catalogTask;
 
         var subjects = catalog.Subjects.Count > 0 ? catalog.Subjects : BuildFallbackSubjects();
+        if (catalog.Connected && catalog.Subjects.Count > 0)
+        {
+            await SyncSubjectsToLocalDbAsync(companyId, businessUnitId, catalog.Subjects, ct);
+        }
         var now = DateTime.UtcNow;
 
         // Filter classes by ClassType & Trial & Lifecycle
@@ -231,12 +235,11 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
     public async Task<Result<MolyVipClassOverviewDto>> UpdateClassMolySubjectAsync(
         Guid classId, string? molySubjectCode, CancellationToken ct = default)
     {
-        var (companyId, businessUnitId) = await GetContextAsync(ct);
+        var (companyId, _) = await GetContextAsync(ct);
         var cls = await _db.CscaClasses
             .Include(c => c.Course)
             .Include(c => c.Students)
-            .FirstOrDefaultAsync(c => c.Id == classId && c.CompanyId == companyId
-                && (!businessUnitId.HasValue || c.BusinessUnitId == businessUnitId), ct);
+            .FirstOrDefaultAsync(c => c.Id == classId && !c.IsDeleted && c.CompanyId == companyId, ct);
 
         if (cls is null)
             return Result<MolyVipClassOverviewDto>.Failure("Không tìm thấy lớp học CSCA.");
@@ -259,11 +262,10 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
 
     public async Task<AutoMapSubjectsResultDto> AutoMapMissingClassSubjectsAsync(CancellationToken ct = default)
     {
-        var (companyId, businessUnitId) = await GetContextAsync(ct);
+        var (companyId, _) = await GetContextAsync(ct);
         var classes = await _db.CscaClasses
             .Include(c => c.Course)
             .Where(c => !c.IsDeleted && c.CompanyId == companyId
-                && (!businessUnitId.HasValue || c.BusinessUnitId == businessUnitId)
                 && (c.MolySubjectCode == null || c.MolySubjectCode == ""))
             .ToListAsync(ct);
 
@@ -519,12 +521,12 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
     public async Task<IReadOnlyList<MolyVipGrantLogDto>> GetGrantHistoryAsync(
         string? search, int limit = 100, CancellationToken ct = default)
     {
-        var (companyId, businessUnitId) = await GetContextAsync(ct);
+        var (companyId, _) = await GetContextAsync(ct);
         var safeLimit = Math.Clamp(limit, 1, 300);
 
         var query = _db.MolyVipGrantLogs
             .AsNoTracking()
-            .Where(x => x.CompanyId == companyId && (!businessUnitId.HasValue || x.BusinessUnitId == businessUnitId));
+            .Where(x => x.CompanyId == companyId);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -562,13 +564,15 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
     private async Task<List<CscaClass>> LoadScopedClassesAsync(
         Guid companyId, Guid? businessUnitId, CancellationToken ct)
     {
+        // Match CscaService.GetClassesAsync: CSCA classes are scoped by CompanyId
+        // so HQ/SuperAdmin users whose JWT bu_id is HQ or EDTECH still see all CSCA Academy classes.
+        _ = businessUnitId;
         return await _db.CscaClasses
             .AsNoTracking()
             .AsSplitQuery()
             .Include(c => c.Course)
             .Include(c => c.Students)
-            .Where(c => !c.IsDeleted && c.CompanyId == companyId
-                && (!businessUnitId.HasValue || c.BusinessUnitId == businessUnitId))
+            .Where(c => !c.IsDeleted && c.CompanyId == companyId)
             .OrderBy(c => c.Code)
             .ToListAsync(ct);
     }
@@ -577,7 +581,7 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         Guid companyId, Guid? businessUnitId, IReadOnlyList<MolySubjectDto> remoteSubjects, CancellationToken ct)
     {
         var existing = await _db.Subjects
-            .Where(s => s.CompanyId == companyId && (!businessUnitId.HasValue || s.BusinessUnitId == businessUnitId))
+            .Where(s => s.CompanyId == companyId)
             .ToListAsync(ct);
 
         var count = 0;
@@ -856,6 +860,12 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         {
             companyId = await _db.Companies.AsNoTracking().Select(c => c.Id).FirstOrDefaultAsync(ct);
         }
-        return (companyId ?? Guid.Empty, _currentUser.BusinessUnitId);
+        var resolvedCompanyId = companyId ?? Guid.Empty;
+        var cscaBusinessUnitId = await _db.BusinessUnits
+            .AsNoTracking()
+            .Where(bu => bu.CompanyId == resolvedCompanyId && bu.Code == "CSCA")
+            .Select(bu => (Guid?)bu.Id)
+            .FirstOrDefaultAsync(ct);
+        return (resolvedCompanyId, cscaBusinessUnitId ?? _currentUser.BusinessUnitId);
     }
 }
