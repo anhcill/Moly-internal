@@ -19,10 +19,12 @@ public sealed class TenantScopeMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (context.User.Identity?.IsAuthenticated == true && !IsSuperAdmin(context.User))
+        if (context.User.Identity?.IsAuthenticated == true)
         {
-            if (!MatchesClaim(context, CompanyHeader, "company_id") ||
-                !MatchesClaim(context, BusinessUnitHeader, "bu_id"))
+            var companyAllowed = MatchesClaim(context, CompanyHeader, "company_id");
+            var businessUnitAllowed = IsSuperAdmin(context.User) || MatchesClaim(context, BusinessUnitHeader, "bu_id");
+
+            if (!companyAllowed || !businessUnitAllowed)
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 await context.Response.WriteAsJsonAsync(new

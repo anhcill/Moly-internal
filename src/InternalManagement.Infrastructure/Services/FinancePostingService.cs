@@ -16,7 +16,8 @@ namespace InternalManagement.Infrastructure.Services;
 public sealed class FinancePostingService(
     IApplicationDbContext db,
     IBusinessDocumentRegistry documentRegistry,
-    ICurrentUserService? currentUser = null) : IFinancePostingService
+    ICurrentUserService? currentUser = null,
+    IAccountingService? accountingService = null) : IFinancePostingService
 {
     public async Task<FinancePostingResult> PostAsync(FinancePostingRequest request, CancellationToken ct)
     {
@@ -109,6 +110,11 @@ public sealed class FinancePostingService(
                 settlementLink.UpdatedAt = DateTime.UtcNow;
                 settlementLink.UpdatedBy = currentUser?.Username ?? "system-posting";
             }
+        }
+
+        if (accountingService is not null && transaction.Amount > 0m)
+        {
+            await accountingService.PostAutoJournalForTransactionAsync(transaction, ct);
         }
 
         return new FinancePostingResult(transaction.Id, financeDocument.Id, outcome);

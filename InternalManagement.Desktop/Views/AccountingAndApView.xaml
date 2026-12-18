@@ -1,0 +1,176 @@
+<UserControl x:Class="InternalManagement.Desktop.Views.AccountingAndApView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:InternalManagement.Desktop.Controls"
+             xmlns:behaviors="clr-namespace:InternalManagement.Desktop.Behaviors">
+    <Grid Margin="0,10,0,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 4 KPI SUMMARY CARDS -->
+        <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,12">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="CÔNG NỢ PHẢI TRẢ NCC (AP)" FontSize="10" FontWeight="SemiBold" Foreground="#EF4444" />
+                    <TextBlock x:Name="KpiApRemainingText" Text="0 đ" FontSize="20" FontWeight="Bold" Foreground="#EF4444" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiApOverdueText" Text="Quá hạn: 0 đ" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="CÂN ĐỐI PHÁT SINH (NỢ = CÓ)" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                    <TextBlock x:Name="KpiTrialDebitText" Text="0 đ" FontSize="20" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiTrialStatusText" Text="Hệ thống tài khoản TT133" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="SAO KÊ NGÂN HÀNG GỢI Ý KHỚP" FontSize="10" FontWeight="SemiBold" Foreground="#F59E0B" />
+                    <TextBlock x:Name="KpiReconSuggestedText" Text="0" FontSize="20" FontWeight="Bold" Foreground="#F59E0B" Margin="0,2,0,0" />
+                    <TextBlock x:Name="KpiReconMatchedText" Text="Đã đối soát: 0" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+                </StackPanel>
+            </Border>
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="4,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="IMPORT EXCEL HÀNG LOẠT" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                    <TextBlock Text="4 mẫu chuẩn .xlsx" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,3,0,0" />
+                    <TextBlock Text="Kiểm tra lỗi trước khi ghi DB" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <TabControl x:Name="AccountingSubTabs" Grid.Row="1" Background="Transparent" BorderThickness="0">
+
+            <!-- SUB-TAB 1: AP AGING (CÔNG NỢ NCC) -->
+            <TabItem Header="Công nợ NCC (AP Aging)" FontWeight="SemiBold">
+                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,8,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="💳 Thanh toán NCC (331/112)" Click="PaySupplier_Click" Style="{StaticResource PrimaryGradientButton}" Height="32" Padding="14,0" Margin="0,0,6,0" FontSize="11.5" />
+                                <Button Content="↻ Tải lại" Click="RefreshAll_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="11.5" />
+                            </StackPanel>
+                            <TextBlock Text="Công nợ phải trả Nhà cung cấp · Phân tích tuổi nợ 30 / 60 / 90 ngày" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <DataGrid Grid.Row="1" x:Name="SupplierPayablesGrid" MinHeight="280" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="38" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="SỐ CHỨNG TỪ" Binding="{Binding BillNumber}" Width="125" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="NHÀ CUNG CẤP" Binding="{Binding SupplierName}" Width="1.25*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="HẠN THANH TOÁN" Binding="{Binding DueDateDisplay}" Width="136" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="TỔNG NỢ" Binding="{Binding TotalDisplay}" Width="118" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="ĐÃ TRẢ" Binding="{Binding PaidDisplay}" Width="115" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                <DataGridTextColumn Header="CÒN PHẢI TRẢ" Binding="{Binding RemainingDisplay}" Width="125" ElementStyle="{StaticResource DataGridRedTextCellStyle}" />
+                                <DataGridTemplateColumn Header="TUỔI NỢ" Width="145">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <controls:StatusPill Text="{Binding AgingLabel}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <!-- SUB-TAB 2: TRIAL BALANCE (BẢNG CÂN ĐỐI PHÁT SINH TT133) -->
+            <TabItem Header="Bảng cân đối phát sinh (TT133)" FontWeight="SemiBold">
+                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,8,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Content="↻ Tải lại" Click="RefreshAll_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="11.5" />
+                            <TextBlock Text="Hệ thống tài khoản kế toán kép Thông tư 133 (111 · 112 · 131 · 152 · 156 · 331 · 334 · 511 · 632 · 642)" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <DataGrid Grid.Row="1" x:Name="TrialBalanceGrid" MinHeight="280" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="36" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="MÃ TK" Binding="{Binding AccountCode}" Width="80" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="TÊN TÀI KHOẢN" Binding="{Binding AccountName}" Width="1.6*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="PHÂN LOẠI" Binding="{Binding AccountType}" Width="96" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="PHÁT SINH NỢ" Binding="{Binding DebitDisplay}" Width="130" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="PHÁT SINH CÓ" Binding="{Binding CreditDisplay}" Width="130" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="DƯ CUỐI NỢ" Binding="{Binding EndingDebitDisplay}" Width="130" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                <DataGridTextColumn Header="DƯ CUỐI CÓ" Binding="{Binding EndingCreditDisplay}" Width="130" ElementStyle="{StaticResource DataGridRedTextCellStyle}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <!-- SUB-TAB 3: BANK RECONCILIATION (ĐỐI SOÁT SAO KÊ) -->
+            <TabItem Header="Đối soát sao kê SePay" FontWeight="SemiBold">
+                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,8,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="✓ Xác nhận khớp &amp; Gạch nợ" Click="ApplyBankMatch_Click" Style="{StaticResource PrimaryGradientButton}" Height="32" Padding="14,0" Margin="0,0,6,0" FontSize="11.5" />
+                                <Button Content="↻ Tải lại" Click="RefreshAll_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="11.5" />
+                            </StackPanel>
+                            <TextBlock Text="Tự động khớp giao dịch ngân hàng SePay với Công nợ học viên &amp; Chi lương giáo viên" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <DataGrid Grid.Row="1" x:Name="BankReconGrid" MinHeight="280" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="38" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding DateDisplay}" Width="125" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="LOẠI" Binding="{Binding TypeLabel}" Width="96" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="SỐ TIỀN" Binding="{Binding AmountDisplay}" Width="122" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                <DataGridTextColumn Header="NỘI DUNG CHUYỂN KHOẢN" Binding="{Binding Content}" Width="1.4*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="GỢI Ý ĐỐI SOÁT" Binding="{Binding SuggestedLabel}" Width="1.3*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTemplateColumn Header="TRẠNG THÁI" Width="122">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <controls:StatusPill Text="{Binding StatusLabel}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <!-- SUB-TAB 4: BULK EXCEL IMPORT (DRY-RUN PREVIEW) -->
+            <TabItem Header="Import Excel hàng loạt" FontWeight="SemiBold">
+                <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,8,0,0">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,10">
+                            <ComboBox x:Name="ImportTypeCombo" Width="260" Height="34" Margin="0,0,8,0" />
+                            <Button Content="⬇ Tải file mẫu (.xlsx)" Click="DownloadTemplate_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="12,0" Margin="0,0,8,0" />
+                            <Button Content="🔍 Chọn file &amp; Kiểm tra (Dry-Run)" Click="PreviewImport_Click" Style="{StaticResource OutlineButton}" Height="34" Padding="14,0" Margin="0,0,8,0" />
+                            <Button x:Name="ConfirmImportButton" Content="✓ Xác nhận nhập dữ liệu" Click="CommitImport_Click" Style="{StaticResource PrimaryGradientButton}" Height="34" Padding="14,0" IsEnabled="False" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="ImportResultSummaryText" Grid.Row="1" Text="Chọn nhóm dữ liệu (Nhân sự / Học viên CSCA / Sản phẩm &amp; Tồn kho / Sao kê ngân hàng), tải mẫu và kiểm tra trước để phát hiện dòng lỗi từng cột." FontSize="12" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                        <DataGrid Grid.Row="2" x:Name="ImportErrorsGrid" MinHeight="220" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="34" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="DÒNG" Binding="{Binding RowNumber}" Width="75" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="CỘT LỖI" Binding="{Binding Column}" Width="140" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="CHI TIẾT LỖI" Binding="{Binding ErrorMessage}" Width="1.8*" ElementStyle="{StaticResource DataGridRedTextCellStyle}" />
+                                <DataGridTextColumn Header="GIÁ TRỊ GỐC" Binding="{Binding RawValue}" Width="1.0*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

@@ -3,10 +3,10 @@
         <!-- Compact sidebar section label -->
         <Style x:Key="SidebarSectionLabel" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource MainFont}" />
-            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontSize" Value="10.5" />
             <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="#64748B" />
-            <Setter Property="Margin" Value="10,14,0,5" />
+            <Setter Property="Foreground" Value="#92A5C2" />
+            <Setter Property="Margin" Value="12,15,0,5" />
         </Style>
 
         <!-- Segment selector used to reveal only one business-area menu at a time. -->
@@ -37,7 +37,7 @@
                                 <Setter TargetName="segmentBorder" Property="BorderBrush" Value="#475D8A" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="segmentBorder" Property="Background" Value="#1E2647" />
+                                <Setter TargetName="segmentBorder" Property="Background" Value="#222F53" />
                                 <Setter TargetName="segmentBorder" Property="BorderBrush" Value="#6366F1" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -49,11 +49,11 @@
         <!-- Modern Segment Pill Radio Button for business unit switching -->
         <Style x:Key="SegmentPillRadioButton" TargetType="RadioButton">
             <Setter Property="FontFamily" Value="{StaticResource MainFont}" />
-            <Setter Property="Foreground" Value="#94A3B8" />
+            <Setter Property="Foreground" Value="#B4C2D8" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Height" Value="30" />
+            <Setter Property="Height" Value="32" />
             <Setter Property="Padding" Value="6,0" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
@@ -91,7 +91,7 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Foreground" Value="#94A3B8" />
+            <Setter Property="Foreground" Value="#B4C2D8" />
             <Setter Property="Background" Value="#141E33" />
             <Setter Property="BorderBrush" Value="#24324D" />
             <Setter Property="BorderThickness" Value="1" />
@@ -123,12 +123,12 @@
             <Setter Property="FontFamily" Value="{StaticResource MainFont}" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Foreground" Value="#94A3B8" />
+            <Setter Property="Foreground" Value="#B4C2D8" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Height" Value="36" />
-            <Setter Property="Margin" Value="0,1.5" />
+            <Setter Property="Margin" Value="0,1" />
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Cursor" Value="Hand" />
@@ -148,16 +148,19 @@
                             </StackPanel>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="HorizontalContentAlignment" Value="Center">
+                                <Setter TargetName="navIcon" Property="Margin" Value="0" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="navBorder" Property="Background" Value="#162033" />
                                 <Setter Property="Foreground" Value="#F1F5F9" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="navBorder" Property="Background" Value="#1E2647" />
-                                <Setter TargetName="navBorder" Property="BorderBrush" Value="#4338CA" />
+                                <Setter TargetName="navBorder" Property="Background" Value="#222F53" />
+                                <Setter TargetName="navBorder" Property="BorderBrush" Value="#354678" />
                                 <Setter Property="Foreground" Value="#FFFFFF" />
                                 <Setter Property="FontWeight" Value="SemiBold" />
-                                <Setter TargetName="navIcon" Property="Foreground" Value="#A5B4FC" />
+                                <Setter TargetName="navIcon" Property="Foreground" Value="#B5C4FF" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

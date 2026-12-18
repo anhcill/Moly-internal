@@ -79,33 +79,26 @@ public partial class MainWindow
             var apiRecentlyHealthy = _lastApiHealthyAtUtc.HasValue
                 && DateTime.UtcNow - _lastApiHealthyAtUtc.Value <= TimeSpan.FromSeconds(45);
 
-            if (apiRecentlyHealthy)
+            if (!apiRecentlyHealthy && !await WaitForApiReadyAsync())
             {
-                try
-                {
-                    result = await _apiClient.LoginAsync(username, password);
-                }
-                catch (HttpRequestException)
-                {
-                    _lastApiHealthyAtUtc = null;
-                    if (!await WaitForApiReadyAsync())
-                    {
-                        SetLoginBusy(false);
-                        ShowLoginError("Máy chủ đang khởi động hoặc chưa kết nối được cơ sở dữ liệu. Vui lòng chờ vài giây rồi thử lại.");
-                        return;
-                    }
-                    result = await _apiClient.LoginAsync(username, password);
-                }
+                SetLoginBusy(false);
+                ShowLoginError(_isApiInMaintenance
+                    ? "Hệ thống đang bảo trì. Vui lòng thử lại sau."
+                    : "Máy chủ đang khởi động hoặc chưa kết nối được cơ sở dữ liệu. Vui lòng chờ vài giây rồi thử lại.");
+                return;
             }
-            else
+            result = await _apiClient.LoginAsync(username, password);
+
+            if (result.RequiresTwoFactor && !string.IsNullOrWhiteSpace(result.PendingTwoFactorToken))
             {
-                if (!await WaitForApiReadyAsync())
+                SetLoginBusy(false);
+                if (!SecurityCenterDialog.PromptTwoFactorOtp(this, username, out var otpCode))
                 {
-                    SetLoginBusy(false);
-                    ShowLoginError("Máy chủ đang khởi động hoặc chưa kết nối được cơ sở liệu. Vui lòng chờ vài giây rồi thử lại.");
                     return;
                 }
-                result = await _apiClient.LoginAsync(username, password);
+
+                SetLoginBusy(true, "Đang xác thực mã 2FA...", "Kiểm tra mã OTP bảo mật 2 lớp...");
+                result = await _apiClient.VerifyTwoFactorLoginAsync(result.PendingTwoFactorToken, otpCode);
             }
 
             if (!result.Succeeded || result.User is null)
@@ -273,15 +266,96 @@ public partial class MainWindow
 
         if (_currentUser != null)
         {
-            UserFullNameText.Text = _currentUser.FullName;
+            var displayName = NormalizeBrandDisplayName(_currentUser.FullName);
+            var accountName = !string.IsNullOrWhiteSpace(_currentUser.Username)
+                ? _currentUser.Username.Trim()
+                : (!string.IsNullOrWhiteSpace(_sessionUsername) ? _sessionUsername.Trim() : displayName);
+
+            UserGreetingText.Text = $"Xin chào, {accountName}";
+            UserFullNameText.Text = displayName;
             UserRoleBadge.Text = string.Join(", ", _currentUser.Roles);
-            var initials = string.Join("", _currentUser.FullName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w[0])).ToUpperInvariant();
+            UserProfileDetails.ToolTip = $"Xin chào, {accountName}\n{displayName}\n{UserRoleBadge.Text}";
+            var initials = string.Join("", displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w[0])).ToUpperInvariant();
             UserAvatarText.Text = initials.Length > 2 ? initials[..2] : initials;
         }
 
         // Enter shell immediately; Nav_Checked loads Dashboard + BusinessUnits concurrently.
         ApplyNavigationPermissions();
+        _ = RefreshNotificationBadgeAsync();
+
+        if (_currentUser?.MustChangePassword == true)
+        {
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (ChangePasswordDialog.TryShow(this, _apiClient, forcedByPolicy: true))
+                {
+                    _currentUser = _currentUser with { MustChangePassword = false };
+                    ShowToast("Đổi mật khẩu mới thành công.");
+                }
+            });
+        }
+
         return Task.CompletedTask;
+    }
+
+    private void ChangePasswordButton_Click(object sender, RoutedEventArgs e)
+    {
+        var updated2Fa = SecurityCenterDialog.Show(this, _apiClient, _currentUser);
+        if (updated2Fa.HasValue && _currentUser is not null)
+        {
+            _currentUser = _currentUser with { TwoFactorEnabled = updated2Fa.Value };
+            ShowToast(updated2Fa.Value ? "Đã bật xác thực 2 lớp (2FA) cho tài khoản." : "Đã tắt xác thực 2 lớp (2FA).");
+        }
+    }
+
+    private void NotificationBellButton_Click(object sender, RoutedEventArgs e)
+    {
+        var target = NotificationCenterDialog.Show(this, _apiClient, UpdateNotificationBadge);
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            OpenDashboardTarget(target);
+        }
+        _ = RefreshNotificationBadgeAsync();
+    }
+
+    private async Task RefreshNotificationBadgeAsync()
+    {
+        try
+        {
+            var feed = await _apiClient.GetNotificationsAsync(unreadOnly: true, limit: 1, silentIfNotFound: true);
+            if (feed is not null)
+            {
+                UpdateNotificationBadge(feed.UnreadCount);
+            }
+        }
+        catch
+        {
+            // Silent background badge refresh
+        }
+    }
+
+    private void UpdateNotificationBadge(int unreadCount)
+    {
+        if (NotificationBadgeBorder is null || NotificationBadgeText is null) return;
+        if (unreadCount <= 0)
+        {
+            NotificationBadgeBorder.Visibility = Visibility.Collapsed;
+            NotificationBadgeText.Text = "0";
+            NotificationBellButton.ToolTip = "Trung tâm Thông báo & Nhắc việc tự động (không có thông báo mới)";
+            return;
+        }
+
+        NotificationBadgeBorder.Visibility = Visibility.Visible;
+        NotificationBadgeText.Text = unreadCount > 99 ? "99+" : unreadCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        NotificationBellButton.ToolTip = $"Trung tâm Thông báo & Nhắc việc ({unreadCount} chưa đọc)";
+    }
+
+    private static string NormalizeBrandDisplayName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return "Admin Tổng MOLY";
+
+        return Regex.Replace(name.Trim(), @"\bMOLI\b", "MOLY", RegexOptions.IgnoreCase);
     }
 
     private void LogoutButton_Click(object sender, RoutedEventArgs e)
@@ -293,6 +367,7 @@ public partial class MainWindow
 
         ClearRememberedSession();
         ResetSessionState();
+        UpdateNotificationBadge(0);
         RefreshQuickLoginAccounts();
 
         AppShellContainer.Visibility = Visibility.Collapsed;

@@ -48,11 +48,15 @@ public static partial class TeacherPayoutDialog
         Func<decimal> getCashAmount,
         Func<string> getRawNotes,
         TextBox transferRefBox,
-        DatePicker datePicker)
+        DatePicker datePicker,
+        Action<string?, string?, string?>? onBankInfoSynced = null)
     {
         var trackingCode = SePayVietQrHelper.GenerateTrackingCode();
-        var resolvedBankCode = SePayVietQrHelper.ResolveBankCode(teacher.BankName);
-        var initialAccount = SePayVietQrHelper.SanitizeAccountNumber(teacher.BankAccountNumber);
+        var savedBankCode = SePayVietQrHelper.ResolveBankCode(teacher.BankName);
+        var savedAccount = SePayVietQrHelper.SanitizeAccountNumber(teacher.BankAccountNumber).ToUpperInvariant();
+        var savedHolder = teacher.BankAccountHolder?.Trim() ?? string.Empty;
+        var resolvedBankCode = savedBankCode;
+        var initialAccount = savedAccount;
 
         var card = new Border
         {
@@ -172,19 +176,17 @@ public static partial class TeacherPayoutDialog
             VerticalAlignment = VerticalAlignment.Center
         };
         amountRow.Children.Add(amountDisplay);
-        if (!string.IsNullOrWhiteSpace(teacher.BankAccountHolder))
+        var holderText = new TextBlock
         {
-            var holderText = new TextBlock
-            {
-                Text = $"Chủ TK: {teacher.BankAccountHolder}",
-                FontSize = 11,
-                Foreground = ThemeService.GetBrush("TextMutedBrush", "#64748B"),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Right
-            };
-            DockPanel.SetDock(holderText, Dock.Right);
-            amountRow.Children.Add(holderText);
-        }
+            Text = string.IsNullOrWhiteSpace(savedHolder) ? string.Empty : $"Chủ TK: {savedHolder}",
+            FontSize = 11,
+            Foreground = ThemeService.GetBrush("TextMutedBrush", "#64748B"),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Visibility = string.IsNullOrWhiteSpace(savedHolder) ? Visibility.Collapsed : Visibility.Visible
+        };
+        DockPanel.SetDock(holderText, Dock.Right);
+        amountRow.Children.Add(holderText);
         rightStack.Children.Add(amountRow);
 
         // Exact transfer memo embedded into QR
@@ -209,12 +211,16 @@ public static partial class TeacherPayoutDialog
         var copyMemoBtn = CreateQuickButton("Sao chép nội dung");
         var reloadQrBtn = CreateQuickButton("↻ Tải lại QR");
         var checkSePayBtn = CreateQuickButton("✓ Kiểm tra SePay");
+        var saveBankToProfileBtn = CreateQuickButton("💾 Lưu STK vào hồ sơ NV");
+        saveBankToProfileBtn.ToolTip = "Lưu ngân hàng và số tài khoản này vào Hồ sơ nhân sự để tự động lấy cho các lần chuyển lương sau";
+        saveBankToProfileBtn.Visibility = Visibility.Collapsed;
         checkSePayBtn.Visibility = apiClient is not null ? Visibility.Visible : Visibility.Collapsed;
         actionRow.Children.Add(copyAccBtn);
         actionRow.Children.Add(copyAmtBtn);
         actionRow.Children.Add(copyMemoBtn);
         actionRow.Children.Add(reloadQrBtn);
         actionRow.Children.Add(checkSePayBtn);
+        actionRow.Children.Add(saveBankToProfileBtn);
         rightStack.Children.Add(actionRow);
 
         // Live SePay webhook confirmation status bar
@@ -243,8 +249,25 @@ public static partial class TeacherPayoutDialog
         // State & timers
         var disposed = false;
         var matchedBySePay = false;
+        var userEditedBankFields = false;
+        var suppressBankEvents = false;
         var lastQrUrl = string.Empty;
         CancellationTokenSource? qrFetchCts = null;
+
+        void UpdateSaveBankButtonVisibility()
+        {
+            if (apiClient is null || teacher.EmployeeId == Guid.Empty)
+            {
+                saveBankToProfileBtn.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var currentCode = (bankCombo.SelectedValue as string) ?? string.Empty;
+            var currentAcc = SePayVietQrHelper.SanitizeAccountNumber(accountBox.Text).ToUpperInvariant();
+            var isValid = !string.IsNullOrWhiteSpace(currentCode) && currentAcc.Length is >= 6 and <= 34;
+            var differsFromSaved = !string.Equals(currentCode, savedBankCode ?? string.Empty, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(currentAcc, savedAccount, StringComparison.OrdinalIgnoreCase);
+            saveBankToProfileBtn.Visibility = isValid && differsFromSaved ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         var debounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
         var pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -410,8 +433,138 @@ public static partial class TeacherPayoutDialog
         pollTimer.Tick += async (_, _) => await CheckSePayOnceAsync(manualTrigger: false);
         checkSePayBtn.Click += async (_, _) => await CheckSePayOnceAsync(manualTrigger: true);
 
-        bankCombo.SelectionChanged += (_, _) => ScheduleRefresh();
-        accountBox.TextChanged += (_, _) => ScheduleRefresh();
+        bankCombo.SelectionChanged += (_, _) =>
+        {
+            if (!suppressBankEvents) userEditedBankFields = true;
+            UpdateSaveBankButtonVisibility();
+            ScheduleRefresh();
+        };
+        accountBox.TextChanged += (_, _) =>
+        {
+            if (!suppressBankEvents) userEditedBankFields = true;
+            UpdateSaveBankButtonVisibility();
+            ScheduleRefresh();
+        };
+
+        saveBankToProfileBtn.Click += async (_, _) =>
+        {
+            if (apiClient is null || teacher.EmployeeId == Guid.Empty) return;
+            var chosenCode = (bankCombo.SelectedValue as string) ?? string.Empty;
+            var cleanAcc = SePayVietQrHelper.SanitizeAccountNumber(accountBox.Text).ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(chosenCode) || cleanAcc.Length is < 6 or > 34)
+            {
+                sePayStatusText.Text = "⚠ Cần chọn ngân hàng và nhập STK hợp lệ (6–34 ký tự) trước khi lưu vào hồ sơ.";
+                return;
+            }
+
+            saveBankToProfileBtn.IsEnabled = false;
+            saveBankToProfileBtn.Content = "Đang lưu STK...";
+            try
+            {
+                var emp = await apiClient.GetEmployeeAsync(teacher.EmployeeId);
+                if (emp is null)
+                {
+                    sePayStatusText.Text = "⚠ Không tải được hồ sơ nhân sự để cập nhật STK (kiểm tra quyền Nhân sự).";
+                    return;
+                }
+
+                var formattedBank = SePayVietQrHelper.FormatBankStorageName(chosenCode);
+                var holderToSave = !string.IsNullOrWhiteSpace(savedHolder)
+                    ? savedHolder
+                    : SePayVietQrHelper.FormatAccountHolder(emp.FullName);
+                var updateModel = new ApiClient.UpdateEmployeeModel(
+                    emp.FullName, emp.Email, emp.Phone, emp.Position, emp.BaseSalary,
+                    emp.DepartmentId, emp.BusinessUnitId, emp.JoinedDate, emp.Status,
+                    emp.EmploymentType, emp.PartTimeCalculationMethod, emp.PartTimeUnitRate,
+                    emp.CvUrlOrPath, emp.ProfessionalSummary, emp.Skills, emp.Experience,
+                    emp.StatusChangedAt, emp.StatusReason,
+                    BankName: formattedBank,
+                    BankAccountNumber: cleanAcc,
+                    BankAccountHolder: holderToSave);
+
+                var updated = await apiClient.UpdateEmployeeAsync(emp.Id, updateModel);
+                if (updated is null)
+                {
+                    sePayStatusText.Text = $"⚠ {apiClient.LastManagementOperationError ?? "Không lưu được STK về hồ sơ nhân sự."}";
+                    return;
+                }
+
+                savedBankCode = chosenCode;
+                savedAccount = cleanAcc;
+                savedHolder = holderToSave;
+                holderText.Text = $"Chủ TK: {holderToSave}";
+                holderText.Visibility = Visibility.Visible;
+                onBankInfoSynced?.Invoke(formattedBank, cleanAcc, holderToSave);
+                UpdateSaveBankButtonVisibility();
+                sePayStatusText.Text = $"✓ Đã lưu STK ({formattedBank} · {cleanAcc}) vào Hồ sơ nhân sự — các lần trả lương sau sẽ tự động điền sẵn!";
+            }
+            catch (Exception ex)
+            {
+                sePayStatusText.Text = $"⚠ Lỗi khi lưu STK vào hồ sơ nhân sự: {ex.Message}";
+            }
+            finally
+            {
+                saveBankToProfileBtn.IsEnabled = true;
+                saveBankToProfileBtn.Content = "💾 Lưu STK vào hồ sơ NV";
+            }
+        };
+
+        // Always pull latest saved bank account from Hồ sơ nhân sự when dialog opens
+        if (apiClient is not null && teacher.EmployeeId != Guid.Empty)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var latestPayment = await apiClient.GetEmployeePaymentDetailsAsync(teacher.EmployeeId);
+                    if (latestPayment is null || disposed) return;
+                    var freshBankCode = SePayVietQrHelper.ResolveBankCode(latestPayment.BankName);
+                    var freshAcc = SePayVietQrHelper.SanitizeAccountNumber(latestPayment.BankAccountNumber).ToUpperInvariant();
+                    var freshHolder = latestPayment.BankAccountHolder?.Trim() ?? string.Empty;
+                    var freshBankLabel = SePayVietQrHelper.FormatBankStorageName(latestPayment.BankName);
+
+                    if (string.IsNullOrWhiteSpace(freshAcc) && string.IsNullOrWhiteSpace(freshBankCode))
+                        return;
+
+                    await ownerDialog.Dispatcher.InvokeAsync(() =>
+                    {
+                        if (disposed) return;
+                        savedBankCode = freshBankCode;
+                        savedAccount = freshAcc;
+                        savedHolder = freshHolder;
+
+                        if (!userEditedBankFields)
+                        {
+                            suppressBankEvents = true;
+                            try
+                            {
+                                if (!string.IsNullOrWhiteSpace(freshBankCode))
+                                    bankCombo.SelectedValue = freshBankCode;
+                                if (!string.IsNullOrWhiteSpace(freshAcc))
+                                    accountBox.Text = freshAcc;
+                            }
+                            finally
+                            {
+                                suppressBankEvents = false;
+                            }
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(freshHolder))
+                        {
+                            holderText.Text = $"Chủ TK: {freshHolder}";
+                            holderText.Visibility = Visibility.Visible;
+                        }
+                        onBankInfoSynced?.Invoke(freshBankLabel, freshAcc, freshHolder);
+                        UpdateSaveBankButtonVisibility();
+                        ScheduleRefresh(immediate: true);
+                    });
+                }
+                catch
+                {
+                    // Non-fatal fallback to snapshot values
+                }
+            });
+        }
 
         copyAccBtn.Click += (_, _) =>
         {

@@ -7,7 +7,7 @@ using Velopack.Sources;
 
 namespace InternalManagement.Desktop;
 
-public partial class App : Application
+internal static class Program
 {
     [STAThread]
     public static void Main(string[] args)
@@ -21,6 +21,10 @@ public partial class App : Application
         app.Run();
     }
 
+}
+
+public partial class App : Application
+{
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);

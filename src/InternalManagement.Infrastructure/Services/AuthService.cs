@@ -8,10 +8,11 @@ using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.Auth.DTOs;
 using InternalManagement.Application.Features.Auth.Services;
 using InternalManagement.Domain.Entities.Identity;
+using InternalManagement.Infrastructure.Security;
 
 namespace InternalManagement.Infrastructure.Services;
 
-public class AuthService : IAuthService
+public partial class AuthService : IAuthService
 {
     private readonly Application.Common.Interfaces.IApplicationDbContext _context;
     private readonly IPasswordHasher _passwordHasher;
@@ -33,7 +34,7 @@ public class AuthService : IAuthService
         _configuration = configuration;
     }
 
-    public async Task<Result<LoginResponse>> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken ct = default)
+    public async Task<Result<LoginResponse>> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken ct = default, string? userAgent = null)
     {
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password) ||
             request.Username.Length > 200 || request.Password.Length > 256)
@@ -79,65 +80,25 @@ public class AuthService : IAuthService
         user.LastFailedLoginAt = null;
         user.LockoutEndAt = null;
 
-        var roles = user.UserRoles.Select(ur => ur.Role.Code).Distinct().ToList();
-        var permissions = user.UserRoles
-            .SelectMany(ur => ur.Role.RolePermissions)
-            .Select(rp => rp.Permission.Code)
-            .Distinct()
-            .ToList();
-
-        var (accessToken, accessExpiresAt) = _jwtTokenGenerator.GenerateAccessToken(
-            user.Id,
-            user.Username,
-            user.Email,
-            user.CompanyId,
-            user.DefaultBusinessUnitId,
-            roles,
-            permissions);
-
-        var (refreshToken, refreshExpiresAt) = _jwtTokenGenerator.GenerateRefreshToken();
-
-        var userRefreshToken = new UserRefreshToken
+        if (user.TwoFactorEnabled && !string.IsNullOrWhiteSpace(user.TwoFactorSecret))
         {
-            UserId = user.Id,
-            TokenHash = HashRefreshToken(refreshToken),
-            ExpiresAt = refreshExpiresAt,
-            CreatedAt = now,
-            CreatedByIp = ipAddress
-        };
+            await _context.SaveChangesAsync(ct);
+            var challengeExpires = now.AddMinutes(5);
+            var pendingToken = TotpHelper.CreatePendingLoginToken(user.Id, challengeExpires, GetMasterSecret());
+            var challengeUserDto = await BuildUserDtoAsync(user, ct);
+            return Result<LoginResponse>.Success(new LoginResponse(
+                AccessToken: string.Empty,
+                RefreshToken: string.Empty,
+                ExpiresAt: challengeExpires,
+                User: challengeUserDto,
+                RequiresTwoFactor: true,
+                PendingTwoFactorToken: pendingToken));
+        }
 
-        _context.UserRefreshTokens.Add(userRefreshToken);
-        user.LastLoginAt = now;
-
-        await _context.SaveChangesAsync(ct);
-
-        var accessibleBus = await _context.BusinessUnits
-            .Where(b => b.CompanyId == user.CompanyId && b.IsActive)
-            .Select(b => new BusinessUnitDto(b.Id, b.Code, b.Name))
-            .ToListAsync(ct);
-
-        var userDto = new UserDto(
-            user.Id,
-            user.CompanyId,
-            user.Company.Name,
-            user.DefaultBusinessUnitId,
-            user.DefaultBusinessUnit?.Code,
-            user.Username,
-            user.Email,
-            user.FullName,
-            user.PhoneNumber,
-            roles,
-            permissions,
-            accessibleBus);
-
-        return Result<LoginResponse>.Success(new LoginResponse(
-            accessToken,
-            refreshToken,
-            accessExpiresAt,
-            userDto));
+        return await IssueFullLoginSessionAsync(user, ipAddress, userAgent, now, ct);
     }
 
-    public async Task<Result<LoginResponse>> RefreshTokenAsync(RefreshTokenRequest request, string? ipAddress, CancellationToken ct = default)
+    public async Task<Result<LoginResponse>> RefreshTokenAsync(RefreshTokenRequest request, string? ipAddress, CancellationToken ct = default, string? userAgent = null)
     {
         if (string.IsNullOrWhiteSpace(request.RefreshToken))
         {
@@ -205,6 +166,9 @@ public class AuthService : IAuthService
             TokenHash = HashRefreshToken(newRefreshToken),
             ExpiresAt = newRefreshExpiresAt,
             CreatedAt = DateTime.UtcNow,
+            LastUsedAt = DateTime.UtcNow,
+            DeviceName = InferDeviceName(userAgent ?? existingToken.UserAgent),
+            UserAgent = Truncate(userAgent ?? existingToken.UserAgent, 400),
             CreatedByIp = ipAddress
         };
 
@@ -233,6 +197,8 @@ public class AuthService : IAuthService
             .Select(b => new BusinessUnitDto(b.Id, b.Code, b.Name))
             .ToListAsync(ct);
 
+        var enabledModules = await GetEnabledModulesAsync(user.CompanyId, ct);
+
         var userDto = new UserDto(
             user.Id,
             user.CompanyId,
@@ -245,7 +211,10 @@ public class AuthService : IAuthService
             user.PhoneNumber,
             roles,
             permissions,
-            accessibleBus);
+            accessibleBus,
+            user.MustChangePassword,
+            enabledModules,
+            user.TwoFactorEnabled);
 
         return Result<LoginResponse>.Success(new LoginResponse(
             newAccessToken,
@@ -311,6 +280,8 @@ public class AuthService : IAuthService
             .Select(b => new BusinessUnitDto(b.Id, b.Code, b.Name))
             .ToListAsync(ct);
 
+        var enabledModules = await GetEnabledModulesAsync(user.CompanyId, ct);
+
         var userDto = new UserDto(
             user.Id,
             user.CompanyId,
@@ -323,9 +294,34 @@ public class AuthService : IAuthService
             user.PhoneNumber,
             roles,
             permissions,
-            accessibleBus);
+            accessibleBus,
+            user.MustChangePassword,
+            enabledModules,
+            user.TwoFactorEnabled);
 
         return Result<UserDto>.Success(userDto);
+    }
+
+    private async Task<IReadOnlyList<string>> GetEnabledModulesAsync(Guid companyId, CancellationToken ct)
+    {
+        var configured = await _context.CompanyModules
+            .AsNoTracking()
+            .Where(m => m.CompanyId == companyId)
+            .ToListAsync(ct);
+
+        if (configured.Count == 0)
+        {
+            return InternalManagement.Domain.Common.TenantModules.Catalog
+                .Where(m => m.DefaultEnabled)
+                .Select(m => m.Code)
+                .ToList();
+        }
+
+        return configured
+            .Where(m => m.IsEnabled)
+            .Select(m => m.ModuleCode)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
     public async Task<Result> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken ct = default)
@@ -354,6 +350,7 @@ public class AuthService : IAuthService
         }
 
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
+        user.MustChangePassword = false;
         var activeTokens = await _context.UserRefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(ct);
@@ -449,9 +446,74 @@ public class AuthService : IAuthService
             CreatedAt = now
         };
 
+        if (user is not null && user.IsActive)
+        {
+            var rawResetToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
+            _context.PasswordResetTokens.Add(new PasswordResetToken
+            {
+                UserId = user.Id,
+                TokenHash = HashRefreshToken(rawResetToken),
+                ExpiresAt = now.AddMinutes(15),
+                CreatedAt = now,
+                RequestedByIp = ipAddress
+            });
+        }
+
         _context.AuditLogs.Add(auditLog);
         await _context.SaveChangesAsync(ct);
 
+        return Result.Success();
+    }
+
+    public async Task<Result> CompletePasswordResetAsync(CompletePasswordResetRequest request, string? ipAddress, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Token))
+            return Result.Failure("Mã đặt lại mật khẩu không được để trống.");
+
+        var passwordPolicyError = ValidateNewPassword(request.NewPassword);
+        if (passwordPolicyError is not null)
+            return Result.Failure(passwordPolicyError);
+
+        var tokenHash = HashRefreshToken(request.Token.Trim());
+        var resetToken = await _context.PasswordResetTokens
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+
+        if (resetToken is null || resetToken.IsUsed || resetToken.IsExpired || !resetToken.User.IsActive)
+            return Result.Failure("Liên kết hoặc mã đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.");
+
+        var now = DateTime.UtcNow;
+        var user = resetToken.User;
+        user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
+        user.MustChangePassword = false;
+        user.FailedLoginCount = 0;
+        user.LastFailedLoginAt = null;
+        user.LockoutEndAt = null;
+        resetToken.UsedAt = now;
+
+        var activeTokens = await _context.UserRefreshTokens
+            .Where(t => t.UserId == user.Id && t.RevokedAt == null)
+            .ToListAsync(ct);
+        foreach (var token in activeTokens)
+        {
+            token.RevokedAt = now;
+            token.RevokedByIp = ipAddress ?? "PASSWORD_RESET";
+            token.ReplacedByTokenHash = "PASSWORD_RESET";
+        }
+
+        _context.AuditLogs.Add(new AuditLog
+        {
+            CompanyId = user.CompanyId,
+            BusinessUnitId = user.DefaultBusinessUnitId,
+            UserId = user.Id,
+            Action = "PasswordResetCompleted",
+            EntityName = "User",
+            EntityId = user.Id.ToString(),
+            IpAddress = ipAddress,
+            CreatedAt = now
+        });
+
+        await _context.SaveChangesAsync(ct);
         return Result.Success();
     }
 }

@@ -34,6 +34,7 @@ public partial class MainWindow
     private System.Windows.Controls.TextBox CscaSearchBox => ViewCoursesContainer.CscaSearchBox;
     private System.Windows.Controls.TextBlock CscaSearchPlaceholder => ViewCoursesContainer.CscaSearchPlaceholder;
     private System.Windows.Controls.ComboBox CscaCourseFilterComboBox => ViewCoursesContainer.CscaCourseFilterComboBox;
+    private System.Windows.Controls.ComboBox CscaBatchFilterComboBox => ViewCoursesContainer.CscaBatchFilterComboBox;
     private System.Windows.Controls.ComboBox CscaClassTypeFilterComboBox => ViewCoursesContainer.CscaClassTypeFilterComboBox;
     private System.Windows.Controls.RadioButton CscaTabLiveButton => ViewCoursesContainer.CscaTabLiveButton;
     private System.Windows.Controls.RadioButton CscaTabTrialButton => ViewCoursesContainer.CscaTabTrialButton;
@@ -43,6 +44,18 @@ public partial class MainWindow
     private System.Windows.Controls.TextBlock CscaTrialCountText => ViewCoursesContainer.CscaTrialCountText;
     private System.Windows.Controls.TextBlock CscaRecordCountText => ViewCoursesContainer.CscaRecordCountText;
     private System.Windows.Controls.TextBlock CscaAllCountText => ViewCoursesContainer.CscaAllCountText;
+    private System.Windows.Controls.RadioButton CscaSubjectTabAllButton => ViewCoursesContainer.CscaSubjectTabAllButton;
+    private System.Windows.Controls.RadioButton CscaSubjectTabMathButton => ViewCoursesContainer.CscaSubjectTabMathButton;
+    private System.Windows.Controls.RadioButton CscaSubjectTabPhysicsButton => ViewCoursesContainer.CscaSubjectTabPhysicsButton;
+    private System.Windows.Controls.RadioButton CscaSubjectTabChemistryButton => ViewCoursesContainer.CscaSubjectTabChemistryButton;
+    private System.Windows.Controls.RadioButton CscaSubjectTabChineseSciButton => ViewCoursesContainer.CscaSubjectTabChineseSciButton;
+    private System.Windows.Controls.RadioButton CscaSubjectTabChineseSocButton => ViewCoursesContainer.CscaSubjectTabChineseSocButton;
+    private System.Windows.Controls.TextBlock CscaSubjectAllCountText => ViewCoursesContainer.CscaSubjectAllCountText;
+    private System.Windows.Controls.TextBlock CscaSubjectMathCountText => ViewCoursesContainer.CscaSubjectMathCountText;
+    private System.Windows.Controls.TextBlock CscaSubjectPhysicsCountText => ViewCoursesContainer.CscaSubjectPhysicsCountText;
+    private System.Windows.Controls.TextBlock CscaSubjectChemistryCountText => ViewCoursesContainer.CscaSubjectChemistryCountText;
+    private System.Windows.Controls.TextBlock CscaSubjectChineseSciCountText => ViewCoursesContainer.CscaSubjectChineseSciCountText;
+    private System.Windows.Controls.TextBlock CscaSubjectChineseSocCountText => ViewCoursesContainer.CscaSubjectChineseSocCountText;
     private System.Windows.Controls.ComboBox CscaFinanceCourseFilterComboBox => ViewCoursesContainer.CscaFinanceCourseFilterComboBox;
     private System.Windows.Controls.DataGrid CscaClassesDataGrid => ViewCoursesContainer.CscaClassesDataGrid;
     private System.Windows.Controls.DataGrid CscaFinanceDataGrid => ViewCoursesContainer.CscaFinanceDataGrid;

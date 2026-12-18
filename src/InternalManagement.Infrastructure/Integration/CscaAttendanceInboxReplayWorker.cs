@@ -17,15 +17,19 @@ public sealed class CscaAttendanceInboxReplayWorker : BackgroundService
     private readonly ILogger<CscaAttendanceInboxReplayWorker> _logger;
 
     public CscaAttendanceInboxReplayWorker(IServiceScopeFactory scopeFactory,
-        IConfiguration configuration, ILogger<CscaAttendanceInboxReplayWorker> logger)
+        IConfiguration configuration, ILogger<CscaAttendanceInboxReplayWorker> logger, WorkerActivity activity)
     {
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
+        _activity = activity;
     }
+
+    private readonly WorkerActivity _activity;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await _activity.WaitForTurnAsync(TimeSpan.Zero, stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
         {
             var section = _configuration.GetSection("Integrations:CscaCourseLms:AttendanceInboxReplay");
@@ -37,6 +41,7 @@ public sealed class CscaAttendanceInboxReplayWorker : BackgroundService
                     var processor = scope.ServiceProvider.GetRequiredService<IWebhookProcessor>();
                     var batchSize = Math.Clamp(section.GetValue<int?>("BatchSize") ?? 10, 1, 100);
                     var projected = await processor.ReplayPendingCscaLmsAsync(batchSize, stoppingToken);
+                    if (projected >= batchSize) _activity.Signal();
                     if (projected > 0)
                         _logger.LogInformation("Replayed {Count} pending CSCA LMS projection events.", projected);
                 }
@@ -51,7 +56,7 @@ public sealed class CscaAttendanceInboxReplayWorker : BackgroundService
             }
 
             var interval = Math.Clamp(section.GetValue<int?>("PollIntervalSeconds") ?? 30, 5, 300);
-            try { await Task.Delay(TimeSpan.FromSeconds(interval), stoppingToken); }
+            try { await _activity.WaitForTurnAsync(TimeSpan.FromSeconds(interval), stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
         }
     }

@@ -30,10 +30,10 @@ public sealed partial class ApiClient
         return envelope?.Data;
     }
 
-    public async Task<PaginatedData<DeadLetterItem>?> GetDeadLettersAsync(bool? resolved = false, CancellationToken ct = default)
+    public async Task<PaginatedData<DeadLetterItem>?> GetDeadLettersAsync(bool? resolved = false, int pageIndex = 1, CancellationToken ct = default)
     {
         var resolvedQuery = resolved.HasValue ? $"&resolved={resolved.Value.ToString().ToLowerInvariant()}" : string.Empty;
-        using var response = await SendWithRefreshAsync(() => _httpClient.GetAsync($"api/v1/system/sync/dead-letters?pageSize=50{resolvedQuery}", ct), ct);
+        using var response = await SendWithRefreshAsync(() => _httpClient.GetAsync($"api/v1/system/sync/dead-letters?pageSize=50&pageIndex={pageIndex}{resolvedQuery}", ct), ct);
         if (!response.IsSuccessStatusCode) return null;
 
         var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<PaginatedData<DeadLetterItem>>>(_jsonOptions, ct);

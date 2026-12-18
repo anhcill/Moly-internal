@@ -25,7 +25,7 @@ public sealed class DashboardViewModel : ObservableViewModel
     private string _attendanceSummary = "Đang tổng hợp chấm công";
     private IReadOnlyList<DashboardKpiItem> _kpis = [];
     private IReadOnlyList<DashboardFinanceBarItem> _financeBars = [];
-    private IReadOnlyList<DashboardOperationItem> _operationBars = [];
+    private IReadOnlyList<DashboardRank> _ranks = [];
     private IReadOnlyList<DashboardAlertItem> _alerts = [];
 
     public DashboardViewModel(ApiClient apiClient) => _apiClient = apiClient;
@@ -45,11 +45,43 @@ public sealed class DashboardViewModel : ObservableViewModel
     public string AttendanceSummary { get => _attendanceSummary; private set => Set(ref _attendanceSummary, value); }
     public IReadOnlyList<DashboardKpiItem> Kpis { get => _kpis; private set => Set(ref _kpis, value); }
     public IReadOnlyList<DashboardFinanceBarItem> FinanceBars { get => _financeBars; private set => Set(ref _financeBars, value); }
-    public IReadOnlyList<DashboardOperationItem> OperationBars { get => _operationBars; private set => Set(ref _operationBars, value); }
+    public IReadOnlyList<DashboardRank> Ranks { get => _ranks; private set => Set(ref _ranks, value); }
+    public string RankTitle { get; private set; } = "";
+    public IReadOnlyList<DashboardSlice> Slices { get; private set; } = [];
+    public string MixTitle { get; private set; } = "";
+    public string MixTotal { get; private set; } = "";
+    public string MixUnit { get; private set; } = "";
+    public System.Windows.Media.PointCollection NetLine { get; private set; } = new();
+    public double ZeroY { get; private set; }
+    public string NetCaption { get; private set; } = "";
+    public string TrendSummary { get; private set; } = "";
+    public string CashSummary { get; private set; } = "";
+    public string SyncSummary { get; private set; } = "";
+    public string ActivitySummary { get; private set; } = "";
+    public IReadOnlyList<DashboardMonth> Months { get; private set; } = [];
+    public ApiClient.PaginatedData<ApiClient.DeadLetterItem>? Queue { get; private set; }
+    public Task<ApiClient.PaginatedData<ApiClient.DeadLetterItem>?> LoadQueuePageAsync(int page, CancellationToken ct)
+        => _apiClient.GetDeadLettersAsync(false, page, ct);
+    private int _selectedYear = DateTime.Today.Year;
+    private string _cashFlowSubtitle = $"Toàn công ty · Đủ 12 tháng năm {DateTime.Today.Year}";
+    private int _generation;
     public IReadOnlyList<DashboardAlertItem> Alerts { get => _alerts; private set => Set(ref _alerts, value); }
+    public int SelectedYear
+    {
+        get => _selectedYear;
+        set
+        {
+            var clamped = Math.Clamp(value, 2020, DateTime.Today.Year + 2);
+            if (_selectedYear == clamped) return;
+            Set(ref _selectedYear, clamped);
+            CashFlowSubtitle = $"Toàn công ty · Đủ 12 tháng năm {_selectedYear} (tự chuyển năm mới)";
+        }
+    }
+    public string CashFlowSubtitle { get => _cashFlowSubtitle; private set => Set(ref _cashFlowSubtitle, value); }
 
     public async Task RefreshAsync(string scope = CompanyScope, CancellationToken ct = default)
     {
+        var generation = ++_generation;
         Scope = NormalizeScope(scope);
         ApplyScopeCopy();
         UpdatedAt = "Đang cập nhật báo cáo...";
@@ -60,13 +92,20 @@ public sealed class DashboardViewModel : ObservableViewModel
             FashionScope => "FASHION",
             _ => null
         };
-        var yearStart = new DateTime(DateTime.Today.Year, 1, 1);
-        var tomorrow = DateTime.Today.AddDays(1);
+        // Tự động chuyển sang năm mới khi bước qua ngày 01/01 năm kế tiếp nếu đang ở năm trước đó chưa chọn thủ công
+        if (_selectedYear < 2020) _selectedYear = DateTime.Today.Year;
+        CashFlowSubtitle = $"Toàn công ty · Đủ 12 tháng năm {_selectedYear} (tự chuyển năm mới)";
+
+        var yearStart = new DateTime(_selectedYear, 1, 1);
+        var yearEndExclusive = _selectedYear == DateTime.Today.Year
+            ? DateTime.Today.AddDays(1)
+            : new DateTime(_selectedYear + 1, 1, 1);
         var monthStart = new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1);
         var monthEnd = DateOnly.FromDateTime(DateTime.Today);
 
         var healthTask = _apiClient.CheckHealthAsync(ct);
-        var financeTask = SafeAsync(() => _apiClient.GetCompanyFinancialOverviewAsync(yearStart, tomorrow, ct));
+        var financeTask = SafeAsync(() => _apiClient.GetCompanyFinancialOverviewAsync(yearStart, yearEndExclusive, ct));
+        var trendTask = SafeAsync(() => _apiClient.GetFinanceWorkspaceAsync(yearStart, 12, ct: ct));
         var syncRunsTask = SafeAsync(() => _apiClient.GetSyncRunsAsync(ct));
         var deadLettersTask = SafeAsync(() => _apiClient.GetDeadLettersAsync(resolved: false, ct: ct));
         var employeesTask = SafeAsync(() => _apiClient.GetEmployeesAsync(businessSegment: businessSegment, ct: ct));
@@ -83,9 +122,11 @@ public sealed class DashboardViewModel : ObservableViewModel
         var ordersTask = includeFashion ? SafeAsync(() => _apiClient.GetSalesOrdersAsync(ct: ct)) : NullTask<ApiClient.PaginatedData<ApiClient.SalesOrderSummaryItem>>();
 
         await Task.WhenAll(
-            healthTask, financeTask, syncRunsTask, deadLettersTask, employeesTask, attendanceTask,
+            healthTask, financeTask, trendTask, syncRunsTask, deadLettersTask, employeesTask, attendanceTask,
             coursesTask, questionsTask, customersTask, classesTask, productsTask, variantsTask, ordersTask);
 
+        ct.ThrowIfCancellationRequested();
+        if (generation != _generation) return;
         var finance = await financeTask;
         var syncRuns = await syncRunsTask;
         var deadLetters = await deadLettersTask;
@@ -94,85 +135,163 @@ public sealed class DashboardViewModel : ObservableViewModel
         var courses = await coursesTask;
         var questions = await questionsTask;
         var customers = await customersTask;
-        var classes = await classesTask ?? [];
+        var classData = await classesTask;
+        var classes = classData ?? [];
         var products = await productsTask;
-        var variants = await variantsTask ?? [];
+        var variantData = await variantsTask;
+        var variants = variantData ?? [];
         var orders = await ordersTask;
 
-        CoursesCount = (courses?.TotalCount ?? 0).ToString(CultureInfo.InvariantCulture);
-        QuestionsCount = (questions?.TotalCount ?? 0).ToString(CultureInfo.InvariantCulture);
-        CustomersCount = (customers?.TotalCount ?? 0).ToString(CultureInfo.InvariantCulture);
+        CoursesCount = courses?.TotalCount.ToString(CultureInfo.InvariantCulture) ?? "—";
+        QuestionsCount = questions?.TotalCount.ToString(CultureInfo.InvariantCulture) ?? "—";
+        CustomersCount = customers?.TotalCount.ToString(CultureInfo.InvariantCulture) ?? "—";
         IsApiHealthy = (await healthTask).IsHealthy;
-        SyncHealthSummary = syncRuns?.Items.Count > 0 ? syncRuns.Items[0].StatusLabel : "Chưa có lần chạy";
-        DeadLetterSummary = $"Dead-Letters: {deadLetters?.TotalCount ?? 0:N0} bản ghi chờ xử lý";
-
-        var selectedFinance = ResolveFinanceScope(finance, Scope);
-        var activeEmployees = employees?.Items.Count(x => x.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase)) ?? 0;
-        var totalEmployees = employees?.TotalCount ?? 0;
-        var studentCount = classes.Sum(x => x.StudentCount);
-        var educationDebt = classes.Sum(x => x.DebtAmount);
-        var productCount = products?.TotalCount ?? 0;
-        var orderCount = orders?.TotalCount ?? 0;
-        var stockUnits = variants.Sum(x => Math.Max(0, x.OnHandQuantity));
-        var attendanceRate = attendance is { TotalRecords: > 0 }
-            ? (decimal)attendance.PresentCount / attendance.TotalRecords * 100m
-            : 0m;
-
-        PeopleSummary = $"{activeEmployees:N0}/{totalEmployees:N0} nhân sự đang làm việc";
-        AttendanceSummary = attendance is null
-            ? "Chưa có dữ liệu chấm công tháng này"
-            : $"{attendance.PresentCount:N0} đúng giờ · {attendance.LateCount:N0} đi muộn · {attendanceRate:N0}% hiện diện";
-        FinanceNote = $"Từ 01/01/{DateTime.Today.Year} đến {DateTime.Today:dd/MM/yyyy} · {selectedFinance?.ProfitDataStatusName ?? "Chưa có trạng thái dữ liệu"}";
-
-        Kpis = BuildKpis(selectedFinance, activeEmployees, totalEmployees, classes.Count, studentCount,
-            educationDebt, productCount, variants.Count, stockUnits, orderCount, attendanceRate, deadLetters?.TotalCount ?? 0);
-        FinanceBars = BuildFinanceBars(finance, Scope);
-        OperationBars = BuildOperationBars(Scope, courses?.TotalCount ?? 0, questions?.TotalCount ?? 0,
-            classes.Count, studentCount, productCount, variants.Count, stockUnits, orderCount);
-        Alerts = BuildAlerts(finance, attendance, educationDebt, variants, deadLetters?.TotalCount ?? 0, IsApiHealthy);
-        UpdatedAt = $"Cập nhật lúc {DateTime.Now:HH:mm · dd/MM/yyyy}";
-    }
-
-    private IReadOnlyList<DashboardKpiItem> BuildKpis(
-        ApiClient.FinancialAreaSummaryItem? finance, int activeEmployees, int totalEmployees,
-        int classCount, int studentCount, decimal educationDebt, int productCount, int variantCount,
-        int stockUnits, int orderCount, decimal attendanceRate, int deadLetters)
-    {
-        var dark = ThemeService.Instance.IsDark;
-        string Bg(string lightHex, string darkHex) => dark ? darkHex : lightHex;
-        string Fg(string lightHex, string darkHex) => dark ? darkHex : lightHex;
-
-        var income = finance?.TotalIncome ?? 0m;
-        var profit = finance?.OperatingProfit ?? 0m;
-        var margin = income == 0 ? 0 : profit / income * 100m;
-        var common = new List<DashboardKpiItem>
+        Queue = deadLetters;
+        var runs = syncRuns?.Items ?? [];
+        SyncHealthSummary = syncRuns is null ? "Chưa có dữ liệu" : (runs.Count > 0 ? runs[0].StatusLabel : "Chưa có lần chạy");
+        SyncSummary = runs.Count == 0 ? SyncHealthSummary :
+            $"{runs.Count} lần gần nhất · {runs.Sum(x => (long)x.RecordsWritten):N0} đã ghi · {runs.Sum(x => (long)x.RecordsFailed):N0} lỗi";
+        DeadLetterSummary = deadLetters is null ? "Chưa tải được hàng đợi" : $"{deadLetters.TotalCount:N0} bản ghi chờ xử lý";
+        var selected = ResolveFinanceScope(finance, Scope);
+        var active = employees?.Items.Count(x => string.Equals(x.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase));
+        if (employees is not null && employees.TotalCount > employees.Items.Count)
         {
-            new("DOANH THU TỪ ĐẦU NĂM", CompactMoney(income), "Thực thu đã ghi nhận", "\uE8C7", Fg("#0F766E", "#2DD4BF"), Bg("#ECFDF5", "#064E3B")),
-            new("LỢI NHUẬN HOẠT ĐỘNG", CompactMoney(profit), $"Biên lợi nhuận {margin:N1}%", "\uE9D2", profit >= 0 ? Fg("#2563EB", "#60A5FA") : Fg("#DC2626", "#F87171"), profit >= 0 ? Bg("#EFF6FF", "#1E3A8A") : Bg("#FEF2F2", "#7F1D1D")),
-            new("NHÂN SỰ ĐANG LÀM VIỆC", activeEmployees.ToString("N0"), $"Trên tổng {totalEmployees:N0} hồ sơ", "\uE716", Fg("#7C3AED", "#C084FC"), Bg("#F5F3FF", "#3B0764"))
+            active = (await SafeAsync(() => _apiClient.GetEmployeesAsync(status: "ACTIVE", businessSegment: businessSegment, ct: ct, pageSize: 1)))?.TotalCount;
+            if (generation != _generation) return;
+        }
+        var students = classes.Sum(x => x.StudentCount);
+        var debt = classes.Sum(x => x.DebtAmount);
+        var stock = variants.Sum(x => Math.Max(0, x.OnHandQuantity));
+        PeopleSummary = active is null ? "Chưa có dữ liệu nhân sự" : $"{active:N0}/{employees?.TotalCount:N0} đang làm việc";
+        AttendanceSummary = attendance is not { TotalRecords: > 0 } ? "Chưa có dữ liệu chấm công tháng này"
+            : $"{attendance.PresentCount:N0} đúng giờ · {attendance.LateCount:N0} muộn · {attendance.AbsentCount:N0} vắng";
+        FinanceNote = $"01/01 – {DateTime.Today:dd/MM/yyyy} · {selected?.ProfitDataStatusName ?? "Chưa có dữ liệu"}";
+        CashSummary = selected is null ? "Chưa có dữ liệu dòng tiền" :
+            $"Chi {CompactMoney(selected.TotalExpense)}   ·   Dòng tiền ròng {CompactMoney(selected.NetCashFlow)}   ·   {selected.CashTransactionCount:N0} giao dịch";
+        ActivitySummary = Scope == FashionScope
+            ? variantData is null ? "Chưa tải được tồn kho" : $"{variants.Count:N0} SKU đang bán · {stock:N0} đơn vị trong kho"
+            : $"{CoursesCount} khóa học · {CustomersCount} khách hàng · {QuestionsCount} câu hỏi";
+        RankTitle = Scope == FashionScope ? "Tồn kho theo SKU" : "Sĩ số lớp CSCA";
+        var top = (Scope == FashionScope
+            ? variants.Select(x => (Label: x.Sku, Count: x.OnHandQuantity))
+            : classes.Select(x => (Label: x.Name, Count: x.StudentCount)))
+            .OrderByDescending(x => x.Count).Take(5).ToArray();
+        var peak = Math.Max(1, top.FirstOrDefault().Count);
+        Ranks = top.Select(x => new DashboardRank(x.Label, x.Count, Math.Max(0, x.Count) * 100d / peak)).ToArray();
+        var inventory = Scope == FashionScope;
+        MixTitle = inventory ? "Cơ cấu tồn kho" : "Cơ cấu học viên theo khóa";
+        MixUnit = inventory ? "đơn vị" : "lượt học";
+        var mix = inventory
+            ? variants.GroupBy(x => x.ProductName).Select(g => (g.Key, g.Sum(x => Math.Max(0, x.OnHandQuantity))))
+            : classes.GroupBy(x => x.CourseTitle).Select(g => (g.Key, g.Sum(x => Math.Max(0, x.StudentCount))));
+        Slices = BuildSlices(mix);
+        MixTotal = (inventory ? variantData == null : classData == null)
+            ? "—"
+            : Slices.Sum(x => x.Count).ToString("N0", CultureInfo.CurrentCulture);
+        var apiMonths = (await trendTask)?.Months ?? [];
+        var monthTotals = new Dictionary<int, (decimal Inflow, decimal Outflow)>();
+        foreach (var row in apiMonths)
+        {
+            // Normalize UTC timestamps (e.g. 2025-12-31T17:00:00Z -> 2026-01-01 VN) to avoid duplicate month buckets
+            var localMonth = row.Month.Kind == DateTimeKind.Utc ? row.Month.AddHours(7) : row.Month;
+            if (localMonth.Year != _selectedYear) continue;
+            if (string.Equals(row.Kind, "Forecast", StringComparison.OrdinalIgnoreCase)) continue;
+
+            var current = monthTotals.GetValueOrDefault(localMonth.Month);
+            monthTotals[localMonth.Month] = (
+                current.Inflow + Math.Max(0m, row.ActualInflow),
+                current.Outflow + Math.Max(0m, row.ActualOutflow));
+        }
+
+        var fullYear = Enumerable.Range(1, 12)
+            .Select(m =>
+            {
+                var totals = monthTotals.GetValueOrDefault(m);
+                return (MonthNumber: m, Inflow: totals.Inflow, Outflow: totals.Outflow);
+            })
+            .ToArray();
+
+        var max = Math.Max(1m, fullYear.Select(x => Math.Max(x.Inflow, x.Outflow)).DefaultIfEmpty().Max());
+        var totalYearInflow = fullYear.Sum(x => x.Inflow);
+        var totalYearOutflow = fullYear.Sum(x => x.Outflow);
+        var focusMonth = _selectedYear == DateTime.Today.Year ? DateTime.Today.Month : 12;
+        var focusRow = fullYear[focusMonth - 1];
+
+        TrendSummary = $"Năm {_selectedYear} · Tổng Thu {CompactMoney(totalYearInflow)} · Tổng Chi {CompactMoney(totalYearOutflow)}  |  T{focusMonth}/{_selectedYear}: Thu {CompactMoney(focusRow.Inflow)} · Chi {CompactMoney(focusRow.Outflow)}";
+        Months = fullYear.Select(x => new DashboardMonth(
+            $"T{x.MonthNumber}",
+            (double)(x.Inflow / max * 105m),
+            (double)(x.Outflow / max * 105m),
+            $"Tháng {x.MonthNumber:00}/{_selectedYear} · Thu {x.Inflow:N0} đ · Chi {x.Outflow:N0} đ · Ròng {x.Inflow - x.Outflow:N0} đ")).ToArray();
+
+        var net = fullYear.Select(x => x.Inflow - x.Outflow).ToArray();
+        var low = net.Prepend(0m).Min();
+        var high = net.Prepend(0m).Max();
+        var span = Math.Max(1m, high - low);
+        double Y(decimal n) => 8 + (double)((high - n) / span * 80);
+        ZeroY = Y(0);
+        NetLine = new System.Windows.Media.PointCollection(net.Select((n, i) =>
+            new System.Windows.Point(300d * (i + 0.5) / net.Length, Y(n))));
+        NetLine.Freeze();
+        NetCaption = $"Ròng cả năm {_selectedYear}  ·  {CompactMoney(totalYearInflow - totalYearOutflow)}";
+        foreach (var property in new[] { nameof(Slices), nameof(MixTitle), nameof(MixTotal), nameof(MixUnit),
+            nameof(NetLine), nameof(ZeroY), nameof(NetCaption), nameof(Months), nameof(TrendSummary), nameof(RankTitle), nameof(ActivitySummary), nameof(CashSummary), nameof(SyncSummary) })
+            OnPropertyChanged(property);
+
+        var kpis = new List<DashboardKpiItem>
+        {
+            new("Thực thu từ đầu năm", Money(selected?.TotalIncome), selected is null ? "Chưa có dữ liệu" : $"{selected.CashTransactionCount:N0} giao dịch", "Finance", "#14B8A6"),
+            new("Lợi nhuận hoạt động", Money(selected?.OperatingProfit), selected is { TotalIncome: > 0 } ?
+                $"Biên lợi nhuận {selected.OperatingProfit / selected.TotalIncome:P1}" : "Chưa có tỷ suất", "Finance", "#619CF9"),
+            new("Nhân sự đang làm việc", Count(active), employees is null ? "Chưa có dữ liệu" : $"Tổng {employees.TotalCount:N0} hồ sơ", "People", "#A78BFA")
         };
-
+        if (includeEducation)
+            kpis.Add(new("Lớp CSCA", Count(classData?.Count), classData is null ? "Chưa có dữ liệu" : $"{students:N0} lượt học viên", "Classes", "#38BDF8"));
         if (Scope == EducationScope)
+            kpis.Add(new("Công nợ học phí", Money(classData is null ? null : debt), "Tài chính lớp học", "Debt", "#F59E0B"));
+        if (includeFashion)
+            kpis.Add(new("Sản phẩm", Count(products?.TotalCount), variantData is null ? "Chưa có tồn kho" : $"{stock:N0} đơn vị tồn kho", "Products", "#EC4899"));
+        if (Scope == FashionScope)
+            kpis.Add(new("Đơn hàng", Count(orders?.TotalCount), "Tất cả trạng thái", "Orders", "#F59E0B"));
+        kpis.Add(new("Lỗi đồng bộ toàn công ty", Count(deadLetters?.TotalCount), deadLetters is null ? "Chưa tải được" : "Xem hàng đợi",
+            "Queue", deadLetters?.TotalCount > 0 ? "#F87171" : "#14B8A6"));
+        Kpis = kpis;
+        FinanceBars = BuildFinanceBars(finance, Scope);
+        Alerts = BuildAlerts(finance, attendance, debt, variants, deadLetters?.TotalCount, IsApiHealthy);
+        if (deadLetters?.Items.Count > 0)
         {
-            common.Add(new("LỚP & HỌC VIÊN", $"{classCount:N0} · {studentCount:N0}", "Lớp đang quản lý · học viên", "\uE7BE", Fg("#0284C7", "#38BDF8"), Bg("#F0F9FF", "#0C4A6E")));
-            common.Add(new("CÔNG NỢ HỌC PHÍ", CompactMoney(educationDebt), educationDebt > 0 ? "Cần theo dõi thu học phí" : "Không có công nợ", "\uE8C7", Fg("#D97706", "#FBBF24"), Bg("#FFFBEB", "#451A03")));
+            var issue = deadLetters.Items.GroupBy(x => SyncIssue.Describe(x).Title).OrderByDescending(g => g.Count()).First();
+            var sample = deadLetters.TotalCount > deadLetters.Items.Count ? " trên trang đầu" : "";
+            Alerts = Alerts.Select(x => x.Target == "Queue" ? x with
+                { Detail = $"{issue.Key} ({issue.Count()}{sample}) · Xem {deadLetters.TotalCount} bản ghi và hướng dẫn" } : x).ToArray();
         }
-        else if (Scope == FashionScope)
-        {
-            common.Add(new("SẢN PHẨM & SKU", $"{productCount:N0} · {variantCount:N0}", "Danh mục sản phẩm · biến thể", "\uE719", Fg("#BE185D", "#F472B6"), Bg("#FDF2F8", "#500724")));
-            common.Add(new("TỒN KHO & ĐƠN HÀNG", $"{stockUnits:N0} · {orderCount:N0}", "Sản phẩm tồn · tổng đơn", "\uE7B8", Fg("#C2410C", "#FB923C"), Bg("#FFF7ED", "#431407")));
-        }
-        else
-        {
-            common.Add(new("QUY MÔ GIÁO DỤC", $"{classCount:N0} lớp", $"{studentCount:N0} học viên đang quản lý", "\uE7BE", Fg("#0284C7", "#38BDF8"), Bg("#F0F9FF", "#0C4A6E")));
-            common.Add(new("QUY MÔ THỜI TRANG", $"{productCount:N0} sản phẩm", $"{orderCount:N0} đơn · {stockUnits:N0} tồn kho", "\uE719", Fg("#BE185D", "#F472B6"), Bg("#FDF2F8", "#500724")));
-        }
-
-        common.Add(new("SỨC KHỎE VẬN HÀNH", IsApiHealthy ? "Ổn định" : "Gián đoạn", deadLetters > 0 ? $"{deadLetters:N0} lỗi đồng bộ cần xử lý" : $"Chấm công hiện diện {attendanceRate:N0}%", "\uE9D9", IsApiHealthy && deadLetters == 0 ? Fg("#059669", "#34D399") : Fg("#DC2626", "#F87171"), IsApiHealthy && deadLetters == 0 ? Bg("#ECFDF5", "#064E3B") : Bg("#FEF2F2", "#7F1D1D")));
-        return common;
+        UpdatedAt = $"Cập nhật {DateTime.Now:HH:mm · dd/MM/yyyy}";
     }
 
-    private static IReadOnlyList<DashboardFinanceBarItem> BuildFinanceBars(ApiClient.CompanyFinancialOverviewItem? finance, string scope)
+    private static DashboardSlice[] BuildSlices(IEnumerable<(string Label, int Count)> values)
+    {
+        var ordered = values.Where(x => x.Count > 0).OrderByDescending(x => x.Count).ToList();
+        if (ordered.Count > 4)
+            ordered = ordered.Take(3).Append(("Khác", ordered.Skip(3).Sum(x => x.Count))).ToList();
+        var total = ordered.Sum(x => x.Count);
+        var colors = new[] { "#818CF8", "#14B8A6", "#F59E0B", "#EC4899" };
+        var start = 0d;
+        return ordered.Select((item, i) =>
+        {
+            double fraction = (double)item.Count / total;
+            var arc = new System.Windows.Media.DoubleCollection { fraction * Math.PI * (124 - 14) / 14, 100 };
+            arc.Freeze();
+            var slice = new DashboardSlice(string.IsNullOrWhiteSpace(item.Label) ? "Chưa phân loại" : item.Label,
+                item.Count, $"{item.Count:N0}  ·  {fraction:P1}", colors[i], arc, start * 360 - 90);
+            start += fraction;
+            return slice;
+        }).ToArray();
+    }
+
+    private static string Money(decimal? value) => value.HasValue ? CompactMoney(value.Value) : "—";
+    private static string Count(int? value) => value?.ToString("N0", CultureInfo.CurrentCulture) ?? "—";
+
+    private static DashboardFinanceBarItem[] BuildFinanceBars(ApiClient.CompanyFinancialOverviewItem? finance, string scope)
     {
         var areas = finance?.Areas ?? [];
         var max = areas.SelectMany(x => new[] { x.TotalIncome, x.TotalExpense }).DefaultIfEmpty(1m).Max();
@@ -182,65 +301,32 @@ public sealed class DashboardViewModel : ObservableViewModel
             CompactMoney(area.TotalIncome),
             CompactMoney(area.TotalExpense),
             CompactMoney(area.OperatingProfit),
-            34 + (double)(area.TotalIncome / max * 210m),
-            34 + (double)(area.TotalExpense / max * 210m),
+            (double)(Math.Max(0m, area.TotalIncome) / max * 100m),
+            (double)(Math.Max(0m, area.TotalExpense) / max * 100m),
             scope == CompanyScope || area.AreaCode.Equals(scope == EducationScope ? "TECHNOLOGY_EDUCATION" : "FASHION", StringComparison.OrdinalIgnoreCase)))
             .ToArray();
     }
 
-    private static IReadOnlyList<DashboardOperationItem> BuildOperationBars(
-        string scope, int courses, int questions, int classes, int students,
-        int products, int variants, int stockUnits, int orders)
-    {
-        var values = scope switch
-        {
-            EducationScope => new[]
-            {
-                new OperationValue("Khóa học", courses, "khóa"),
-                new OperationValue("Lớp CSCA", classes, "lớp"),
-                new OperationValue("Học viên", students, "người"),
-                new OperationValue("Ngân hàng câu hỏi", questions, "câu")
-            },
-            FashionScope => new[]
-            {
-                new OperationValue("Sản phẩm", products, "sản phẩm"),
-                new OperationValue("SKU đang bán", variants, "SKU"),
-                new OperationValue("Tồn kho", stockUnits, "đơn vị"),
-                new OperationValue("Đơn hàng", orders, "đơn")
-            },
-            _ => new[]
-            {
-                new OperationValue("Lớp CSCA", classes, "lớp"),
-                new OperationValue("Học viên", students, "người"),
-                new OperationValue("Sản phẩm thời trang", products, "sản phẩm"),
-                new OperationValue("Đơn hàng", orders, "đơn")
-            }
-        };
-        var max = Math.Max(1, values.Max(x => x.Value));
-        var colors = new[] { "#0EA5E9", "#14B8A6", "#F59E0B", "#EC4899" };
-        return values.Select((item, index) => new DashboardOperationItem(
-            item.Label, $"{item.Value:N0} {item.Unit}", 28 + item.Value / (double)max * 190, colors[index])).ToArray();
-    }
-
-    private static IReadOnlyList<DashboardAlertItem> BuildAlerts(
+    private static List<DashboardAlertItem> BuildAlerts(
         ApiClient.CompanyFinancialOverviewItem? finance, ApiClient.AttendanceSummaryItem? attendance,
-        decimal educationDebt, IReadOnlyList<ApiClient.FashionVariantItem> variants, int deadLetters, bool apiHealthy)
+        decimal educationDebt, IReadOnlyList<ApiClient.FashionVariantItem> variants, int? deadLetters, bool apiHealthy)
     {
         var dark = ThemeService.Instance.IsDark;
         string Bg(string lightHex, string darkHex) => dark ? darkHex : lightHex;
         string Fg(string lightHex, string darkHex) => dark ? darkHex : lightHex;
 
         var alerts = new List<DashboardAlertItem>();
-        if (!apiHealthy) alerts.Add(new("API nội bộ đang gián đoạn", "Một số chỉ số có thể chưa cập nhật.", Fg("#DC2626", "#FCA5A5"), Bg("#FEF2F2", "#450A0A"), "\uEA39"));
-        if (deadLetters > 0) alerts.Add(new("Đồng bộ cần xử lý", $"{deadLetters:N0} bản ghi đang nằm trong Dead-Letter Queue.", Fg("#DC2626", "#FCA5A5"), Bg("#FEF2F2", "#450A0A"), "\uE7BA"));
-        if (finance?.HasUnclassifiedTransactions == true) alerts.Add(new("Giao dịch chưa phân loại", "Có dòng tiền chưa được gắn đúng mảng hoạt động.", Fg("#D97706", "#FCD34D"), Bg("#FFFBEB", "#451A03"), "\uE9CE"));
-        if (educationDebt > 0) alerts.Add(new("Công nợ học phí", $"Còn {CompactMoney(educationDebt)} cần theo dõi thu.", Fg("#D97706", "#FCD34D"), Bg("#FFFBEB", "#451A03"), "\uE8C7"));
+        if (!apiHealthy) alerts.Add(new("API nội bộ đang gián đoạn", "Một số chỉ số có thể chưa cập nhật.", Fg("#DC2626", "#FCA5A5"), Bg("#FEF2F2", "#450A0A"), "Refresh"));
+        if (deadLetters is null) alerts.Add(new("Chưa tải được hàng đợi", "Kiểm tra kết nối hoặc quyền xem bản ghi lỗi.", Fg("#B45309", "#FCD34D"), Bg("#FFFBEB", "#451A03"), "Refresh"));
+        if (deadLetters > 0) alerts.Add(new("Lỗi đồng bộ toàn công ty", $"{deadLetters:N0} bản ghi chờ xử lý · Xem danh sách", Fg("#DC2626", "#FCA5A5"), Bg("#FEF2F2", "#450A0A"), "Queue"));
+        if (finance?.HasUnclassifiedTransactions == true) alerts.Add(new("Giao dịch chưa phân loại", "Có dòng tiền chưa được gắn đúng mảng hoạt động.", Fg("#D97706", "#FCD34D"), Bg("#FFFBEB", "#451A03"), "Finance"));
+        if (educationDebt > 0) alerts.Add(new("Công nợ học phí", $"Còn {CompactMoney(educationDebt)} cần theo dõi thu.", Fg("#D97706", "#FCD34D"), Bg("#FFFBEB", "#451A03"), "Debt"));
         var outOfStock = variants.Count(x => x.OnHandQuantity <= 0);
-        if (outOfStock > 0) alerts.Add(new("SKU hết hàng", $"{outOfStock:N0} SKU đang có tồn kho bằng 0.", Fg("#C2410C", "#FDBA74"), Bg("#FFF7ED", "#431407"), "\uE7B8"));
+        if (outOfStock > 0) alerts.Add(new("SKU hết hàng", $"{outOfStock:N0} SKU đang có tồn kho bằng 0.", Fg("#C2410C", "#FDBA74"), Bg("#FFF7ED", "#431407"), "Stock"));
         if (attendance is { } summary && summary.LateCount + summary.AbsentCount > 0)
-            alerts.Add(new("Chấm công tháng này", $"{summary.LateCount:N0} lượt đi muộn · {summary.AbsentCount:N0} lượt vắng.", Fg("#7C3AED", "#D8B4FE"), Bg("#F5F3FF", "#3B0764"), "\uE823"));
-        if (alerts.Count == 0) alerts.Add(new("Vận hành ổn định", "Chưa phát hiện cảnh báo cần ưu tiên xử lý.", Fg("#059669", "#6EE7B7"), Bg("#ECFDF5", "#064E3B"), "\uE73E"));
-        return alerts.Take(5).ToArray();
+            alerts.Add(new("Chấm công tháng này", $"{summary.LateCount:N0} lượt đi muộn · {summary.AbsentCount:N0} lượt vắng.", Fg("#7C3AED", "#D8B4FE"), Bg("#F5F3FF", "#3B0764"), "Attendance"));
+        if (alerts.Count == 0) alerts.Add(new("Vận hành ổn định", "Chưa phát hiện cảnh báo cần ưu tiên xử lý.", Fg("#059669", "#6EE7B7"), Bg("#ECFDF5", "#064E3B"), "Sync"));
+        return alerts;
     }
 
     private static ApiClient.FinancialAreaSummaryItem? ResolveFinanceScope(ApiClient.CompanyFinancialOverviewItem? finance, string scope)
@@ -284,10 +370,10 @@ public sealed class DashboardViewModel : ObservableViewModel
     }
 
     private static Task<T?> NullTask<T>() where T : class => Task.FromResult<T?>(null);
-    private sealed record OperationValue(string Label, int Value, string Unit);
 }
-
-public sealed record DashboardKpiItem(string Label, string Value, string Detail, string Icon, string Accent, string Background);
-public sealed record DashboardFinanceBarItem(string Label, string Income, string Expense, string Profit, double IncomeWidth, double ExpenseWidth, bool IsSelected);
-public sealed record DashboardOperationItem(string Label, string Value, double Width, string Color);
-public sealed record DashboardAlertItem(string Title, string Detail, string Foreground, string Background, string Icon);
+public sealed record DashboardKpiItem(string Label, string Value, string Detail, string Target, string Accent);
+public sealed record DashboardSlice(string Label, int Count, string Detail, string Color, System.Windows.Media.DoubleCollection Arc, double Angle);
+public sealed record DashboardRank(string Label, int Count, double Percent);
+public sealed record DashboardMonth(string Label, double IncomeHeight, double ExpenseHeight, string Detail);
+public sealed record DashboardFinanceBarItem(string Label, string Income, string Expense, string Profit, double IncomePercent, double ExpensePercent, bool IsSelected);
+public sealed record DashboardAlertItem(string Title, string Detail, string Foreground, string Background, string Target);

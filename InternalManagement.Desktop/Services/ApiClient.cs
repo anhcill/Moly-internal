@@ -29,7 +29,7 @@ public sealed partial class ApiClient : IDisposable
     public event EventHandler? AuthenticationExpired;
 
     public ApiClient(string baseUrl, TimeSpan? timeout = null)
-        : this(new HttpClient
+        : this(new HttpClient(new ApiWakeHandler(new HttpClientHandler(), TimeProvider.System))
         {
             BaseAddress = new Uri(baseUrl, UriKind.Absolute),
             Timeout = timeout ?? TimeSpan.FromSeconds(30)
@@ -46,6 +46,10 @@ public sealed partial class ApiClient : IDisposable
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
         _ownsHttpClient = ownsHttpClient;
+        if (_httpClient.DefaultRequestHeaders.UserAgent.Count == 0)
+        {
+            _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "MOLY-Desktop/1.0 (Windows)");
+        }
     }
 
     public void SetBearerToken(string? token)
@@ -129,6 +133,8 @@ public sealed partial class ApiClient : IDisposable
                 ct);
             if (!response.IsSuccessStatusCode)
             {
+                if ((int)response.StatusCode >= 500 || (int)response.StatusCode is 408 or 429)
+                    throw new HttpRequestException("Máy chủ chưa sẵn sàng. Vui lòng thử lại.", null, response.StatusCode);
                 ExpireAuthentication();
                 return false;
             }
@@ -246,7 +252,8 @@ public sealed partial class ApiClient : IDisposable
         {
             using var response = await _httpClient.GetAsync("health", cancellationToken);
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            return new HealthResult(response.IsSuccessStatusCode, body);
+            var isMaintenance = response.Headers.Contains("X-Maintenance-Mode");
+            return new HealthResult(response.IsSuccessStatusCode && !isMaintenance, body, isMaintenance);
         }
         catch (Exception ex)
         {
@@ -275,6 +282,11 @@ public sealed partial class ApiClient : IDisposable
                 return LoginResult.Failed(response.StatusCode == HttpStatusCode.Unauthorized
                     ? "INVALID_CREDENTIALS"
                     : "LOGIN_FAILED");
+            }
+
+            if (envelope.Data.RequiresTwoFactor && !string.IsNullOrWhiteSpace(envelope.Data.PendingTwoFactorToken))
+            {
+                return LoginResult.TwoFactorChallenge(envelope.Data);
             }
 
             SetSession(envelope.Data);

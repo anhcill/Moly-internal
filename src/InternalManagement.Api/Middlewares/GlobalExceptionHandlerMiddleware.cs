@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using InternalManagement.Application.Common.Exceptions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -47,6 +48,21 @@ public class GlobalExceptionHandlerMiddleware
 
     private Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
+        if (exception is QuotaExceededException quotaEx)
+        {
+            context.Response.ContentType = "application/json";
+            context.Response.StatusCode = StatusCodes.Status402PaymentRequired;
+            return context.Response.WriteAsync(JsonSerializer.Serialize(new
+            {
+                success = false,
+                message = quotaEx.Message,
+                errorCode = "QUOTA_EXCEEDED",
+                resource = quotaEx.Resource,
+                currentUsage = quotaEx.CurrentUsage,
+                limit = quotaEx.Limit
+            }, JsonOptions));
+        }
+
         context.Response.ContentType = "application/problem+json";
         context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
         if (exception is DbUpdateConcurrencyException

@@ -144,48 +144,72 @@ public partial class CscaClassDetailWindow : Window
     {
         if (_detail is null) return;
 
-        if (!PromptDialog.TryShow(this, $"Sửa thông tin lớp {_detail.Code}", new[]
-        {
-            new PromptField("name", "Tên lớp", _detail.Name),
-            new PromptField("batch", "Đợt / khóa", _detail.Batch),
-            new PromptField("tuitionFee", "Học phí / học viên", _detail.TuitionFee.ToString("0", CultureInfo.InvariantCulture)),
-            new PromptField("startDate", "Ngày bắt đầu (có thể đặt ở tab Thời khóa biểu)", _detail.StartDate?.ToString("yyyy-MM-dd"), IsRequired: false, Kind: PromptFieldKind.Date),
-            new PromptField("endDate", "Ngày kết thúc (được tự tính theo số buổi)", _detail.EndDate?.ToString("yyyy-MM-dd"), IsRequired: false, Kind: PromptFieldKind.Date),
-            new PromptField("status", "Trạng thái", _detail.Status, Options: new[]
-            {
-                new PromptOption("Active", "Đang hoạt động"),
-                new PromptOption("Completed", "Đã hoàn thành"),
-                new PromptOption("Cancelled", "Đã hủy")
-            })
-        }, out var values)) return;
+        var courses = (await _apiClient.GetCoursesAsync())?.Items ?? Array.Empty<ApiClient.CourseItem>();
+        var allClasses = await _apiClient.GetAllCscaClassesAsync() ?? Array.Empty<ApiClient.CscaClassItem>();
+        var existingItem = allClasses.FirstOrDefault(c => c.Id == _detail.Id)
+            ?? new ApiClient.CscaClassItem(
+                _detail.Id,
+                _detail.Code,
+                _detail.Name,
+                _detail.Batch,
+                _detail.Schedule,
+                _detail.TuitionFee,
+                _detail.StartDate,
+                _detail.EndDate,
+                _detail.Status,
+                _detail.Students.Count,
+                _detail.Staff.Count,
+                _detail.FinancialSummary.ActualRevenue,
+                _detail.FinancialSummary.TotalStaffExpense,
+                _detail.FinancialSummary.ActualRevenue - _detail.FinancialSummary.TotalStaffExpense,
+                _detail.CreatedAt,
+                _detail.CourseId,
+                _detail.CourseTitle,
+                IsTrial: _detail.IsTrial,
+                ClassType: _detail.ClassType,
+                RecordingContentMode: _detail.RecordingContentMode,
+                SourceClassId: _detail.SourceClassId,
+                SourceClassCode: _detail.SourceClassCode,
+                SourceClassName: _detail.SourceClassName,
+                MolySubjectCode: _detail.MolySubjectCode);
 
-        if (!TryMoney(values["tuitionFee"], out var tuitionFee) || tuitionFee < 0)
-        {
-            ShowInvalid("Học phí phải là số không âm.");
+        if (!CscaClassDialog.TryShowEdit(this, courses, allClasses, existingItem, out var result) || result is null)
             return;
-        }
 
-        if (!TryDate(values["startDate"], out var startDate) || !TryDate(values["endDate"], out var endDate))
+        var classType = result.LearningMode == "LIVE" ? "LIVE" : "RECORDING";
+        var recordingContentMode = result.LearningMode switch
         {
-            ShowInvalid("Ngày phải đúng định dạng yyyy-MM-dd.");
-            return;
-        }
+            "RECORDING_INDEPENDENT" => "INDEPENDENT",
+            "RECORDING_MIRROR" => "MIRROR",
+            _ => null
+        };
 
         await SaveAsync(
-            () => _apiClient.UpdateCscaClassAsync(
-                _classId,
-                values["name"],
-                values["batch"],
-                _detail.Schedule,
-                _detail.IsTrial ? 0m : tuitionFee,
-                startDate,
-                endDate,
-                values["status"],
-                _detail.CourseId,
-                _detail.IsTrial,
-                _detail.ClassType,
-                _detail.RecordingContentMode,
-                _detail.SourceClassId),
+            async () =>
+            {
+                var updated = await _apiClient.UpdateCscaClassAsync(
+                    _classId,
+                    result.Name,
+                    result.Batch,
+                    _detail.Schedule,
+                    result.IsTrial ? 0m : result.TuitionFee,
+                    result.StartDate,
+                    result.EndDate,
+                    result.Status,
+                    result.CourseId,
+                    result.IsTrial,
+                    classType,
+                    recordingContentMode,
+                    result.SourceClassId,
+                    result.SubjectCode);
+
+                if (updated && !string.IsNullOrWhiteSpace(result.SubjectCode))
+                {
+                    try { await _apiClient.UpdateClassMolySubjectAsync(_classId, result.SubjectCode); }
+                    catch { }
+                }
+                return updated;
+            },
             "Cập nhật thông tin lớp thành công.");
     }
 

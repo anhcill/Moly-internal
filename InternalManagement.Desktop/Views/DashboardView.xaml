@@ -43,228 +43,300 @@
             <Setter Property="CornerRadius" Value="12" />
             <Setter Property="Padding" Value="18" />
         </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextDarkBrush}"/>
+            <Setter Property="FontSize" Value="15"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Action" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
+            <Setter Property="Padding" Value="14,10"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Frame" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1"
+                                Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="10">
+                            <DockPanel>
+                                <Path DockPanel.Dock="Right" Data="M0,0 L5,5 0,10" Margin="6,0,0,0" VerticalAlignment="Center"
+                                      Stroke="{DynamicResource TextMutedBrush}" StrokeThickness="1.5"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Frame" Property="Opacity" Value="0.75"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Bar" TargetType="ProgressBar">
+            <Setter Property="Height" Value="7"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ProgressBar">
+                        <Grid x:Name="PART_Track">
+                            <Border Background="{DynamicResource BorderLightBrush}" CornerRadius="3"/>
+                            <Border x:Name="PART_Indicator" Background="{TemplateBinding Foreground}" HorizontalAlignment="Left" CornerRadius="3"/>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Empty" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Margin" Value="0,16"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasItems, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="False">
+                    <Setter Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <ControlTemplate x:Key="WithEmpty" TargetType="ItemsControl">
+            <StackPanel>
+                <ItemsPresenter/>
+                <TextBlock Style="{StaticResource Empty}" Text="Chưa có dữ liệu"/>
+            </StackPanel>
+        </ControlTemplate>
     </UserControl.Resources>
-
-    <StackPanel Margin="0,0,0,16">
-            <!-- Report header and scope -->
-            <Border CornerRadius="12" Padding="20,16" Margin="0,0,0,14" Background="{DynamicResource HeroBannerBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource PrimaryBrush}" CornerRadius="9" Width="36" Height="36" Margin="0,0,12,0">
-                                <TextBlock Text="&#xE9D2;" FontFamily="Segoe MDL2 Assets" Foreground="White" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="BÁO CÁO ĐIỀU HÀNH" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" />
-                                    <TextBlock Text=" · " FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding UpdatedAt}" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding ScopeTitle}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,1,0,0" />
-                            </StackPanel>
-                        </StackPanel>
-                        <TextBlock Text="{Binding ScopeDescription}" Margin="48,4,0,0" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                        <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="9" Padding="3" Margin="0,0,0,8">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="CompanyScopeButton" GroupName="DashboardScope" Tag="company" Content="Toàn công ty" IsChecked="True" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}" />
-                                <RadioButton x:Name="EducationScopeButton" GroupName="DashboardScope" Tag="education" Content="Giáo dục" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}" />
-                                <RadioButton x:Name="FashionScopeButton" GroupName="DashboardScope" Tag="fashion" Content="Thời trang" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}" />
-                            </StackPanel>
-                        </Border>
-                        <Button Click="Refresh_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" HorizontalAlignment="Right">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                <TextBlock Text="Cập nhật báo cáo" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
-                </Grid>
+    <StackPanel Margin="0,0,0,14" TextElement.Foreground="{DynamicResource TextDarkBrush}">
+        <DockPanel Margin="5,0,5,12">
+            <Button DockPanel.Dock="Right" Click="Refresh_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="10,0,0,0" Content="Làm mới"/>
+            <Border DockPanel.Dock="Right" Background="{DynamicResource CardBgBrush}" CornerRadius="9" Padding="3" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <RadioButton x:Name="CompanyScopeButton" GroupName="DashboardScope" Tag="company" Content="Toàn công ty" IsChecked="True" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}"/>
+                    <RadioButton x:Name="EducationScopeButton" GroupName="DashboardScope" Tag="education" Content="Giáo dục" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}"/>
+                    <RadioButton x:Name="FashionScopeButton" GroupName="DashboardScope" Tag="fashion" Content="Thời trang" Checked="Scope_Checked" Style="{StaticResource DashboardScopeRadio}"/>
+                </StackPanel>
             </Border>
-
-            <!-- KPI grid -->
-            <ItemsControl ItemsSource="{Binding Kpis}" Margin="-6,0,-6,8">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Columns="3" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="16,14" Margin="6,0,6,12" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Label}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextMutedBrush}" />
-                                    <TextBlock Text="{Binding Value}" FontSize="22" FontWeight="Bold" Foreground="{Binding Accent}" Margin="0,5,0,3" />
-                                    <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <Border Grid.Column="1" Width="36" Height="36" CornerRadius="10" Background="{Binding Background}" VerticalAlignment="Top">
-                                    <TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" Foreground="{Binding Accent}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-
-            <!-- Charts -->
-            <Grid Margin="0,0,0,14">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.12*" />
-                    <ColumnDefinition Width="0.88*" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Style="{StaticResource DashboardSectionCard}" Margin="0,0,7,0">
-                    <StackPanel>
-                        <Grid Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Text="So sánh tài chính theo mảng" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
-                                <TextBlock Text="{Binding FinanceNote}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                <Ellipse Width="8" Height="8" Fill="#14B8A6" Margin="0,0,5,0" />
-                                <TextBlock Text="Thu" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,10,0" />
-                                <Ellipse Width="8" Height="8" Fill="#F59E0B" Margin="0,0,5,0" />
-                                <TextBlock Text="Chi" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" />
+            <StackPanel>
+                <TextBlock Style="{StaticResource Heading}" FontSize="20" Text="{Binding ScopeTitle}"/>
+                <TextBlock Style="{StaticResource Hint}" Text="{Binding UpdatedAt}"/>
+            </StackPanel>
+        </DockPanel>
+        <ItemsControl ItemsSource="{Binding Kpis}">
+            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid>
+                <UniformGrid.Style>
+                    <Style TargetType="UniformGrid">
+                        <Setter Property="Columns" Value="3"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Wide, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True"><Setter Property="Columns" Value="6"/></DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </UniformGrid.Style>
+            </UniformGrid></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Style="{StaticResource Action}" Margin="5" Tag="{Binding Target}" Click="Action_Click" ToolTip="{Binding Detail}">
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Hint}" FontWeight="SemiBold" Text="{Binding Label}"/>
+                            <TextBlock FontSize="22" FontWeight="Bold" Margin="0,2" Foreground="{Binding Accent}" Text="{Binding Value}" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Style="{StaticResource Hint}" Text="{Binding Detail}"/>
+                        </StackPanel>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <ItemsControl ItemsSource="{Binding Alerts}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Style="{StaticResource Action}" Margin="5" Tag="{Binding Target}" Click="Action_Click" Background="{Binding Background}">
+                        <DockPanel TextElement.Foreground="{Binding Foreground}">
+                            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,16,0"/>
+                            <TextBlock Text="{Binding Detail}" TextWrapping="Wrap"/>
+                        </DockPanel>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource DashboardSectionCard}" Margin="5">
+                <StackPanel>
+                    <TextBlock Text="{Binding MixTitle}" Style="{StaticResource Heading}" Margin="0,0,0,12"/>
+                    <DockPanel>
+                        <Grid DockPanel.Dock="Left" Width="124" Height="124" Margin="0,0,15,0" VerticalAlignment="Center">
+                            <Ellipse Stroke="{DynamicResource BorderLightBrush}" StrokeThickness="14"/>
+                            <ItemsControl ItemsSource="{Binding Slices}">
+                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Ellipse Width="124" Height="124" StrokeThickness="14" Stroke="{Binding Color}" RenderTransformOrigin="0.5,0.5"
+                                                 StrokeDashArray="{Binding Arc}">
+                                            <Ellipse.RenderTransform><RotateTransform Angle="{Binding Angle}"/></Ellipse.RenderTransform>
+                                        </Ellipse>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <TextBlock Text="{Binding MixTotal}" Style="{StaticResource Heading}" FontSize="22" HorizontalAlignment="Center"/>
+                                <TextBlock Text="{Binding MixUnit}" Style="{StaticResource Hint}" HorizontalAlignment="Center"/>
                             </StackPanel>
                         </Grid>
-                        <ItemsControl ItemsSource="{Binding FinanceBars}">
+                        <ItemsControl ItemsSource="{Binding Slices}" Template="{StaticResource WithEmpty}" VerticalAlignment="Center">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Border x:Name="FinanceRow" CornerRadius="10" Padding="11" Margin="0,0,0,8" Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="130" />
-                                                <ColumnDefinition Width="*" />
-                                                <ColumnDefinition Width="105" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Profit, StringFormat='{}Lợi nhuận: {0}'}" FontSize="9.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="1" Margin="8,0,14,0">
-                                                <Border Height="12" Width="{Binding IncomeWidth}" Background="#14B8A6" CornerRadius="6" HorizontalAlignment="Left" />
-                                                <Border Height="12" Width="{Binding ExpenseWidth}" Background="#F59E0B" CornerRadius="6" HorizontalAlignment="Left" Margin="0,7,0,0" />
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                                <TextBlock Text="{Binding Income}" FontSize="10.5" FontWeight="Bold" Foreground="#10B981" HorizontalAlignment="Right" />
-                                                <TextBlock Text="{Binding Expense}" FontSize="10.5" FontWeight="SemiBold" Foreground="#F59E0B" Margin="0,5,0,0" HorizontalAlignment="Right" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                    <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                            <Setter TargetName="FinanceRow" Property="BorderBrush" Value="{DynamicResource SecondaryBrush}" />
-                                            <Setter TargetName="FinanceRow" Property="Background" Value="{DynamicResource SurfaceInfoBgBrush}" />
-                                        </DataTrigger>
-                                    </DataTemplate.Triggers>
+                                    <DockPanel Margin="0,5" ToolTip="{Binding Label}">
+                                        <Ellipse Width="9" Height="9" Margin="0,0,8,0" Fill="{Binding Color}"/>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Detail}" FontSize="12" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Hint}" Margin="0,0,6,0"/>
+                                    </DockPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="1" Style="{StaticResource DashboardSectionCard}" Margin="7,0,0,0">
-                    <StackPanel>
-                        <TextBlock Text="Cơ cấu hoạt động" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
-                        <TextBlock Text="Quy mô thực tế trong phạm vi đang xem" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,14" />
-                        <ItemsControl ItemsSource="{Binding OperationBars}">
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Style="{StaticResource DashboardSectionCard}" Margin="5">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="Dòng tiền ròng · Toàn công ty"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{Binding NetCaption}" Margin="0,4"/>
+                    <Viewbox Stretch="Fill" Height="96">
+                        <Canvas Width="300" Height="96">
+                            <Line X1="0" X2="300" Y1="{Binding ZeroY}" Y2="{Binding ZeroY}" Stroke="{DynamicResource TextMutedBrush}" StrokeDashArray="3,4"/>
+                            <Polyline Points="{Binding NetLine}" Stroke="#14B8A6" StrokeThickness="2" StrokeLineJoin="Round"/>
+                        </Canvas>
+                    </Viewbox>
+                    <ItemsControl ItemsSource="{Binding Months}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate><TextBlock Style="{StaticResource Hint}" Text="{Binding Label}" ToolTip="{Binding Detail}" HorizontalAlignment="Center"/></DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource DashboardSectionCard}" Margin="5">
+                <StackPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="7" Padding="2" Margin="0,0,12,0">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="‹" Click="PrevYear_Click" Width="24" Height="22" Padding="0" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextDarkBrush}" FontWeight="Bold" Cursor="Hand" ToolTip="Xem năm trước" />
+                                    <TextBlock Text="{Binding SelectedYear}" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" Margin="6,0" />
+                                    <Button Content="›" Click="NextYear_Click" Width="24" Height="22" Padding="0" Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextDarkBrush}" FontWeight="Bold" Cursor="Hand" ToolTip="Xem năm kế tiếp" />
+                                </StackPanel>
+                            </Border>
+                            <Ellipse Width="8" Height="8" Fill="#14B8A6" Margin="0,0,4,0"/><TextBlock Style="{StaticResource Hint}" Text="Thu" VerticalAlignment="Center"/>
+                            <Ellipse Width="8" Height="8" Fill="#F59E0B" Margin="10,0,4,0"/><TextBlock Style="{StaticResource Hint}" Text="Chi" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock Text="Dòng tiền thực tế" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding CashFlowSubtitle}" Style="{StaticResource Hint}" Margin="0,3,0,8"/>
+                    <TextBlock Text="{Binding TrendSummary}" FontWeight="SemiBold" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                    <Grid Height="140">
+                        <UniformGrid Rows="4" Margin="0,6,0,24">
+                            <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="0,1,0,0"/>
+                            <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="0,1,0,0"/>
+                            <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="0,1,0,0"/>
+                            <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="0,1,0,1"/>
+                        </UniformGrid>
+                        <ItemsControl ItemsSource="{Binding Months}" Template="{StaticResource WithEmpty}" VerticalAlignment="Bottom">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" Columns="12"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <StackPanel Margin="0,0,0,13">
-                                        <Grid Margin="0,0,0,5">
-                                            <TextBlock Text="{Binding Label}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
-                                            <TextBlock Text="{Binding Value}" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" HorizontalAlignment="Right" />
-                                        </Grid>
-                                        <Grid Height="10">
-                                            <Border Background="{DynamicResource CardAltBgBrush}" CornerRadius="5" />
-                                            <Border Width="{Binding Width}" Background="{Binding Color}" CornerRadius="5" HorizontalAlignment="Left" />
-                                        </Grid>
+                                    <StackPanel ToolTip="{Binding Detail}" Background="Transparent">
+                                        <StackPanel Orientation="Horizontal" Height="110" HorizontalAlignment="Center">
+                                            <Border Width="8" Background="#14B8A6" Height="{Binding IncomeHeight}" CornerRadius="3,3,0,0" VerticalAlignment="Bottom"/>
+                                            <Border Width="8" Margin="2,0,0,0" Background="#F59E0B" Height="{Binding ExpenseHeight}" CornerRadius="3,3,0,0" VerticalAlignment="Bottom"/>
+                                        </StackPanel>
+                                        <TextBlock Height="24" Padding="0,6,0,0" FontSize="10.5" Style="{StaticResource Hint}" Text="{Binding Label}" HorizontalAlignment="Center"/>
                                     </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-                    </StackPanel>
-                </Border>
-            </Grid>
-
-            <!-- People and alerts -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="0.75*" />
-                    <ColumnDefinition Width="1.25*" />
-                </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Style="{StaticResource DashboardSectionCard}" Margin="0,0,7,0">
-                    <StackPanel>
-                        <TextBlock Text="Nhân sự &amp; chấm công" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
-                        <TextBlock Text="Theo phạm vi báo cáo đang chọn" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,16" />
-                        <Border Background="{DynamicResource SurfaceSuccessBgBrush}" BorderBrush="{DynamicResource SurfaceSuccessBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="13" Margin="0,0,0,10">
-                            <StackPanel Orientation="Horizontal">
-                                <Border Width="34" Height="34" Background="{DynamicResource PillGreenBgBrush}" CornerRadius="9" Margin="0,0,10,0">
-                                    <TextBlock Text="&#xE716;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource SurfaceSuccessTextBrush}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Nhân sự" FontSize="10" Foreground="{DynamicResource SurfaceSuccessTextBrush}" FontWeight="Bold" />
-                                    <TextBlock Text="{Binding PeopleSummary}" FontSize="12" Foreground="{DynamicResource TextDarkBrush}" FontWeight="SemiBold" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+            <Border Grid.Column="1" Style="{StaticResource DashboardSectionCard}" Margin="5">
+                <StackPanel>
+                    <TextBlock Text="{Binding RankTitle}" Style="{StaticResource Heading}"/>
+                    <TextBlock Text="{Binding ActivitySummary}" Style="{StaticResource Hint}" Margin="0,3,0,8" ToolTip="{Binding ActivitySummary}"/>
+                    <ItemsControl ItemsSource="{Binding Ranks}" Template="{StaticResource WithEmpty}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="28" ToolTip="{Binding Label}">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="48"/></Grid.ColumnDefinitions>
+                                    <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Text="{Binding Label}" Margin="0,0,10,0"/>
+                                    <ProgressBar Grid.Column="1" Style="{StaticResource Bar}" Foreground="#818CF8" Value="{Binding Percent, Mode=OneWay}"/>
+                                    <TextBlock Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" FontWeight="SemiBold" Text="{Binding Count}"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </Grid>
+        <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="1.15*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource DashboardSectionCard}" Margin="5">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="Thu chi theo mảng"/>
+                    <TextBlock Style="{StaticResource Hint}" Text="{Binding FinanceNote}" Margin="0,3,0,8"/>
+                    <ItemsControl ItemsSource="{Binding FinanceBars}" Template="{StaticResource WithEmpty}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="0,4,0,6">
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsSelected}" Value="False"><Setter Property="Opacity" Value="0.7"/></DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <DockPanel>
+                                        <TextBlock DockPanel.Dock="Right" Text="{Binding Profit, StringFormat='Lợi nhuận {0}'}" Style="{StaticResource Hint}"/>
+                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="96"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="20"/><RowDefinition Height="20"/></Grid.RowDefinitions>
+                                        <ProgressBar Style="{StaticResource Bar}" Value="{Binding IncomePercent, Mode=OneWay}" Foreground="#14B8A6"/>
+                                        <ProgressBar Grid.Row="1" Style="{StaticResource Bar}" Value="{Binding ExpensePercent, Mode=OneWay}" Foreground="#F59E0B"/>
+                                        <TextBlock Grid.Column="1" Style="{StaticResource Hint}" Text="{Binding Income}" HorizontalAlignment="Right"/>
+                                        <TextBlock Grid.Column="1" Grid.Row="1" Style="{StaticResource Hint}" Text="{Binding Expense}" HorizontalAlignment="Right"/>
+                                    </Grid>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
-                        <Border Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="13">
-                            <StackPanel Orientation="Horizontal">
-                                <Border Width="34" Height="34" Background="{DynamicResource PillBlueBgBrush}" CornerRadius="9" Margin="0,0,10,0">
-                                    <TextBlock Text="&#xE823;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource SurfaceInfoTextBrush}" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                </Border>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Text="Chấm công tháng này" FontSize="10" Foreground="{DynamicResource SurfaceInfoTextBrush}" FontWeight="Bold" />
-                                    <TextBlock Text="{Binding AttendanceSummary}" FontSize="11.5" Foreground="{DynamicResource TextDarkBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="1" Style="{StaticResource DashboardSectionCard}" Margin="7,0,0,0">
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="{Binding ScopeTitle}" FontWeight="SemiBold" FontSize="12" Margin="0,6,0,2"/>
+                    <TextBlock Text="{Binding CashSummary}" Style="{StaticResource Hint}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+            <UniformGrid Grid.Column="1" Columns="1">
+                <Button Style="{StaticResource Action}" Margin="5" Tag="People" Click="Action_Click">
                     <StackPanel>
-                        <Grid Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="Cảnh báo &amp; điểm cần chú ý" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
-                                <TextBlock Text="Ưu tiên xử lý theo dữ liệu vận hành mới nhất" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,3,0,0" />
-                            </StackPanel>
-                            <Border HorizontalAlignment="Right" Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="9,3">
-                                <TextBlock Text="LIVE REPORT" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource SurfaceSuccessTextBrush}" />
-                            </Border>
-                        </Grid>
-                        <ItemsControl ItemsSource="{Binding Alerts}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{Binding Background}" CornerRadius="9" Padding="11,9" Margin="0,0,0,7">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="30" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <TextBlock Text="{Binding Icon}" FontFamily="Segoe MDL2 Assets" Foreground="{Binding Foreground}" FontSize="14" VerticalAlignment="Center" />
-                                            <StackPanel Grid.Column="1">
-                                                <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="Bold" Foreground="{Binding Foreground}" />
-                                                <TextBlock Text="{Binding Detail}" FontSize="10.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <TextBlock Text="Nhân sự" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="{Binding PeopleSummary}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     </StackPanel>
-                </Border>
-            </Grid>
+                </Button>
+                <Button Style="{StaticResource Action}" Margin="5" Tag="Attendance" Click="Action_Click">
+                    <StackPanel>
+                        <TextBlock Text="Chấm công tháng này" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="{Binding AttendanceSummary}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button Style="{StaticResource Action}" Margin="5" Tag="Sync" Click="Action_Click">
+                    <StackPanel>
+                        <TextBlock Text="Đồng bộ toàn công ty" Style="{StaticResource Heading}"/>
+                        <TextBlock Text="{Binding SyncSummary}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+        </Grid>
     </StackPanel>
 </UserControl>

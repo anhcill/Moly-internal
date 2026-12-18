@@ -21,19 +21,22 @@ public sealed class CscaTeacherCostSyncWorker : BackgroundService
     public CscaTeacherCostSyncWorker(
         IServiceScopeFactory scopeFactory,
         IConfiguration configuration,
-        ILogger<CscaTeacherCostSyncWorker> logger)
+        ILogger<CscaTeacherCostSyncWorker> logger, WorkerActivity activity)
     {
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
+        _activity = activity;
     }
+
+    private readonly WorkerActivity _activity;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         // Brief delay so API startup/health checks complete immediately before first background sync.
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
+            await _activity.WaitForTurnAsync(TimeSpan.FromSeconds(10), stoppingToken);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -92,7 +95,7 @@ public sealed class CscaTeacherCostSyncWorker : BackgroundService
                 }
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(intervalSeconds), stoppingToken);
+            await _activity.WaitForTurnAsync(TimeSpan.FromSeconds(intervalSeconds), stoppingToken);
         }
     }
 }

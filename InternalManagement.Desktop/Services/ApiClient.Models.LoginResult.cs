@@ -11,15 +11,19 @@ public sealed partial class ApiClient
 {
     public sealed class LoginResult
     {
-        private LoginResult(bool succeeded, string? error, LoginResponse? response)
+        private LoginResult(bool succeeded, string? error, LoginResponse? response, bool requiresTwoFactor = false, string? pendingTwoFactorToken = null)
         {
             Succeeded = succeeded;
             Error = error;
             Response = response;
+            RequiresTwoFactor = requiresTwoFactor;
+            PendingTwoFactorToken = pendingTwoFactorToken;
         }
 
         private LoginResponse? Response { get; }
         public bool Succeeded { get; }
+        public bool RequiresTwoFactor { get; }
+        public string? PendingTwoFactorToken { get; }
         public string? Error { get; }
         public LoginResponse? Session => Response;
         public UserInfo? User => Response?.User;
@@ -27,6 +31,7 @@ public sealed partial class ApiClient
         public string? RefreshToken => Response?.RefreshToken;
 
         public static LoginResult Success(LoginResponse response) => new(true, null, response);
+        public static LoginResult TwoFactorChallenge(LoginResponse response) => new(false, null, response, requiresTwoFactor: true, pendingTwoFactorToken: response.PendingTwoFactorToken);
         public static LoginResult Failed(string error) => new(false, error, null);
     }
 }

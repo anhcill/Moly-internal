@@ -2,17 +2,23 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Serialization;
+using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Common.Security;
+using InternalManagement.Application.Features.Saas.Services;
+using InternalManagement.Domain.Entities.Integration;
 using InternalManagement.Infrastructure.Integration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace InternalManagement.Api.Controllers;
 
 [ApiController]
 public sealed class SePayWebhookController(
     SePayOutgoingPayoutStore store,
+    IApplicationDbContext db,
+    ISaasBillingService saasBillingService,
     IConfiguration configuration,
     ILogger<SePayWebhookController> logger) : ControllerBase
 {
@@ -41,7 +47,7 @@ public sealed class SePayWebhookController(
 
     [HttpPost("api/v1/integrations/sepay/webhook")]
     [AllowAnonymous]
-    public IActionResult ReceiveWebhook([FromBody] SePayWebhookPayload payload)
+    public async Task<IActionResult> ReceiveWebhook([FromBody] SePayWebhookPayload payload, CancellationToken ct)
     {
         var configuredKey = GetConfiguredApiKey();
         if (string.IsNullOrWhiteSpace(configuredKey))
@@ -56,12 +62,6 @@ public sealed class SePayWebhookController(
             return Unauthorized(new { success = false, message = "Invalid SePay API key." });
         }
 
-        if (!string.Equals(payload.TransferType, "out", StringComparison.OrdinalIgnoreCase))
-        {
-            return Ok(new { success = true, ignored = true, reason = "Not an outgoing transfer." });
-        }
-
-        var txDateUtc = ParseSePayDateUtc(payload.TransactionDate);
         var content = !string.IsNullOrWhiteSpace(payload.Content)
             ? payload.Content.Trim()
             : (payload.Description ?? string.Empty).Trim();
@@ -69,20 +69,81 @@ public sealed class SePayWebhookController(
             ? payload.ReferenceCode.Trim()
             : (payload.Id > 0 ? $"SEPAY-{payload.Id}" : string.Empty);
 
+        var txDateUtc = ParseSePayDateUtc(payload.TransactionDate);
+        var transferType = (payload.TransferType ?? string.Empty).Trim().ToLowerInvariant();
+        var gateway = (payload.Gateway ?? string.Empty).Trim();
+        var accountNumber = (payload.AccountNumber ?? string.Empty).Trim();
+
+        // Persist transaction durably to PostgreSQL (dedup by SePayId when > 0) so API restarts never lose bank history
+        var existingTx = payload.Id > 0
+            ? await db.SePayBankTransactions.FirstOrDefaultAsync(x => x.SePayId == payload.Id, ct)
+            : null;
+
+        if (existingTx is null)
+        {
+            existingTx = new SePayBankTransaction
+            {
+                SePayId = payload.Id,
+                TransferType = string.IsNullOrWhiteSpace(transferType) ? "unknown" : transferType,
+                TransferAmount = payload.TransferAmount,
+                Gateway = gateway,
+                AccountNumber = accountNumber,
+                ReferenceCode = referenceCode,
+                Content = content,
+                Code = payload.Code?.Trim(),
+                TransactionDateUtc = txDateUtc,
+                ReceivedAtUtc = DateTime.UtcNow
+            };
+            db.SePayBankTransactions.Add(existingTx);
+            await db.SaveChangesAsync(ct);
+        }
+
+        // Incoming transfer: automatically match MOLYSAAS <InvoiceNumber> subscription payments
+        if (transferType == "in")
+        {
+            var match = await saasBillingService.TryMatchIncomingSePayPaymentAsync(
+                payload.Id,
+                payload.TransferAmount,
+                content,
+                referenceCode,
+                payload.Gateway,
+                ct);
+
+            if (match.Matched)
+            {
+                existingTx.CompanyId = match.CompanyId;
+                existingTx.MatchedEntityType = "TenantInvoice";
+                await db.SaveChangesAsync(ct);
+
+                logger.LogInformation(
+                    "Auto-activated SaaS invoice {InvoiceNumber} via SePay incoming webhook ({Amount} VND).",
+                    match.InvoiceNumber,
+                    payload.TransferAmount);
+                return Ok(new { success = true, matched = true, invoiceNumber = match.InvoiceNumber, planCode = match.ActivatedPlanCode, message = match.Message });
+            }
+
+            return Ok(new { success = true, matched = false, ignored = true, reason = match.Message });
+        }
+
+        if (transferType != "out")
+        {
+            return Ok(new { success = true, ignored = true, reason = "Unsupported transfer type." });
+        }
+
         var record = new SePayOutgoingTransactionRecord(
             SePayId: payload.Id,
-            Gateway: (payload.Gateway ?? string.Empty).Trim(),
-            AccountNumber: (payload.AccountNumber ?? string.Empty).Trim(),
+            Gateway: gateway,
+            AccountNumber: accountNumber,
             ReferenceCode: referenceCode,
             TransferAmount: payload.TransferAmount,
             Content: content,
             Code: payload.Code?.Trim(),
             TransactionDateUtc: txDateUtc,
-            ReceivedAtUtc: DateTime.UtcNow);
+            ReceivedAtUtc: existingTx.ReceivedAtUtc);
 
         store.Record(record);
         logger.LogInformation(
-            "Recorded SePay outgoing transfer {RefCode} ({Amount} VND via {Gateway}).",
+            "Recorded SePay outgoing transfer {RefCode} ({Amount} VND via {Gateway}) to DB & memory cache.",
             record.ReferenceCode,
             record.TransferAmount,
             record.Gateway);
@@ -93,12 +154,52 @@ public sealed class SePayWebhookController(
     [HttpGet("api/v1/finance/workspace/sepay-outgoing-match")]
     [Authorize]
     [HasPermission(Permissions.FinanceTransactionsManage)]
-    public IActionResult CheckOutgoingMatch(
+    public async Task<IActionResult> CheckOutgoingMatch(
         [FromQuery] string trackingCode,
-        [FromQuery] decimal? expectedAmount = null)
+        [FromQuery] decimal? expectedAmount = null,
+        CancellationToken ct = default)
     {
         var configured = !string.IsNullOrWhiteSpace(GetConfiguredApiKey());
-        var matched = store.FindMatch(trackingCode, expectedAmount);
+        SePayOutgoingTransactionRecord? matched = null;
+
+        if (!string.IsNullOrWhiteSpace(trackingCode))
+        {
+            var needle = trackingCode.Trim().ToLowerInvariant();
+            var cutoff = DateTime.UtcNow.AddDays(-7);
+
+            // Query durable PostgreSQL table first (survives API restarts & multi-instance deployments)
+            var dbCandidates = await db.SePayBankTransactions
+                .AsNoTracking()
+                .Where(x => x.TransferType == "out" && x.ReceivedAtUtc >= cutoff)
+                .OrderByDescending(x => x.ReceivedAtUtc)
+                .Take(200)
+                .ToListAsync(ct);
+
+            var dbHit = dbCandidates.FirstOrDefault(r =>
+                ((!string.IsNullOrWhiteSpace(r.Content) && r.Content.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                 || (!string.IsNullOrWhiteSpace(r.Code) && r.Code.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                 || (!string.IsNullOrWhiteSpace(r.ReferenceCode) && r.ReferenceCode.Equals(needle, StringComparison.OrdinalIgnoreCase)))
+                && (!expectedAmount.HasValue || expectedAmount.Value <= 0m || Math.Abs(r.TransferAmount - expectedAmount.Value) <= 1m));
+
+            if (dbHit is not null)
+            {
+                matched = new SePayOutgoingTransactionRecord(
+                    dbHit.SePayId,
+                    dbHit.Gateway,
+                    dbHit.AccountNumber,
+                    dbHit.ReferenceCode,
+                    dbHit.TransferAmount,
+                    dbHit.Content,
+                    dbHit.Code,
+                    dbHit.TransactionDateUtc,
+                    dbHit.ReceivedAtUtc);
+            }
+            else
+            {
+                matched = store.FindMatch(trackingCode, expectedAmount);
+            }
+        }
+
         var dto = new SePayOutgoingMatchResponse(configured, matched is not null, matched);
         return Ok(ApiResponse<SePayOutgoingMatchResponse>.Ok(dto, matched is not null ? "Đã khớp giao dịch SePay." : "Chưa nhận được biến động chuyển tiền."));
     }

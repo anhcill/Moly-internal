@@ -89,6 +89,12 @@ public partial class CourseManagementView : UserControl
     private void CscaClassModeTab_Checked(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(CscaClassModeTab_Checked), sender, e));
 
+    private void CscaSubjectTab_Checked(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(CscaSubjectTab_Checked), sender, e));
+
+    private void CscaBatchFilterComboBox_SelectionChanged(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(CscaBatchFilterComboBox_SelectionChanged), sender, e));
+
     private void CourseSearch_TextChanged(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(CourseSearch_TextChanged), sender, e));
 

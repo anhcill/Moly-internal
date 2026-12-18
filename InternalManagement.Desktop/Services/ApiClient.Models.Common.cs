@@ -19,7 +19,9 @@ public sealed partial class ApiClient
         string AccessToken,
         string RefreshToken,
         DateTime ExpiresAt,
-        UserInfo User);
+        UserInfo User,
+        bool RequiresTwoFactor = false,
+        string? PendingTwoFactorToken = null);
 
     public sealed record UserInfo(
         Guid Id,
@@ -30,7 +32,10 @@ public sealed partial class ApiClient
         IReadOnlyList<string> Permissions,
         Guid? DefaultBusinessUnitId = null,
         string? DefaultBusinessUnitCode = null,
-        IReadOnlyList<BusinessUnitItem>? AccessibleBusinessUnits = null);
+        IReadOnlyList<BusinessUnitItem>? AccessibleBusinessUnits = null,
+        bool MustChangePassword = false,
+        IReadOnlyList<string>? EnabledModules = null,
+        bool TwoFactorEnabled = false);
 
     public sealed record BusinessUnitItem(Guid Id, string Code, string Name);
 
@@ -236,6 +241,6 @@ public sealed partial class ApiClient
 
     public sealed record LmsOutboxDispatchResultItem(int Processed, int Succeeded, int Retrying, int DeadLettered);
 
-    public sealed record HealthResult(bool IsHealthy, string RawBody);
+    public sealed record HealthResult(bool IsHealthy, string RawBody, bool IsMaintenance = false);
 
 }

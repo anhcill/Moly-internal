@@ -83,6 +83,7 @@ public partial class CscaMolyVipView : UserControl
     private async void AutoSyncTimer_Tick(object? sender, EventArgs e)
     {
         if (!IsVisible || _apiClient is null || _isLoading || _isModalOpen) return;
+        if (Window.GetWindow(this) is not MainWindow { CanPollWorkspace: true }) return;
         await LoadWorkspaceAsync(silent: true);
         if (InnerTabControl.SelectedItem == InnerTabHistory)
             await LoadHistoryAsync();

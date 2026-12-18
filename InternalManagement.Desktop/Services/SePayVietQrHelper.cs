@@ -92,6 +92,29 @@ public static class SePayVietQrHelper
         return null;
     }
 
+    public static SePayBankOption? FindBank(string? bankNameOrCode)
+    {
+        var code = ResolveBankCode(bankNameOrCode);
+        if (string.IsNullOrWhiteSpace(code)) return null;
+        return SupportedBanks.FirstOrDefault(b => string.Equals(b.Code, code, StringComparison.OrdinalIgnoreCase));
+    }
+
+    public static string FormatBankStorageName(string? bankNameOrCode)
+    {
+        if (string.IsNullOrWhiteSpace(bankNameOrCode)) return string.Empty;
+        var matched = FindBank(bankNameOrCode);
+        return matched is not null ? matched.Label : bankNameOrCode.Trim();
+    }
+
+    public static string FormatAccountHolder(string? fullName)
+    {
+        if (string.IsNullOrWhiteSpace(fullName)) return string.Empty;
+        var ascii = RemoveDiacritics(fullName);
+        ascii = Regex.Replace(ascii, @"[^A-Za-z0-9\s]", " ");
+        ascii = Regex.Replace(ascii, @"\s+", " ").Trim();
+        return ascii.ToUpperInvariant();
+    }
+
     public static string SanitizeAccountNumber(string? accountNumber)
     {
         if (string.IsNullOrWhiteSpace(accountNumber)) return string.Empty;

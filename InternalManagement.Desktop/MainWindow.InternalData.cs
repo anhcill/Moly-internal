@@ -324,7 +324,8 @@ public partial class MainWindow
                 saved = await _apiClient.UpdateEmployeeAsync(employee.Id, model);
             }
             if (saved is null) { ShowToast(_apiClient.LastManagementOperationError ?? "Không lưu được hồ sơ nhân sự: phản hồi máy chủ thiếu dữ liệu. Hãy tải lại rồi thử tiếp.", true); return; }
-            ShowToast(employee is null ? "Đã tạo hồ sơ nhân sự." : "Đã cập nhật hồ sơ nhân sự.");
+            ShowToast(employee is null ? "Đã tạo hồ sơ nhân sự." : "Đã cập nhật hồ sơ nhân sự và đồng bộ thông tin trả lương.");
+            InvalidateLoadedView("finance");
             await LoadEmployeesAsync();
         });
     }

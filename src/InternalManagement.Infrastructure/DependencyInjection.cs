@@ -10,13 +10,19 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.Auth.Services;
+using InternalManagement.Application.Features.Identity.Services;
 using InternalManagement.Application.Features.EdTech.Services;
 using InternalManagement.Application.Features.Integration.Interfaces;
+using InternalManagement.Application.Features.Integration.Services;
 using InternalManagement.Application.Features.CscaInterview.Services;
 using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.HrPayroll.Services;
 using InternalManagement.Application.Features.Fashion.Services;
 using InternalManagement.Application.Features.InternalData.Services;
+using InternalManagement.Application.Features.Saas.Services;
+using InternalManagement.Application.Features.Tenants.Services;
+using InternalManagement.Application.Features.Notifications.Services;
+using InternalManagement.Application.Features.Crm.Services;
 using InternalManagement.Application.Features.MasterData.Services;
 using InternalManagement.Infrastructure.Integration;
 using InternalManagement.Infrastructure.Integration.Connectors;
@@ -36,6 +42,7 @@ public static class DependencyInjection
                          configuration["DatabaseProvider"] == "InMemory" ||
                          Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT") == "Testing";
         var isProduction = IsProduction(configuration);
+        services.AddSingleton<WorkerActivity>();
         if (isInMemory && isProduction)
         {
             throw new InvalidOperationException("Production không được phép chạy bằng InMemory database. Hãy cấu hình PostgreSQL thật qua ConnectionStrings:DefaultConnection.");
@@ -62,6 +69,7 @@ public static class DependencyInjection
                     $"{(isProduction ? "Production" : "Application")} requires ConnectionStrings:DefaultConnection via environment/secret store.");
             }
 
+            connectionString = WorkerActivity.ConnectionString(connectionString, configuration);
             services.AddDbContext<ApplicationDbContext>(options =>
             {
                 options.UseNpgsql(connectionString, npgsqlOptions =>
@@ -87,6 +95,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IIdentityManagementService, IdentityManagementService>();
         services.AddScoped<IDatabaseSeeder, DatabaseSeeder>();
 
         // Fine-grained RBAC Authorization
@@ -136,6 +145,7 @@ public static class DependencyInjection
             services.AddHostedService<LmsOutboxWorker>();
             services.AddHostedService<CscaAttendanceInboxReplayWorker>();
             services.AddHostedService<CscaTeacherCostSyncWorker>();
+            services.AddHostedService<ScheduledAlertsWorker>();
         }
 
         // Module Services
@@ -149,10 +159,19 @@ public static class DependencyInjection
         services.AddScoped<IFinancePostingService, FinancePostingService>();
         services.AddScoped<IFinanceLedgerService, FinanceLedgerService>();
         services.AddScoped<IFinanceWorkspaceService, FinanceWorkspaceService>();
+        services.AddScoped<IEInvoiceProvider, ViettelSInvoiceProvider>();
+        services.AddScoped<AccountingAndApService>();
+        services.AddScoped<IAccountingService>(sp => sp.GetRequiredService<AccountingAndApService>());
+        services.AddScoped<ISupplierPayableService>(sp => sp.GetRequiredService<AccountingAndApService>());
+        services.AddScoped<IEInvoiceService>(sp => sp.GetRequiredService<AccountingAndApService>());
+        services.AddScoped<IWarehouseOpsService, WarehouseOpsService>();
+        services.AddScoped<IBulkImportService, BulkImportService>();
+        services.AddScoped<IBankReconciliationService, BankReconciliationService>();
         services.AddScoped<IEmployeeService, EmployeeService>();
         services.AddScoped<IDepartmentService, DepartmentService>();
         services.AddScoped<IAttendanceService, AttendanceService>();
         services.AddScoped<IPayrollService, PayrollService>();
+        services.AddScoped<IHrAdvancedService, HrAdvancedService>();
         services.AddScoped<ICscaTeacherCostSnapshotService, CscaTeacherCostSnapshotService>();
         services.AddScoped<IPayrollExportService, PayrollExcelExportService>();
         services.AddScoped<IProductService, ProductService>();
@@ -161,6 +180,12 @@ public static class DependencyInjection
         services.AddScoped<IPricingService, PricingService>();
         services.AddScoped<IOrderCostingService, OrderCostingService>();
         services.AddScoped<IInternalDataService, InternalDataService>();
+        services.AddScoped<ITenantManagementService, TenantManagementService>();
+        services.AddScoped<ITenantQuotaService, TenantQuotaService>();
+        services.AddScoped<ISaasBillingService, SaasBillingService>();
+        services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();
+        services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<ICrmLeadService, CrmLeadService>();
         services.Configure<CloudinarySettings>(configuration.GetSection("Cloudinary"));
         services.AddHttpClient<IFileStorageService, CloudinaryFileStorageService>();
 

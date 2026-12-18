@@ -1,11 +1,17 @@
 using System.Windows;
 using System.Windows.Controls;
+using InternalManagement.Desktop.Services;
 
 namespace InternalManagement.Desktop.Views;
 
 public partial class FashionView : UserControl
 {
     public FashionView() => InitializeComponent();
+
+    public void ConfigureWarehouseOps(ApiClient apiClient, Action<string, bool>? statusCallback = null)
+    {
+        WarehouseOpsTabView.Configure(apiClient, statusCallback);
+    }
 
     public event EventHandler<FeatureViewActionEventArgs>? ActionRequested;
 
@@ -159,8 +165,14 @@ public partial class FashionView : UserControl
     private void FashionProductsDataGrid_SelectionChanged(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(FashionProductsDataGrid_SelectionChanged), sender, e));
 
-    private void FashionTabs_SelectionChanged(object sender, RoutedEventArgs e) =>
+    private void FashionTabs_SelectionChanged(object sender, RoutedEventArgs e)
+    {
+        if (e.Source == FashionTabs && FashionTabs.SelectedItem == WarehouseOpsTab)
+        {
+            _ = WarehouseOpsTabView.EnsureLoadedAsync();
+        }
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(FashionTabs_SelectionChanged), sender, e));
+    }
 
     private void FashionVariantProductSelector_SelectionChanged(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(FashionVariantProductSelector_SelectionChanged), sender, e));

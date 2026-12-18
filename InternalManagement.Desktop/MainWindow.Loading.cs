@@ -198,10 +198,52 @@ public partial class MainWindow
 
         var scopedList = courseScoped as List<Services.ApiClient.CscaClassItem> ?? courseScoped.ToList();
 
-        var liveCount = scopedList.Count(IsLiveCscaClass);
-        var trialCount = scopedList.Count(IsTrialCscaClass);
-        var recordCount = scopedList.Count(IsRecordCscaClass);
-        var allCount = scopedList.Count;
+        // Populate Batch (Đợt tháng/năm) filter options dynamically without losing current selection
+        if (CscaBatchFilterComboBox != null)
+        {
+            var distinctBatches = scopedList
+                .Select(c => Services.CscaCatalogHelper.NormalizeBatchLabel(c.Batch))
+                .Where(b => !string.IsNullOrWhiteSpace(b))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(b => Services.CscaCatalogHelper.TryParseBatchMonth(b, out var y, out var m) ? y * 100 + m : 0)
+                .ThenBy(b => b, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var batchItems = new List<string> { "Tất cả đợt" };
+            batchItems.AddRange(distinctBatches);
+
+            _isCscaFilterSyncing = true;
+            try
+            {
+                CscaBatchFilterComboBox.ItemsSource = batchItems;
+                if (!string.IsNullOrWhiteSpace(_selectedCscaBatch) &&
+                    batchItems.Any(b => string.Equals(b, _selectedCscaBatch, StringComparison.OrdinalIgnoreCase)))
+                {
+                    CscaBatchFilterComboBox.SelectedItem = batchItems.First(b => string.Equals(b, _selectedCscaBatch, StringComparison.OrdinalIgnoreCase));
+                }
+                else
+                {
+                    _selectedCscaBatch = null;
+                    CscaBatchFilterComboBox.SelectedIndex = 0;
+                }
+            }
+            finally
+            {
+                _isCscaFilterSyncing = false;
+            }
+        }
+
+        // Apply Batch filter before computing mode & subject counts so counts match visible scope
+        var batchScopedList = string.IsNullOrWhiteSpace(_selectedCscaBatch)
+            ? scopedList
+            : scopedList.Where(c => string.Equals(
+                Services.CscaCatalogHelper.NormalizeBatchLabel(c.Batch),
+                _selectedCscaBatch,
+                StringComparison.OrdinalIgnoreCase)).ToList();
+
+        var liveCount = batchScopedList.Count(IsLiveCscaClass);
+        var trialCount = batchScopedList.Count(IsTrialCscaClass);
+        var recordCount = batchScopedList.Count(IsRecordCscaClass);
+        var allCount = batchScopedList.Count;
 
         if (CscaLiveCountText != null) CscaLiveCountText.Text = liveCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (CscaTrialCountText != null) CscaTrialCountText.Text = trialCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -209,15 +251,26 @@ public partial class MainWindow
         if (CscaAllCountText != null) CscaAllCountText.Text = allCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         var modeIndex = CscaClassTypeFilterComboBox?.SelectedIndex ?? 1;
-        IEnumerable<Services.ApiClient.CscaClassItem> filtered = modeIndex switch
+        var modeFiltered = (modeIndex switch
         {
-            1 => scopedList.Where(IsLiveCscaClass),
-            2 => scopedList.Where(IsRecordCscaClass),
-            3 => scopedList.Where(IsTrialCscaClass),
-            _ => scopedList
-        };
+            1 => batchScopedList.Where(IsLiveCscaClass),
+            2 => batchScopedList.Where(IsRecordCscaClass),
+            3 => batchScopedList.Where(IsTrialCscaClass),
+            _ => batchScopedList
+        }).ToList();
 
-        var itemsList = filtered.ToList();
+        // Update Subject tab counts within current mode + course + batch scope
+        if (CscaSubjectAllCountText != null) CscaSubjectAllCountText.Text = modeFiltered.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (CscaSubjectMathCountText != null) CscaSubjectMathCountText.Text = modeFiltered.Count(c => c.EffectiveSubjectCode == Services.CscaCatalogHelper.SubjectMath).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (CscaSubjectPhysicsCountText != null) CscaSubjectPhysicsCountText.Text = modeFiltered.Count(c => c.EffectiveSubjectCode == Services.CscaCatalogHelper.SubjectPhysics).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (CscaSubjectChemistryCountText != null) CscaSubjectChemistryCountText.Text = modeFiltered.Count(c => c.EffectiveSubjectCode == Services.CscaCatalogHelper.SubjectChemistry).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (CscaSubjectChineseSciCountText != null) CscaSubjectChineseSciCountText.Text = modeFiltered.Count(c => c.EffectiveSubjectCode == Services.CscaCatalogHelper.SubjectChineseSci).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (CscaSubjectChineseSocCountText != null) CscaSubjectChineseSocCountText.Text = modeFiltered.Count(c => c.EffectiveSubjectCode == Services.CscaCatalogHelper.SubjectChineseSoc).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var itemsList = string.IsNullOrWhiteSpace(_selectedCscaSubjectCode)
+            ? modeFiltered
+            : modeFiltered.Where(c => string.Equals(c.EffectiveSubjectCode, _selectedCscaSubjectCode, StringComparison.OrdinalIgnoreCase)).ToList();
+
         CscaClassesDataGrid.ItemsSource = itemsList;
 
         MetricCscaClassCount.Text = itemsList.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);

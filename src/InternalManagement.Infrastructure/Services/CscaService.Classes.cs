@@ -65,6 +65,7 @@ public sealed partial class CscaService
                 TuitionFee = (c.IsTrial || c.TuitionFee == 0) ? 0 : c.TuitionFee,
                 IsTrial = c.IsTrial || c.TuitionFee == 0,
                 ClassType = c.ClassType,
+                MolySubjectCode = c.MolySubjectCode,
                 RecordingContentMode = c.RecordingContentMode,
                 SourceClassId = c.SourceClassId,
                 SourceClassCode = c.SourceClass != null ? c.SourceClass.Code : null,
@@ -140,6 +141,7 @@ public sealed partial class CscaService
             TuitionFee = cls.IsTrial ? 0 : cls.TuitionFee,
             IsTrial = cls.IsTrial,
             ClassType = cls.ClassType,
+            MolySubjectCode = cls.MolySubjectCode,
             RecordingContentMode = cls.RecordingContentMode,
             SourceClassId = cls.SourceClassId,
             SourceClassCode = cls.SourceClass?.Code,
@@ -274,6 +276,11 @@ public sealed partial class CscaService
     {
         var (companyId, buId) = await GetContextAsync(ct);
 
+        if (_quotaService is not null && companyId != Guid.Empty)
+        {
+            await _quotaService.EnsureWithinQuotaAsync(companyId, InternalManagement.Application.Features.Saas.DTOs.QuotaResource.Classes, ct: ct);
+        }
+
         if (string.IsNullOrWhiteSpace(request.Name))
         {
             return Result<CscaClassDto>.Failure("Tên lớp học là bắt buộc.");
@@ -319,7 +326,8 @@ public sealed partial class CscaService
             StartDate = NormalizeClassDate(request.StartDate),
             EndDate = NormalizeClassDate(request.EndDate),
             Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim(),
-            MolySubjectCode = MolySubjectClassifier.InferSubjectCode(request.Name, courseResult.Value!.Title, codeUpper),
+            MolySubjectCode = MolySubjectClassifier.NormalizeSubjectCode(request.MolySubjectCode)
+                ?? MolySubjectClassifier.InferSubjectCode(request.Name, courseResult.Value!.Title, codeUpper),
             CreatedAt = DateTime.UtcNow,
             CreatedBy = _currentUser.Username ?? "System"
         };
@@ -344,6 +352,7 @@ public sealed partial class CscaService
             TuitionFee = cls.IsTrial ? 0 : cls.TuitionFee,
             IsTrial = cls.IsTrial,
             ClassType = cls.ClassType,
+            MolySubjectCode = cls.MolySubjectCode,
             RecordingContentMode = cls.RecordingContentMode,
             SourceClassId = cls.SourceClassId,
             SourceClassCode = classTypeResult.Value.SourceClass?.Code,
@@ -485,7 +494,12 @@ public sealed partial class CscaService
         cls.StartDate = NormalizeClassDate(request.StartDate);
         cls.EndDate = NormalizeClassDate(request.EndDate);
         cls.Status = normalizedStatus;
-        if (string.IsNullOrWhiteSpace(cls.MolySubjectCode))
+        var explicitSubject = MolySubjectClassifier.NormalizeSubjectCode(request.MolySubjectCode);
+        if (!string.IsNullOrWhiteSpace(explicitSubject))
+        {
+            cls.MolySubjectCode = explicitSubject;
+        }
+        else if (string.IsNullOrWhiteSpace(cls.MolySubjectCode))
         {
             cls.MolySubjectCode = MolySubjectClassifier.InferSubjectCode(cls.Name, cls.Course?.Title, cls.Code);
         }
@@ -523,6 +537,7 @@ public sealed partial class CscaService
             TuitionFee = cls.IsTrial ? 0 : cls.TuitionFee,
             IsTrial = cls.IsTrial,
             ClassType = cls.ClassType,
+            MolySubjectCode = cls.MolySubjectCode,
             RecordingContentMode = cls.RecordingContentMode,
             SourceClassId = cls.SourceClassId,
             SourceClassCode = classTypeSelection.SourceClass?.Code,

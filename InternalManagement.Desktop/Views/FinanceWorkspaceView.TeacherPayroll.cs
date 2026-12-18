@@ -49,7 +49,7 @@ public partial class FinanceWorkspaceView
     {
         if (!_canManage || _apiClient is null || _working || _autoLmsSyncRunning || !IsLoaded)
             return;
-        if (!force && !IsVisible)
+        if (!force && (!IsVisible || Window.GetWindow(this) is not MainWindow { CanPollWorkspace: true }))
             return;
         if (!force && (DateTime.UtcNow - _lastAutoLmsSyncUtc) < AutoLmsSyncInterval)
             return;
@@ -73,7 +73,8 @@ public partial class FinanceWorkspaceView
             if (freshReport is not null)
             {
                 SetReport(freshReport, triggerAutoSync: false);
-                FreshnessText.Text = $"✓ Tự động đồng bộ {DateTime.Now:HH:mm}";
+                if (FreshnessText is not null)
+                    FreshnessText.Text = $"✓ Tự động đồng bộ {DateTime.Now:HH:mm}";
             }
         }
         catch

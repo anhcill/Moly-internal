@@ -9,6 +9,9 @@ using InternalManagement.Domain.Entities.Finance;
 using InternalManagement.Domain.Entities.InternalData;
 using InternalManagement.Domain.Entities.MasterData;
 using InternalManagement.Domain.Entities.Documents;
+using InternalManagement.Domain.Entities.Notifications;
+using InternalManagement.Domain.Entities.Saas;
+using InternalManagement.Domain.Entities.Crm;
 
 namespace InternalManagement.Application.Common.Interfaces;
 
@@ -16,6 +19,8 @@ public interface IApplicationDbContext
 {
     // Identity
     DbSet<Company> Companies { get; }
+    DbSet<TenantSetting> TenantSettings { get; }
+    DbSet<CompanyModule> CompanyModules { get; }
     DbSet<BusinessUnit> BusinessUnits { get; }
     DbSet<Branch> Branches { get; }
     DbSet<Department> Departments { get; }
@@ -25,6 +30,7 @@ public interface IApplicationDbContext
     DbSet<UserRole> UserRoles { get; }
     DbSet<RolePermission> RolePermissions { get; }
     DbSet<UserRefreshToken> UserRefreshTokens { get; }
+    DbSet<PasswordResetToken> PasswordResetTokens { get; }
     DbSet<AuditLog> AuditLogs { get; }
     DbSet<Document> Documents { get; }
 
@@ -41,6 +47,7 @@ public interface IApplicationDbContext
     DbSet<IntegrationRun> IntegrationRuns { get; }
     DbSet<IntegrationInbox> IntegrationInboxes { get; }
     DbSet<IntegrationDeadLetter> IntegrationDeadLetters { get; }
+    DbSet<SePayBankTransaction> SePayBankTransactions { get; }
     DbSet<LmsAccountLink> LmsAccountLinks { get; }
     DbSet<LmsCourseLink> LmsCourseLinks { get; }
     DbSet<LmsAccessGrant> LmsAccessGrants { get; }
@@ -90,6 +97,9 @@ public interface IApplicationDbContext
     DbSet<Payslip> Payslips { get; }
     DbSet<PayrollApproval> PayrollApprovals { get; }
     DbSet<CscaTeacherCostSnapshot> CscaTeacherCostSnapshots { get; }
+    DbSet<LeaveRequest> LeaveRequests { get; }
+    DbSet<OvertimeRequest> OvertimeRequests { get; }
+    DbSet<EmployeeContract> EmployeeContracts { get; }
 
     // Fashion & Inventory
     DbSet<Warehouse> Warehouses { get; }
@@ -119,16 +129,44 @@ public interface IApplicationDbContext
     DbSet<ChannelFeePolicy> ChannelFeePolicies { get; }
     DbSet<OrderCostSnapshot> OrderCostSnapshots { get; }
     DbSet<OrderCostSnapshotItem> OrderCostSnapshotItems { get; }
+    DbSet<PurchaseOrder> PurchaseOrders { get; }
+    DbSet<PurchaseOrderItem> PurchaseOrderItems { get; }
+    DbSet<StockTransfer> StockTransfers { get; }
+    DbSet<StockTransferItem> StockTransferItems { get; }
+    DbSet<Stocktake> Stocktakes { get; }
+    DbSet<StocktakeItem> StocktakeItems { get; }
 
     // Finance
     DbSet<FinanceCategory> FinanceCategories { get; }
     DbSet<FinanceTransaction> FinanceTransactions { get; }
     DbSet<CashAccount> CashAccounts { get; }
     DbSet<MonthlyClosing> MonthlyClosings { get; }
+    DbSet<ChartOfAccount> ChartOfAccounts { get; }
+    DbSet<JournalEntry> JournalEntries { get; }
+    DbSet<JournalLine> JournalLines { get; }
+    DbSet<SupplierPayable> SupplierPayables { get; }
+    DbSet<EInvoiceDocument> EInvoiceDocuments { get; }
+    DbSet<TeacherPayment> TeacherPayments { get; }
+    DbSet<StudentReceivable> StudentReceivables { get; }
+    DbSet<StudentReceipt> StudentReceipts { get; }
 
     // Internal data & customer directories (strictly split by business segment)
     DbSet<InternalCustomer> InternalCustomers { get; }
     DbSet<InternalResource> InternalResources { get; }
+
+    // SaaS Plans, Subscriptions & Billing
+    DbSet<SaasPlan> SaasPlans { get; }
+    DbSet<TenantSubscription> TenantSubscriptions { get; }
+    DbSet<TenantInvoice> TenantInvoices { get; }
+
+    // Operational Notifications & Alerts
+    DbSet<AppNotification> AppNotifications { get; }
+
+    // CRM & Sales Funnel
+    DbSet<CrmLead> CrmLeads { get; }
+    DbSet<CrmLeadActivity> CrmLeadActivities { get; }
+
+    bool BypassTenantFilter { get; set; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

@@ -37,6 +37,11 @@ public partial class MainWindow : Window, IDisposable
     private string? _sessionUsername;
     private bool _rememberSession;
     private DateTime? _lastApiHealthyAtUtc;
+    private bool _isApiInMaintenance;
+    private long _lastInteraction = Environment.TickCount64;
+
+    internal bool CanPollWorkspace => IsActive && WindowState != WindowState.Minimized &&
+        Environment.TickCount64 - _lastInteraction < 240_000;
     private bool _isSidebarCollapsed;
     private InternalDataViewMode _internalDataMode = InternalDataViewMode.Customers;
     private List<ApiClient.BusinessUnitProfitItem> _cachedBusinessUnits = new();
@@ -63,6 +68,10 @@ public partial class MainWindow : Window, IDisposable
     public MainWindow()
     {
         _apiClient = new ApiClient(LoadApiBaseUrl(), LoadApiTimeout());
+        Activated += (_, _) => _lastInteraction = Environment.TickCount64;
+        PreviewKeyDown += (_, _) => _lastInteraction = Environment.TickCount64;
+        PreviewMouseDown += (_, _) => _lastInteraction = Environment.TickCount64;
+        PreviewMouseWheel += (_, _) => _lastInteraction = Environment.TickCount64;
         _dashboardViewModel = new DashboardViewModel(_apiClient);
         _sessionStore = new SessionStore();
         _apiClient.SessionRefreshed += ApiClient_SessionRefreshed;
@@ -74,6 +83,7 @@ public partial class MainWindow : Window, IDisposable
         ViewDashboardContainer.DataContext = _dashboardViewModel;
         ViewDashboardContainer.OpenCoursesRequested += GoToCourses_Click;
         ViewDashboardContainer.OpenQuestionsRequested += GoToQuestions_Click;
+        ViewDashboardContainer.NavigateRequested += OpenDashboardTarget;
         ViewDashboardContainer.ScopeChanged += DashboardScopeChanged;
         ViewDashboardContainer.RefreshRequested += RefreshDashboard_Click;
         ViewQuestionsContainer.SetViewModel(new QuestionBankViewModel(_apiClient));
@@ -272,7 +282,8 @@ public partial class MainWindow : Window, IDisposable
         UpdateThemeButton(ThemeService.Instance.CurrentTheme);
         ThemeService.SetWindowDarkMode(this, ThemeService.Instance.IsDark);
         RefreshQuickLoginAccounts();
-        await Task.WhenAll(RefreshApiHealthAsync(), RestoreRememberedSessionAsync());
+        await RefreshApiHealthAsync();
+        await RestoreRememberedSessionAsync();
     }
 
     private async Task RefreshApiHealthAsync()
@@ -281,10 +292,12 @@ public partial class MainWindow : Window, IDisposable
         {
             using var probeCts = new CancellationTokenSource(ApiHealthProbeTimeout);
             var health = await _apiClient.CheckHealthAsync(probeCts.Token);
-            SetApiHealthState(health.IsHealthy);
+            _isApiInMaintenance = health.IsMaintenance;
+            SetApiHealthState(health.IsHealthy, health.IsMaintenance ? "Máy chủ xác thực: Đang bảo trì" : null);
         }
         catch
         {
+            _isApiInMaintenance = false;
             SetApiHealthState(false);
         }
     }
@@ -292,6 +305,7 @@ public partial class MainWindow : Window, IDisposable
     private async Task<bool> WaitForApiReadyAsync(CancellationToken cancellationToken = default)
     {
         var deadline = DateTime.UtcNow + ApiReadyWaitTimeout;
+        _isApiInMaintenance = false;
         SetApiHealthState(false, "Máy chủ xác thực: Đang khởi động...");
 
         while (DateTime.UtcNow < deadline)
@@ -300,8 +314,15 @@ public partial class MainWindow : Window, IDisposable
             probeCts.CancelAfter(ApiHealthProbeTimeout);
 
             var health = await _apiClient.CheckHealthAsync(probeCts.Token);
+            if (health.IsMaintenance)
+            {
+                _isApiInMaintenance = true;
+                SetApiHealthState(false, "Máy chủ xác thực: Đang bảo trì");
+                return false;
+            }
             if (health.IsHealthy)
             {
+                _isApiInMaintenance = false;
                 SetApiHealthState(true);
                 return true;
             }
@@ -365,12 +386,16 @@ public partial class MainWindow : Window, IDisposable
             _sessionStore.Save(savedSession.Username, activeSession);
             await EnterAppShellAsync();
         }
-        catch (HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
         {
-            ClearRememberedSession();
+            _apiClient.SetBearerToken(null);
             RefreshQuickLoginAccounts();
             SetLoginBusy(false);
-            ShowLoginError("Không thể khôi phục phiên đăng nhập. Vui lòng đăng nhập lại khi mạng nội bộ sẵn sàng.");
+            var maintenance = _isApiInMaintenance ||
+                (ex is HttpRequestException hre && hre.Message.Contains("bảo trì", StringComparison.OrdinalIgnoreCase));
+            ShowLoginError(maintenance
+                ? "Hệ thống đang bảo trì. Phiên đã lưu được giữ lại, vui lòng thử lại sau."
+                : "Máy chủ chưa sẵn sàng. Phiên đã lưu được giữ lại, vui lòng thử lại sau.");
         }
         catch (Exception)
         {
@@ -419,6 +444,7 @@ public partial class MainWindow : Window, IDisposable
 
     private void ResetSessionState()
     {
+        ViewServers.SetBackupAccess(false);
         _currentUser = null;
         _loadedViews.Clear();
         _viewLoadTasks.Clear();
@@ -582,7 +608,7 @@ public partial class MainWindow : Window, IDisposable
                    $"• Trạng thái máy chủ: {(isHealthy ? "Đang hoạt động (Trực tuyến)" : "Chưa kết nối / Đang kiểm tra")}\n" +
                    "• Giao thức bảo mật: JWT Bearer Token + AES-256 GCM\n" +
                    "• Phân hệ: EdTech, Fashion, HRM, Finance\n" +
-                   "• Phiên bản: v2.7.7 (Windows x64 Enterprise Edition)";
+                   "• Phiên bản: v3.0.0 (Windows x64 Enterprise Edition)";
         MessageBox.Show(info, "Thông tin hệ thống MOLY", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 

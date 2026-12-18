@@ -28,14 +28,98 @@ public class AuthController : BaseApiController
     {
         PreventTokenCaching();
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var result = await _authService.LoginAsync(request, ipAddress, ct);
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.LoginAsync(request, ipAddress, ct, userAgent);
 
         if (!result.Succeeded)
         {
             return Unauthorized(ApiResponse<LoginResponse>.Fail("Không thể đăng nhập với thông tin đã cung cấp."));
         }
 
-        return Ok(ApiResponse<LoginResponse>.Ok(result.Value!, "Đăng nhập thành công."));
+        return Ok(ApiResponse<LoginResponse>.Ok(
+            result.Value!,
+            result.Value!.RequiresTwoFactor ? "Vui lòng nhập mã xác thực 2 lớp (2FA)." : "Đăng nhập thành công."));
+    }
+
+    [HttpPost("2fa/verify-login")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth-login")]
+    [ProducesResponseType(typeof(ApiResponse<LoginResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<LoginResponse>), StatusCodes.Status401Unauthorized)]
+    public async Task<IActionResult> VerifyTwoFactorLogin([FromBody] VerifyTwoFactorLoginRequest request, CancellationToken ct)
+    {
+        PreventTokenCaching();
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.VerifyTwoFactorLoginAsync(request, ipAddress, userAgent, ct);
+
+        if (!result.Succeeded)
+        {
+            return Unauthorized(ApiResponse<LoginResponse>.Fail(result.Errors.FirstOrDefault() ?? "Xác thực 2FA thất bại."));
+        }
+
+        return Ok(ApiResponse<LoginResponse>.Ok(result.Value!, "Xác thực 2FA và đăng nhập thành công."));
+    }
+
+    [HttpPost("2fa/setup")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorSetupResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> SetupTwoFactor(CancellationToken ct)
+    {
+        var result = await _authService.SetupTwoFactorAsync(ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<TwoFactorSetupResponse>.Fail(result.Errors.FirstOrDefault() ?? "Không thể tạo khóa 2FA."));
+
+        return Ok(ApiResponse<TwoFactorSetupResponse>.Ok(result.Value!, "Đã khởi tạo khóa bảo mật 2FA."));
+    }
+
+    [HttpPost("2fa/enable")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<TwoFactorEnableResponse>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> EnableTwoFactor([FromBody] VerifyTwoFactorCodeRequest request, CancellationToken ct)
+    {
+        var result = await _authService.EnableTwoFactorAsync(request, ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<TwoFactorEnableResponse>.Fail(result.Errors.FirstOrDefault() ?? "Bật 2FA thất bại."));
+
+        return Ok(ApiResponse<TwoFactorEnableResponse>.Ok(result.Value!, "Đã bật xác thực 2 lớp (2FA). Hãy lưu lại 8 mã khôi phục."));
+    }
+
+    [HttpPost("2fa/disable")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DisableTwoFactor([FromBody] DisableTwoFactorRequest request, CancellationToken ct)
+    {
+        var result = await _authService.DisableTwoFactorAsync(request, ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Tắt 2FA thất bại."));
+
+        return Ok(ApiResponse<string>.Ok("Đã tắt xác thực 2 lớp (2FA).", "Đã tắt xác thực 2 lớp (2FA)."));
+    }
+
+    [HttpGet("sessions")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<ActiveSessionDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetSessions(CancellationToken ct)
+    {
+        var result = await _authService.GetActiveSessionsAsync(ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<IReadOnlyList<ActiveSessionDto>>.Fail(result.Errors.FirstOrDefault() ?? "Không tải được danh sách thiết bị."));
+
+        return Ok(ApiResponse<IReadOnlyList<ActiveSessionDto>>.Ok(result.Value!));
+    }
+
+    [HttpDelete("sessions/{sessionId:guid}")]
+    [Authorize]
+    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RevokeSession(Guid sessionId, CancellationToken ct)
+    {
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _authService.RevokeSessionAsync(sessionId, ipAddress, ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Không thể đăng xuất phiên này."));
+
+        return Ok(ApiResponse<string>.Ok("Đã đăng xuất thiết bị khỏi hệ thống.", "Đã đăng xuất thiết bị khỏi hệ thống."));
     }
 
     [HttpPost("refresh-token")]
@@ -47,7 +131,8 @@ public class AuthController : BaseApiController
     {
         PreventTokenCaching();
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var result = await _authService.RefreshTokenAsync(request, ipAddress, ct);
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.RefreshTokenAsync(request, ipAddress, ct, userAgent);
 
         if (!result.Succeeded)
         {
@@ -130,5 +215,24 @@ public class AuthController : BaseApiController
         return Ok(ApiResponse<string>.Ok(
             "Yêu cầu cấp lại mật khẩu đã được gửi đến Quản trị viên Tổng công ty.",
             "Yêu cầu cấp lại mật khẩu đã được gửi thành công đến Quản trị viên Tổng công ty. Vui lòng liên hệ Admin để nhận mật khẩu mới."));
+    }
+
+    [HttpPost("reset-password")]
+    [AllowAnonymous]
+    [EnableRateLimiting("auth-login")]
+    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> ResetPassword([FromBody] CompletePasswordResetRequest request, CancellationToken ct)
+    {
+        PreventTokenCaching();
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _authService.CompletePasswordResetAsync(request, ipAddress, ct);
+
+        if (!result.Succeeded)
+        {
+            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Đặt lại mật khẩu thất bại."));
+        }
+
+        return Ok(ApiResponse<string>.Ok("Đặt lại mật khẩu thành công.", "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới."));
     }
 }

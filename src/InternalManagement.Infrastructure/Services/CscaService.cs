@@ -8,6 +8,7 @@ using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.Integration.Interfaces;
 using InternalManagement.Application.Features.Integration.Models;
 using InternalManagement.Application.Features.MasterData.Services;
+using InternalManagement.Application.Features.Saas.Services;
 using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.Documents;
 using InternalManagement.Domain.Entities.Integration;
@@ -27,6 +28,7 @@ public sealed partial class CscaService : ICscaService
     private readonly ILmsAccessLifecycleService? _lmsAccessLifecycleService;
     private readonly IApplicationDbContext? _integrationDb;
     private readonly ILmsOutboxDispatcher? _lmsOutboxDispatcher;
+    private readonly ITenantQuotaService? _quotaService;
 
     public CscaService(
         ICscaDbContext db,
@@ -37,7 +39,8 @@ public sealed partial class CscaService : ICscaService
         IFinancePostingService? financePostingService = null,
         ILmsAccessLifecycleService? lmsAccessLifecycleService = null,
         IApplicationDbContext? integrationDb = null,
-        ILmsOutboxDispatcher? lmsOutboxDispatcher = null)
+        ILmsOutboxDispatcher? lmsOutboxDispatcher = null,
+        ITenantQuotaService? quotaService = null)
     {
         _db = db;
         _currentUser = currentUser;
@@ -48,6 +51,7 @@ public sealed partial class CscaService : ICscaService
         _lmsAccessLifecycleService = lmsAccessLifecycleService;
         _integrationDb = integrationDb;
         _lmsOutboxDispatcher = lmsOutboxDispatcher;
+        _quotaService = quotaService;
     }
 
     private async Task<(Guid CompanyId, Guid? BusinessUnitId)> GetContextAsync(CancellationToken ct)

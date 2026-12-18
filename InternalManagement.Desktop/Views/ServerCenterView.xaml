@@ -1,0 +1,127 @@
+<UserControl x:Class="InternalManagement.Desktop.Views.ServerCenterView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:views="clr-namespace:InternalManagement.Desktop.Views"
+ Foreground="{DynamicResource TextDarkBrush}">
+ <UserControl.Resources>
+  <Style x:Key="Panel" TargetType="Border">
+   <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderLightBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="Padding" Value="16"/>
+   <Setter Property="Margin" Value="0,0,0,12"/>
+  </Style>
+  <Style x:Key="Muted" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+   <Setter Property="FontSize" Value="12"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Heading" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="16"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="{DynamicResource TextDarkBrush}"/>
+  </Style>
+  <Style x:Key="Table" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+   <Setter Property="AutoGenerateColumns" Value="False"/>
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="CanUserAddRows" Value="False"/>
+   <Setter Property="SelectionMode" Value="Single"/>
+   <Setter Property="SelectionUnit" Value="FullRow"/>
+   <Setter Property="RowHeight" Value="48"/>
+   <Setter Property="HeadersVisibility" Value="Column"/>
+   <Setter Property="MinHeight" Value="100"/>
+  </Style>
+ </UserControl.Resources>
+ <TabControl x:Name="ServerTabs" Background="Transparent" BorderThickness="0">
+ <TabItem Header="Railway" Padding="14,7">
+ <StackPanel Margin="0,12,0,0">
+  <DockPanel Margin="0,0,0,10">
+   <Button DockPanel.Dock="Right" Content="↻   Làm mới" Style="{StaticResource PrimaryGradientButton}" Height="36" Padding="16,0" Click="Refresh_Click"/>
+   <ComboBox x:Name="Project" Width="204" Height="35" SelectionChanged="Filter_Changed" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,0,14,0"/>
+   <TextBlock x:Name="Status" VerticalAlignment="Center" Style="{StaticResource Muted}" Margin="0,0,10,0"/>
+  </DockPanel>
+  <ProgressBar Name="Busy" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,10"/>
+  <TextBlock Name="Notice" Foreground="#D97706" TextWrapping="Wrap" Margin="0,0,0,8"/>
+  <UniformGrid Name="Cards" Columns="4" Margin="-4,0,-4,0"/>
+  <Border Style="{StaticResource Panel}">
+   <StackPanel>
+    <DockPanel Margin="0,0,0,8">
+     <CheckBox Name="Warnings" DockPanel.Dock="Right" Content="Chỉ cảnh báo" Click="Filter_Changed" VerticalAlignment="Center" ToolTip="Lỗi triển khai, HTTP 5xx hoặc CPU, RAM, ổ đĩa từ 85%"/>
+     <TextBlock Style="{StaticResource Heading}" Text="Dịch vụ theo môi trường"/>
+    </DockPanel>
+    <TextBlock Style="{StaticResource Muted}" Text="Trạng thái bản deploy mới nhất • CPU và RAM hiện tại • HTTP và mạng công khai trong 1 giờ. Chọn dịch vụ để xem biểu đồ." Margin="0,0,0,10"/>
+    <DataGrid x:Name="ServicesGrid" Style="{StaticResource Table}" MaxHeight="345" SelectionChanged="Detail_Changed">
+     <DataGrid.Columns>
+      <DataGridTemplateColumn Header="Dịch vụ" Width="2*" MinWidth="186" SortMemberPath="Name">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <StackPanel VerticalAlignment="Center" Margin="6,0" ToolTip="{Binding Region}">
+         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+         <TextBlock Text="{Binding Location}" FontSize="11" Opacity=".78" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="Triển khai" Width="125" SortMemberPath="State">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+         <Ellipse Width="8" Height="8" Margin="4,0,7,0">
+          <Ellipse.Style><Style TargetType="Ellipse">
+           <Setter Property="Fill" Value="#94A3B8"/>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding State}" Value="SUCCESS"><Setter Property="Fill" Value="#10B981"/></DataTrigger>
+            <DataTrigger Binding="{Binding State}" Value="CRON"><Setter Property="Fill" Value="#6366F1"/></DataTrigger>
+            <DataTrigger Binding="{Binding Warning}" Value="True"><Setter Property="Fill" Value="#F59E0B"/></DataTrigger>
+           </Style.Triggers>
+          </Style></Ellipse.Style>
+         </Ellipse>
+         <TextBlock Text="{Binding Label}"/>
+        </StackPanel>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTextColumn Header="vCPU" Binding="{Binding Cpu, StringFormat=0.####, TargetNullValue=—}" Width="80"/>
+      <DataGridTextColumn Header="RAM (MB)" Binding="{Binding Ram, StringFormat=N1, TargetNullValue=—}" Width="95"/>
+      <DataGridTextColumn Header="Mạng (MB)" Binding="{Binding Traffic}" Width="*" MinWidth="143"/>
+      <DataGridTextColumn Header="HTTP" Binding="{Binding Requests, TargetNullValue=—}" Width="72"/>
+      <DataGridTextColumn Header="5xx" Binding="{Binding Errors, TargetNullValue=—}" Width="60"/>
+      <DataGridTextColumn Header="P95 (ms)" Binding="{Binding P95, TargetNullValue=—}" Width="85"/>
+      <DataGridTextColumn Header="Ổ đĩa" Binding="{Binding Storage}" Width="160"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <TextBlock Name="Empty" Style="{StaticResource Muted}"/>
+    <DockPanel Margin="0,14,0,4">
+     <ComboBox Name="WindowPicker" DockPanel.Dock="Right" Width="105" Height="32" SelectedIndex="0" SelectionChanged="Detail_Changed">
+      <ComboBoxItem Content="1 giờ"/><ComboBoxItem Content="6 giờ"/><ComboBoxItem Content="24 giờ"/><ComboBoxItem Content="7 ngày"/>
+     </ComboBox>
+     <TextBlock x:Name="Title" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+    </DockPanel>
+    <TextBlock Name="Details" Style="{StaticResource Muted}"/>
+    <UniformGrid Name="Plots" Columns="4" Margin="0,12,0,0"/>
+   </StackPanel>
+  </Border>
+  <Border Style="{StaticResource Panel}">
+   <views:ServerOperationsView x:Name="Operations"/>
+  </Border>
+  <Border Style="{StaticResource Panel}">
+   <StackPanel>
+    <TextBlock Style="{StaticResource Heading}" Text="Chi phí theo dự án  ·  USD"/>
+    <TextBlock Style="{StaticResource Muted}" Margin="0,5,0,12" Text="Tất cả môi trường, trước tín dụng và phí gói. Dự báo tuyến tính sau 24 giờ đầu kỳ. Chọn dự án để xem từng dịch vụ."/>
+    <DataGrid Name="CostsGrid" Style="{StaticResource Table}" MaxHeight="320">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Dự án" Binding="{Binding Name}" Width="*" MinWidth="145"/>
+      <DataGridTextColumn Header="Kỳ hiện tại" Binding="{Binding Current, StringFormat=N4, TargetNullValue=—}" Width="108"/>
+      <DataGridTextColumn Header="Kỳ trước" Binding="{Binding Previous, StringFormat=N2, TargetNullValue=—}" Width="99"/>
+      <DataGridTextColumn Header="Dự báo" Binding="{Binding Forecast, StringFormat=N2, TargetNullValue=—}" Width="95"/>
+      <DataGridTextColumn Header="Chu kỳ" Binding="{Binding Period}" Width="170"/>
+      <DataGridTextColumn Header="Workspace" Binding="{Binding Workspace}" Width="*" MinWidth="150"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <TextBlock Text="{Binding SelectedItem.Breakdown, ElementName=CostsGrid}" TextWrapping="Wrap" Margin="4,10,4,0" LineHeight="22" FontSize="12"/>
+   </StackPanel>
+  </Border>
+ </StackPanel>
+ </TabItem>
+ <TabItem x:Name="ProvidersTab" Header="Dịch vụ &amp; AI" Padding="14,7" Visibility="Collapsed">
+  <views:ProviderCostsView x:Name="Providers" Margin="0,12,0,0"/>
+ </TabItem>
+ </TabControl>
+</UserControl>

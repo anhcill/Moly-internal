@@ -32,6 +32,11 @@ public partial class EmployeesView : UserControl
         DataContext = viewModel;
     }
 
+    public void ConfigureHrRequests(ApiClient apiClient, Action<string, bool>? statusCallback = null)
+    {
+        HrRequestsContractsTabView.Configure(apiClient, statusCallback);
+    }
+
     public event RoutedEventHandler? BlacklistRequested;
     public event RoutedEventHandler? CreateRequested;
     public event RoutedEventHandler? DeleteRequested;
@@ -65,6 +70,13 @@ public partial class EmployeesView : UserControl
     private void UpdateResignedReason_Click(object sender, RoutedEventArgs e) => UpdateResignedReasonRequested?.Invoke(sender, e);
     private void EmployeesDataGrid_MouseDoubleClick(object sender, MouseButtonEventArgs e) => OpenEmployeeRequested?.Invoke(sender, e);
     private void EmployeeDeptFilter_SelectionChanged(object sender, SelectionChangedEventArgs e) => DepartmentFilterChanged?.Invoke(sender, e);
-    private void EmployeesTabs_SelectionChanged(object sender, SelectionChangedEventArgs e) => TabChanged?.Invoke(sender, e);
+    private void EmployeesTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source == EmployeesTabs && EmployeesTabs.SelectedItem == HrRequestsTab)
+        {
+            _ = HrRequestsContractsTabView.EnsureLoadedAsync();
+        }
+        TabChanged?.Invoke(sender, e);
+    }
     private void EmployeeSearch_TextChanged(object sender, TextChangedEventArgs e) => SearchChanged?.Invoke(sender, e);
 }

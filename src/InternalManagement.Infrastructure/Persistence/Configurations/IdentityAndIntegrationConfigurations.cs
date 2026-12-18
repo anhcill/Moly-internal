@@ -12,6 +12,8 @@ namespace InternalManagement.Infrastructure.Persistence.Configurations;
 
 public class IdentityConfigurations :
     IEntityTypeConfiguration<Company>,
+    IEntityTypeConfiguration<TenantSetting>,
+    IEntityTypeConfiguration<CompanyModule>,
     IEntityTypeConfiguration<BusinessUnit>,
     IEntityTypeConfiguration<Branch>,
     IEntityTypeConfiguration<Department>,
@@ -21,6 +23,7 @@ public class IdentityConfigurations :
     IEntityTypeConfiguration<UserRole>,
     IEntityTypeConfiguration<RolePermission>,
     IEntityTypeConfiguration<UserRefreshToken>,
+    IEntityTypeConfiguration<PasswordResetToken>,
     IEntityTypeConfiguration<AuditLog>,
     IEntityTypeConfiguration<Document>
 {
@@ -43,12 +46,42 @@ public class IdentityConfigurations :
         builder.HasQueryFilter(b => !b.IsDeleted);
     }
 
+    public void Configure(EntityTypeBuilder<TenantSetting> builder)
+    {
+        builder.HasKey(t => t.Id);
+        builder.HasIndex(t => t.CompanyId).IsUnique();
+        builder.Property(t => t.BrandName).HasMaxLength(200).IsRequired();
+        builder.Property(t => t.LogoUrl).HasMaxLength(1000);
+        builder.Property(t => t.PrimaryColor).HasMaxLength(32).IsRequired();
+        builder.Property(t => t.Timezone).HasMaxLength(100).IsRequired();
+        builder.Property(t => t.CurrencyCode).HasMaxLength(16).IsRequired();
+        builder.Property(t => t.PhoneNumber).HasMaxLength(50);
+        builder.Property(t => t.Email).HasMaxLength(200);
+        builder.Property(t => t.Website).HasMaxLength(300);
+        builder.Property(t => t.InvoiceFooterNote).HasMaxLength(1000);
+        builder.HasOne(t => t.Company).WithOne(c => c.TenantSetting).HasForeignKey<TenantSetting>(t => t.CompanyId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasQueryFilter(t => !t.Company.IsDeleted);
+    }
+
+    public void Configure(EntityTypeBuilder<CompanyModule> builder)
+    {
+        builder.HasKey(m => m.Id);
+        builder.HasIndex(m => new { m.CompanyId, m.ModuleCode }).IsUnique();
+        builder.Property(m => m.ModuleCode).HasMaxLength(64).IsRequired();
+        builder.HasOne(m => m.Company).WithMany(c => c.Modules).HasForeignKey(m => m.CompanyId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasQueryFilter(m => !m.Company.IsDeleted);
+    }
+
     public void Configure(EntityTypeBuilder<Branch> builder)
     {
         builder.HasKey(b => b.Id);
         builder.HasIndex(b => new { b.CompanyId, b.Code }).IsUnique();
         builder.Property(b => b.Code).HasMaxLength(50).IsRequired();
         builder.Property(b => b.Name).HasMaxLength(200).IsRequired();
+        builder.Property(b => b.Address).HasMaxLength(500);
+        builder.Property(b => b.PhoneNumber).HasMaxLength(50);
+        builder.Property(b => b.Email).HasMaxLength(200);
+        builder.Property(b => b.ManagerName).HasMaxLength(200);
         builder.HasOne(b => b.Company).WithMany(c => c.Branches).HasForeignKey(b => b.CompanyId).OnDelete(DeleteBehavior.Restrict);
         builder.HasQueryFilter(b => !b.Company.IsDeleted);
     }
@@ -118,6 +151,17 @@ public class IdentityConfigurations :
         builder.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
         builder.Property(t => t.ReplacedByTokenHash).HasMaxLength(64);
         builder.HasOne(t => t.User).WithMany(u => u.RefreshTokens).HasForeignKey(t => t.UserId);
+        builder.HasQueryFilter(t => !t.User.IsDeleted);
+    }
+
+    public void Configure(EntityTypeBuilder<PasswordResetToken> builder)
+    {
+        builder.HasKey(t => t.Id);
+        builder.HasIndex(t => t.TokenHash).IsUnique();
+        builder.HasIndex(t => new { t.UserId, t.ExpiresAt });
+        builder.Property(t => t.TokenHash).HasMaxLength(64).IsRequired();
+        builder.Property(t => t.RequestedByIp).HasMaxLength(64);
+        builder.HasOne(t => t.User).WithMany(u => u.PasswordResetTokens).HasForeignKey(t => t.UserId);
         builder.HasQueryFilter(t => !t.User.IsDeleted);
     }
 

@@ -380,26 +380,15 @@ public partial class MainWindow
 
     private async void CreateCourseDialog_Click(object sender, RoutedEventArgs e)
     {
-        if (!PromptDialog.TryShow(this, "Tạo khóa học", new[]
-        {
-            new PromptField("title", "Tên khóa học"),
-            new PromptField("price", "Học phí", InitialValue: "0"),
-            new PromptField("description", "Mô tả", IsRequired: false)
-        }, out var values)) return;
-
-        if (!decimal.TryParse(values["price"], out var price) || price < 0)
-        {
-            MessageBox.Show("Học phí phải là số không âm.", "Dữ liệu không hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
+        if (!CscaCourseDialog.TryShowCreate(this, _cachedCourses, out var dialogResult) || dialogResult is null)
             return;
-        }
 
-        var newTitle = values["title"];
         await RunWithBusyAsync("Đang tạo khóa học mới...", async () =>
         {
-            var success = await _apiClient.CreateCourseAsync(newTitle, price, values["description"]);
+            var success = await _apiClient.CreateCourseAsync(dialogResult.Title, dialogResult.Price, dialogResult.Description);
             if (success)
             {
-                MessageBox.Show($"Tạo thành công khóa học: '{newTitle}'!", "Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show($"Tạo thành công khóa học: '{dialogResult.Title}'!", "Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
                 await LoadCoursesAsync();
                 await LoadDashboardMetricsAsync();
             }
@@ -418,32 +407,21 @@ public partial class MainWindow
             return;
         }
 
-        if (!PromptDialog.TryShow(this, $"Sửa khóa học — {course.Title}", new[]
-        {
-            new PromptField("title", "Tên khóa học", course.Title),
-            new PromptField("price", "Học phí (VND)", course.Price.ToString("0", CultureInfo.InvariantCulture)),
-            new PromptField("slug", "Slug URL", course.Slug, IsRequired: false),
-            new PromptField("description", "Mô tả", course.Description, IsRequired: false),
-            new PromptField("status", "Trạng thái", course.Status, Options: new[]
-            {
-                new PromptOption("Published", "Published (Đã xuất bản)"),
-                new PromptOption("Draft", "Draft (Bản nháp)"),
-                new PromptOption("Archived", "Archived (Lưu trữ)")
-            })
-        }, out var values)) return;
-
-        if (!decimal.TryParse(values["price"], NumberStyles.Number, CultureInfo.InvariantCulture, out var price) || price < 0)
-        {
-            MessageBox.Show("Học phí phải là số không âm.", "Dữ liệu không hợp lệ", MessageBoxButton.OK, MessageBoxImage.Warning);
+        if (!CscaCourseDialog.TryShowEdit(this, _cachedCourses, course, out var dialogResult) || dialogResult is null)
             return;
-        }
 
         await RunWithBusyAsync("Đang cập nhật khóa học...", async () =>
         {
-            var success = await _apiClient.UpdateCourseAsync(course.Id, values["title"], price, values["description"], values["status"], values["slug"]);
+            var success = await _apiClient.UpdateCourseAsync(
+                course.Id,
+                dialogResult.Title,
+                dialogResult.Price,
+                dialogResult.Description,
+                dialogResult.Status,
+                dialogResult.Slug);
             if (success)
             {
-                MessageBox.Show($"Cập nhật thành công khóa học: '{values["title"]}'!", "Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show($"Cập nhật thành công khóa học: '{dialogResult.Title}'!", "Thành Công", MessageBoxButton.OK, MessageBoxImage.Information);
                 await LoadCoursesAsync();
                 await LoadDashboardMetricsAsync();
             }
@@ -632,6 +610,46 @@ public partial class MainWindow
     }
 
     private bool _isCscaFilterSyncing;
+    private string? _selectedCscaSubjectCode;
+    private string? _selectedCscaBatch;
+
+    private void SelectCscaSubjectTab(string? subjectCode)
+    {
+        _selectedCscaSubjectCode = string.IsNullOrWhiteSpace(subjectCode) ? null : subjectCode;
+        _isCscaFilterSyncing = true;
+        try
+        {
+            if (CscaSubjectTabAllButton != null) CscaSubjectTabAllButton.IsChecked = string.IsNullOrWhiteSpace(_selectedCscaSubjectCode);
+            if (CscaSubjectTabMathButton != null) CscaSubjectTabMathButton.IsChecked = _selectedCscaSubjectCode == CscaCatalogHelper.SubjectMath;
+            if (CscaSubjectTabPhysicsButton != null) CscaSubjectTabPhysicsButton.IsChecked = _selectedCscaSubjectCode == CscaCatalogHelper.SubjectPhysics;
+            if (CscaSubjectTabChemistryButton != null) CscaSubjectTabChemistryButton.IsChecked = _selectedCscaSubjectCode == CscaCatalogHelper.SubjectChemistry;
+            if (CscaSubjectTabChineseSciButton != null) CscaSubjectTabChineseSciButton.IsChecked = _selectedCscaSubjectCode == CscaCatalogHelper.SubjectChineseSci;
+            if (CscaSubjectTabChineseSocButton != null) CscaSubjectTabChineseSocButton.IsChecked = _selectedCscaSubjectCode == CscaCatalogHelper.SubjectChineseSoc;
+        }
+        finally
+        {
+            _isCscaFilterSyncing = false;
+        }
+    }
+
+    private void CscaSubjectTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_isUiReady || _isCscaFilterSyncing) return;
+        if (sender is RadioButton rb)
+        {
+            var tag = rb.Tag as string;
+            _selectedCscaSubjectCode = string.IsNullOrWhiteSpace(tag) ? null : tag;
+            ApplyCscaClassFilter();
+        }
+    }
+
+    private void CscaBatchFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_isUiReady || _isCscaFilterSyncing) return;
+        var selected = CscaBatchFilterComboBox.SelectedItem as string;
+        _selectedCscaBatch = string.IsNullOrWhiteSpace(selected) || selected == "Tất cả đợt" ? null : selected;
+        ApplyCscaClassFilter();
+    }
 
     private void CscaCourseFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         => UpdateCscaCourseFilter(CscaCourseFilterComboBox, CscaFinanceCourseFilterComboBox);

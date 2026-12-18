@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Compression;
+using System.Text.Json;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Entities.CscaInterview;
@@ -259,7 +260,13 @@ public class PayrollServiceTests
         cancelled.Succeeded.Should().BeTrue();
         cancelled.Value!.Status.Should().Be(PayrollStatus.Cancelled);
         (await db.PayrollPeriods.CountAsync()).Should().Be(1);
-        (await db.AuditLogs.SingleAsync()).Action.Should().Be("Cancel");
+        var audit = await db.AuditLogs.SingleAsync(log => log.Action == "Cancel");
+        audit.EntityName.Should().Be(nameof(PayrollPeriod));
+        audit.EntityId.Should().Be(original.Value.Id.ToString());
+        audit.CompanyId.Should().Be(original.Value.CompanyId);
+        using var change = JsonDocument.Parse(audit.NewValues!);
+        change.RootElement.GetProperty("Status").GetString().Should().Be("Cancelled");
+        change.RootElement.GetProperty("Reason").GetString().Should().Be("Tạo nhầm kỳ");
 
         var replacement = await service.CreatePayrollPeriodAsync(request, CancellationToken.None);
         replacement.Succeeded.Should().BeTrue();
@@ -305,7 +312,13 @@ public class PayrollServiceTests
         result.Value!.ContentType.Should().Be("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         result.Value.FileName.Should().EndWith(".xlsx");
         result.Value.Content.Should().NotBeEmpty();
-        (await db.AuditLogs.SingleAsync()).Action.Should().Be("Export");
+        var audit = await db.AuditLogs.SingleAsync(log => log.Action == "Export");
+        audit.EntityName.Should().Be(nameof(PayrollPeriod));
+        audit.EntityId.Should().Be(period.Id.ToString());
+        audit.CompanyId.Should().Be(period.CompanyId);
+        using var export = JsonDocument.Parse(audit.NewValues!);
+        export.RootElement.GetProperty("Format").GetString().Should().Be("xlsx");
+        export.RootElement.GetProperty("RecordCount").GetInt32().Should().Be(1);
 
         using var archive = new ZipArchive(new MemoryStream(result.Value.Content), ZipArchiveMode.Read);
         archive.GetEntry("[Content_Types].xml").Should().NotBeNull();

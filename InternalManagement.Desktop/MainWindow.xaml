@@ -63,21 +63,15 @@
                             <Button x:Name="SidebarToggleButton" Grid.Row="0" Grid.Column="1" Content="‹" Style="{StaticResource SidebarToggleButtonStyle}" Margin="8,0,0,0" ToolTip="Thu gọn thanh chức năng" Click="SidebarToggleButton_Click" />
                         </Grid>
 
-                        <Border x:Name="ActiveSegmentCard" Background="#0F172A" CornerRadius="8" Padding="10,6" BorderBrush="#1E293B" BorderThickness="1" Margin="0,0,0,8">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <Border Width="7" Height="7" CornerRadius="3.5" Background="#10B981" VerticalAlignment="Center" Margin="0,0,8,0" />
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Text="MẢNG ĐANG XEM" FontSize="8" FontWeight="SemiBold" Foreground="#64748B" />
-                                    <TextBlock x:Name="ActiveSegmentText" Text="TỔNG HỢP TOÀN CÔNG TY" FontSize="10" FontWeight="SemiBold" Foreground="#E2E8F0" TextTrimming="CharacterEllipsis" Margin="0,1,0,0" />
-                                </StackPanel>
-                            </Grid>
+                        <Border x:Name="ActiveSegmentCard" Margin="12,2,10,9">
+                            <DockPanel>
+                                <Ellipse Width="6" Height="6" Fill="#34D399" Margin="0,0,8,0" />
+                                <TextBlock x:Name="ActiveSegmentText" Text="TỔNG HỢP TOÀN CÔNG TY" FontSize="10.5"
+                                           FontWeight="SemiBold" Foreground="#C4D1E5" TextTrimming="CharacterEllipsis" />
+                            </DockPanel>
                         </Border>
 
-                        <Border x:Name="SegmentSwitcher" Background="#0B1120" CornerRadius="8" Padding="3" BorderBrush="#1E293B" BorderThickness="1" Margin="0,0,0,8">
+                        <Border x:Name="SegmentSwitcher" Background="#141E32" CornerRadius="10" Padding="4" Margin="0,0,0,6">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -85,14 +79,14 @@
                                 </Grid.ColumnDefinitions>
                                 <RadioButton x:Name="SegmentTechnologyButton" Grid.Column="0" GroupName="SegmentSwitcher" Style="{StaticResource SegmentPillRadioButton}" Tag="cong-nghe-giao-duc" Checked="SegmentSelector_Checked" ToolTip="Phân hệ Công nghệ - Giáo dục" Margin="0,0,2,0">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                        <TextBlock Text="&#xE7BE;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="Công nghệ" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="&#xE770;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Công nghệ" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
                                 <RadioButton x:Name="SegmentFashionButton" Grid.Column="1" GroupName="SegmentSwitcher" Style="{StaticResource SegmentPillRadioButton}" Tag="thoi-trang" Checked="SegmentSelector_Checked" ToolTip="Phân hệ Thời trang" Margin="2,0,0,0">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                                         <TextBlock Text="&#xE719;" FontFamily="Segoe MDL2 Assets" FontSize="14" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                        <TextBlock Text="Thời trang" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <TextBlock Text="Thời trang" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </RadioButton>
                             </Grid>
@@ -103,14 +97,18 @@
                     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Focusable="False">
                         <StackPanel>
                             <StackPanel x:Name="CompanyNavigationGroup">
-                                <TextBlock x:Name="CompanyNavigationLabel" Text="TỔNG HỢP TOÀN CÔNG TY" Style="{StaticResource SidebarSectionLabel}" Margin="8,2,0,4" />
+                                <TextBlock x:Name="CompanyNavigationLabel" Text="TOÀN CÔNG TY" Style="{StaticResource SidebarSectionLabel}" Margin="12,2,0,5" />
                                 <RadioButton x:Name="NavDashboard" GroupName="MainNavigation" Content="Tổng quan" Style="{StaticResource NavRadioButton}" IsChecked="True" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavFinance" GroupName="MainNavigation" Content="Tài chính" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavSync" GroupName="MainNavigation" Content="Nhật ký hệ thống" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                <RadioButton x:Name="NavServers" GroupName="MainNavigation" Content="Trung tâm máy chủ" Visibility="Collapsed" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                <RadioButton x:Name="NavUsersRoles" GroupName="MainNavigation" Content="Tài khoản &amp; Phân quyền" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                <RadioButton x:Name="NavCompanySettings" GroupName="MainNavigation" Content="Cài đặt công ty" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                             </StackPanel>
 
                             <StackPanel x:Name="TechnologyNavigationGroup" Visibility="Collapsed">
                                 <TextBlock x:Name="TechnologyNavigationLabel" Text="CÔNG NGHỆ - GIÁO DỤC" Style="{StaticResource SidebarSectionLabel}" />
+                                <RadioButton x:Name="NavTechCrm" GroupName="MainNavigation" Content="CRM · Khách tiềm năng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavCustomers" GroupName="MainNavigation" Content="Học viên &amp; khách hàng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavCourses" GroupName="MainNavigation" Content="Khóa học ▾" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" Click="CoursesNavigationParent_Click" />
                                 <StackPanel x:Name="TechnologyCoursesSubmenu" Margin="14,0,0,5" Visibility="Collapsed">
@@ -129,9 +127,26 @@
                                 <RadioButton x:Name="NavQuestions" GroupName="MainNavigation" Content="Ngân hàng đề &amp; câu hỏi" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavTechResources" GroupName="MainNavigation" Content="Kho đề &amp; tài liệu" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavTechInternalCustomers" GroupName="MainNavigation" Content="Đối tác &amp; khách hàng nội bộ" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                <TextBlock Text="NHÂN SỰ">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource SidebarSectionLabel}">
+                                            <Setter Property="Visibility" Value="{Binding Visibility, ElementName=CompanyNavigationLabel}" />
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavTechEmployees}" Value="Collapsed" />
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavTechAttendance}" Value="Collapsed" />
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavTechPayroll}" Value="Collapsed" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <RadioButton x:Name="NavTechEmployees" GroupName="MainNavigation" Content="Nhân sự &amp; CV" Style="{StaticResource NavRadioButton}" Tag="&#xE77B;" Checked="Nav_Checked" Click="EmployeesNavigationParent_Click" />
                                 <StackPanel x:Name="TechnologyEmployeesSubmenu" Margin="14,0,0,5" Visibility="Collapsed">
-                                    <RadioButton x:Name="NavTechEmployeesWorking" GroupName="TechnologyEmployeesNavigation" Content="Đang làm việc" Style="{StaticResource NavRadioButton}" Tag="&#xE716;" Checked="Nav_Checked" />
+                                    <RadioButton x:Name="NavTechEmployeesWorking" GroupName="TechnologyEmployeesNavigation" Content="Đang làm việc" Style="{StaticResource NavRadioButton}" Tag="&#xE8FA;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavTechEmployeesProfiles" GroupName="TechnologyEmployeesNavigation" Content="Hồ sơ &amp; CV" Style="{StaticResource NavRadioButton}" Tag="&#xE8A5;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavTechEmployeesMissingCv" GroupName="TechnologyEmployeesNavigation" Content="Thiếu CV" Style="{StaticResource NavRadioButton}" Tag="&#xE7BA;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavTechEmployeesResigned" GroupName="TechnologyEmployeesNavigation" Content="Đã nghỉ việc" Style="{StaticResource NavRadioButton}" Tag="&#xE7E8;" Checked="Nav_Checked" />
@@ -151,6 +166,7 @@
 
                             <StackPanel x:Name="FashionNavigationGroup" Visibility="Collapsed">
                                 <TextBlock x:Name="FashionNavigationLabel" Text="THỜI TRANG" Style="{StaticResource SidebarSectionLabel}" />
+                                <RadioButton x:Name="NavFashionCrm" GroupName="MainNavigation" Content="CRM · Khách tiềm năng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavFashionResources" GroupName="MainNavigation" Content="Kế hoạch &amp; mẫu thiết kế" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 <RadioButton x:Name="NavFashion" GroupName="MainNavigation" Content="Sản phẩm · kho · đơn hàng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" Click="FashionNavigationParent_Click" Visibility="Collapsed" />
                                 <StackPanel x:Name="FashionInventorySubmenu" Margin="14,0,0,5" Visibility="Collapsed">
@@ -165,9 +181,26 @@
                                     <RadioButton x:Name="NavFashionOrders" GroupName="FashionInventoryNavigation" Content="Đơn hàng" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
                                 </StackPanel>
                                 <RadioButton x:Name="NavFashionInternalCustomers" GroupName="MainNavigation" Content="Khách hàng &amp; đối tác nội bộ" Style="{StaticResource NavRadioButton}" Checked="Nav_Checked" />
+                                <TextBlock Text="NHÂN SỰ">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource SidebarSectionLabel}">
+                                            <Setter Property="Visibility" Value="{Binding Visibility, ElementName=CompanyNavigationLabel}" />
+                                            <Style.Triggers>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavFashionEmployees}" Value="Collapsed" />
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavFashionAttendance}" Value="Collapsed" />
+                                                        <Condition Binding="{Binding Visibility, ElementName=NavFashionPayroll}" Value="Collapsed" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <RadioButton x:Name="NavFashionEmployees" GroupName="MainNavigation" Content="Nhân sự &amp; CV" Style="{StaticResource NavRadioButton}" Tag="&#xE77B;" Checked="Nav_Checked" Click="EmployeesNavigationParent_Click" />
                                 <StackPanel x:Name="FashionEmployeesSubmenu" Margin="14,0,0,5" Visibility="Collapsed">
-                                    <RadioButton x:Name="NavFashionEmployeesWorking" GroupName="FashionEmployeesNavigation" Content="Đang làm việc" Style="{StaticResource NavRadioButton}" Tag="&#xE716;" Checked="Nav_Checked" />
+                                    <RadioButton x:Name="NavFashionEmployeesWorking" GroupName="FashionEmployeesNavigation" Content="Đang làm việc" Style="{StaticResource NavRadioButton}" Tag="&#xE8FA;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavFashionEmployeesProfiles" GroupName="FashionEmployeesNavigation" Content="Hồ sơ &amp; CV" Style="{StaticResource NavRadioButton}" Tag="&#xE8A5;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavFashionEmployeesMissingCv" GroupName="FashionEmployeesNavigation" Content="Thiếu CV" Style="{StaticResource NavRadioButton}" Tag="&#xE7BA;" Checked="Nav_Checked" />
                                     <RadioButton x:Name="NavFashionEmployeesResigned" GroupName="FashionEmployeesNavigation" Content="Đã nghỉ việc" Style="{StaticResource NavRadioButton}" Tag="&#xE7E8;" Checked="Nav_Checked" />
@@ -188,7 +221,7 @@
                     </ScrollViewer>
 
                     <!-- USER PROFILE & LOGOUT FOOTER -->
-                    <Border x:Name="UserProfileCard" Grid.Row="2" Background="#131C31" CornerRadius="10" Padding="12" BorderBrush="#1E293B" BorderThickness="1">
+                    <Border x:Name="UserProfileCard" Grid.Row="2" Background="#131E33" CornerRadius="12" Padding="12" Margin="0,10,0,0" BorderBrush="#25324B" BorderThickness="1">
                         <Grid>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -202,13 +235,59 @@
                             <Border x:Name="UserAvatarBadge" Grid.Row="0" Grid.Column="0" Background="{DynamicResource PrimaryBrush}" CornerRadius="18" Width="36" Height="36" Margin="0,0,10,0">
                                 <TextBlock x:Name="UserAvatarText" Text="AD" FontSize="13" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <StackPanel x:Name="UserProfileDetails" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock x:Name="UserFullNameText" Text="Admin Tổng MOLY" FontSize="12.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" />
-                                <Border Background="#312E81" CornerRadius="4" Padding="6,2" HorizontalAlignment="Left" Margin="0,2,0,0">
-                                    <TextBlock x:Name="UserRoleBadge" Text="SystemAdmin" FontSize="9.5" FontWeight="Bold" Foreground="#C7D2FE" />
-                                </Border>
+                            <StackPanel x:Name="UserProfileDetails" Grid.Row="0" Grid.Column="1" VerticalAlignment="Center" Margin="0,0,6,0">
+                                <TextBlock x:Name="UserGreetingText" Text="Xin chào" FontSize="10.5" Foreground="#93C5FD" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="UserFullNameText" Text="Admin Tổng MOLY" FontSize="12.5" FontWeight="SemiBold" Foreground="White" Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="UserRoleBadge" Text="SystemAdmin" FontSize="10.5" Foreground="#A9B9D3"
+                                           Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
-                            <Button x:Name="LogoutButton" Grid.Row="0" Grid.Column="2" Content="&#xE8AC;" FontFamily="Segoe MDL2 Assets" ToolTip="Đăng xuất" Click="LogoutButton_Click" Background="Transparent" BorderThickness="0" Foreground="#94A3B8" FontSize="16" Cursor="Hand" Padding="6" />
+                            <StackPanel x:Name="UserProfileActions" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="ChangePasswordButton" ToolTip="Bảo mật cá nhân (Đổi mật khẩu · 2FA · Thiết bị)" AutomationProperties.Name="Bảo mật cá nhân"
+                                        Click="ChangePasswordButton_Click" MinWidth="30" MinHeight="32" Margin="0,0,5,0" Cursor="Hand">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="KeySurface" CornerRadius="8" Background="#1E2B43" Padding="6,0">
+                                                <TextBlock x:Name="KeyIcon" FontFamily="Segoe MDL2 Assets" Text="&#xE8D7;" FontSize="13.5" Foreground="#D0DCF0"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="KeySurface" Property="Background" Value="#2A3C5E" />
+                                                    <Setter TargetName="KeyIcon" Property="Foreground" Value="#93C5FD" />
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="KeySurface" Property="Background" Value="#394970" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                                <Button x:Name="LogoutButton" ToolTip="Đăng xuất" AutomationProperties.Name="Đăng xuất"
+                                        Click="LogoutButton_Click" MinWidth="32" MinHeight="32" Cursor="Hand">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border x:Name="ExitSurface" CornerRadius="8" Background="#1E2B43">
+                                                <Path x:Name="ExitIcon" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      Stroke="#D0DCF0" StrokeThickness="1.7" StrokeLineJoin="Round"
+                                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                      Data="M 8,1 H 3 Q 1,1 1,3 V 17 Q 1,19 3,19 H 8 M 8,10 H 19 M 15,6 L 19,10 15,14" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="ExitSurface" Property="Background" Value="#394970" />
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ExitSurface" Property="Background" Value="#442336" />
+                                                    <Setter TargetName="ExitIcon" Property="Stroke" Value="#FDA4AF" />
+                                                </Trigger>
+                                                <Trigger Property="IsPressed" Value="True">
+                                                    <Setter TargetName="ExitSurface" Property="Background" Value="#74263B" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </StackPanel>
                         </Grid>
                     </Border>
                 </Grid>
@@ -273,6 +352,34 @@
 
                             <Button x:Name="QuickSyncButton" Content="↻ Đồng bộ Web" Click="QuickSync_Click" Style="{StaticResource ThemeToggleButtonStyle}" Height="26" Padding="9,0" FontSize="10.5" Margin="0,0,5,0" ToolTip="Nhập &amp; đồng bộ khóa học từ Website CSCA Course" />
 
+                            <Button x:Name="NotificationBellButton"
+                                    Click="NotificationBellButton_Click"
+                                    Style="{StaticResource ThemeToggleButtonStyle}"
+                                    Height="26"
+                                    Padding="8,0"
+                                    Margin="0,0,5,0"
+                                    ToolTip="Trung tâm Thông báo &amp; Nhắc việc tự động">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xEA8F;" FontSize="12" VerticalAlignment="Center" />
+                                    <Border x:Name="NotificationBadgeBorder"
+                                            Background="#EF4444"
+                                            CornerRadius="7"
+                                            Padding="5,0"
+                                            Height="15"
+                                            Margin="5,0,0,0"
+                                            Visibility="Collapsed"
+                                            VerticalAlignment="Center">
+                                        <TextBlock x:Name="NotificationBadgeText"
+                                                   Text="0"
+                                                   FontSize="9.5"
+                                                   FontWeight="Bold"
+                                                   Foreground="White"
+                                                   VerticalAlignment="Center"
+                                                   HorizontalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                            </Button>
+
                             <Border x:Name="ApiHealthBorder" Background="{DynamicResource CardAltBgBrush}" CornerRadius="6" Height="26" Padding="8,0" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" ToolTip="Trạng thái kết nối máy chủ API">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse x:Name="ApiHealthDot" Width="6" Height="6" Fill="#94A3B8" Margin="0,0,5,0" />
@@ -318,6 +425,7 @@
 
                             <!-- ── TAB 5: SYNC RUNS VIEW ── -->
                             <views:SyncRunsView x:Name="ViewSyncContainer" Visibility="Collapsed" />
+                            <views:ServerCenterView x:Name="ViewServers" Visibility="Collapsed" />
 
                             <!-- ── TAB 6: CSCA COURSE LMS ACCESS OPERATIONS ── -->
                             <views:LmsOperationsView x:Name="ViewLmsContainer" Visibility="Collapsed" />
@@ -343,11 +451,23 @@
                                     <TabItem Header="Hòa vốn lớp học" FontWeight="SemiBold">
                                         <views:CostBreakEvenView x:Name="ViewCostBreakEvenContainer" />
                                     </TabItem>
+                                    <TabItem Header="Kế toán TT133 · AP · Đối soát &amp; Import" FontWeight="SemiBold">
+                                        <views:AccountingAndApView x:Name="ViewAccountingAndApContainer" />
+                                    </TabItem>
                                 </TabControl>
                             </Grid>
 
                             <!-- KHÁCH HÀNG / TÀI LIỆU NỘI BỘ DÙNG CHUNG, LUÔN LỌC THEO MẢNG -->
                             <views:InternalDataView x:Name="ViewInternalDataContainer" Visibility="Collapsed" />
+
+                            <!-- QUẢN TRỊ NGƯỜI DÙNG, VAI TRÒ & MA TRẬN PHÂN QUYỀN (IAM) -->
+                            <views:UsersAndRolesView x:Name="ViewUsersRolesContainer" Visibility="Collapsed" />
+
+                            <!-- CÀI ĐẶT CÔNG TY, FEATURE FLAGS & CHI NHÁNH (MULTI-TENANT) -->
+                            <views:CompanySettingsView x:Name="ViewCompanySettingsContainer" Visibility="Collapsed" />
+
+                            <!-- CRM & PHỄU BÁN HÀNG (LEAD -> HỌC THỬ -> CHỐT LỚP / ĐƠN) -->
+                            <views:CrmLeadsView x:Name="ViewCrmContainer" Visibility="Collapsed" />
 
                         </Grid>
                     </ScrollViewer>

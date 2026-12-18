@@ -1,0 +1,104 @@
+<UserControl x:Class="InternalManagement.Desktop.Views.ProviderCostsView"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Foreground="{DynamicResource TextDarkBrush}">
+ <UserControl.Resources>
+  <Style x:Key="Note" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+   <Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="Margin" Value="0,5,0,9"/>
+  </Style>
+  <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource PrimaryGradientButton}">
+   <Setter Property="Height" Value="35"/><Setter Property="Padding" Value="14,0"/>
+   <Setter Property="Margin" Value="0,3,10,3"/>
+  </Style>
+  <Style x:Key="GridStyle" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
+   <Setter Property="IsReadOnly" Value="True"/><Setter Property="AutoGenerateColumns" Value="False"/>
+   <Setter Property="SelectionMode" Value="Single"/><Setter Property="HeadersVisibility" Value="Column"/>
+   <Setter Property="CanUserAddRows" Value="False"/><Setter Property="RowHeight" Value="44"/>
+   <Setter Property="MinHeight" Value="90"/><Setter Property="MaxHeight" Value="345"/>
+  </Style>
+ </UserControl.Resources>
+ <StackPanel>
+  <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}"
+    BorderThickness="1" CornerRadius="12" Padding="16">
+   <StackPanel>
+    <TextBlock Name="Period" FontSize="18" FontWeight="SemiBold"/>
+    <TextBlock Style="{StaticResource Note}" Text="Từ đầu tháng theo UTC. Mỗi lần tải chỉ đọc dữ liệu. Tải AI qua Railway CLI và psql có thể đánh thức PostgreSQL của CSCA Moly."/>
+    <WrapPanel>
+     <Button Name="FetchCloud" Content="Tải R2, Bunny và Vercel" Style="{StaticResource Action}" Click="Cloud_Click"/>
+     <Button Name="FetchAi" Content="Tải chi phí AI" Style="{StaticResource Action}" Click="Ai_Click"/>
+     <Button Name="Stop" Content="Hủy tải" Style="{StaticResource Action}" Click="Cancel_Click" Visibility="Collapsed"/>
+    </WrapPanel>
+    <TextBlock Name="Summary" Margin="0,12,0,10" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap"/>
+    <DataGrid Name="Sources" Style="{StaticResource GridStyle}" SelectionChanged="Source_Changed">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Nguồn" Binding="{Binding Name}" Width="1.3*" MinWidth="160"/>
+      <DataGridTextColumn Header="USD" Binding="{Binding Amount}" Width="120"/>
+      <DataGridTextColumn Header="Trạng thái" Binding="{Binding Status}" Width="2.5*" MinWidth="235"/>
+      <DataGridTextColumn Header="Đọc lúc (UTC)" Binding="{Binding Time}" Width="120"/>
+     </DataGrid.Columns>
+    </DataGrid>
+    <TextBlock Style="{StaticResource Note}" Text="Chọn một nguồn để xem chi tiết. Dấu — là chưa có số liệu. Tổng ước tính chỉ cộng các nguồn có giá, tách riêng Vercel và Railway."/>
+    <TextBlock Name="DetailTitle" FontSize="15" FontWeight="SemiBold" Margin="0,8,0,0"/>
+    <TextBlock Name="Explanation" Style="{StaticResource Note}"/>
+    <DataGrid Name="Breakdown" Style="{StaticResource GridStyle}">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Tài nguyên / Model" Binding="{Binding Item}" Width="1.4*" MinWidth="200"/>
+      <DataGridTextColumn Header="Sử dụng / Phạm vi" Binding="{Binding Usage}" Width="2.6*" MinWidth="340"/>
+      <DataGridTextColumn Header="USD" Binding="{Binding Amount}" Width="120"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </StackPanel>
+  </Border>
+  <TextBlock Name="Feedback" Style="{StaticResource Note}"/>
+  <Expander Name="Setup" Header="Cấu hình kết nối trên máy này">
+   <StackPanel Margin="14,10">
+    <TextBlock Style="{StaticResource Note}" Text="Khóa được mã hóa bằng tài khoản Windows hiện tại. Để trống ô khóa để giữ khóa đã lưu. Chọn Xóa rồi nhấn Lưu để gỡ kết nối. Thay ID cần nhập lại khóa."/>
+    <Grid>
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="155"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="68"/>
+     </Grid.ColumnDefinitions>
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+     </Grid.RowDefinitions>
+     <TextBlock Text="Cloudflare R2" VerticalAlignment="Center" FontWeight="SemiBold"/>
+     <StackPanel Grid.Column="1" Margin="0,0,10,8">
+      <TextBlock Text="Account ID" Style="{StaticResource Note}"/>
+      <TextBox Name="CloudAccount" MaxLength="32" Height="35"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2" Margin="0,0,10,8">
+      <TextBlock Text="API token · Account Analytics Read" Style="{StaticResource Note}"/>
+      <PasswordBox Name="CloudToken" Height="35" VerticalContentAlignment="Center"/>
+     </StackPanel>
+     <CheckBox Name="RemoveCloud" Content="Xóa" Grid.Column="3" VerticalAlignment="Center"/>
+     <TextBlock Text="Bunny Stream" Grid.Row="1" VerticalAlignment="Center" FontWeight="SemiBold"/>
+     <StackPanel Grid.Column="1" Grid.ColumnSpan="2" Grid.Row="1" Margin="0,0,10,8">
+      <TextBlock Text="Khóa API tài khoản Bunny (Core API, có quyền đọc danh sách thư viện)" Style="{StaticResource Note}"/>
+      <PasswordBox Name="BunnyKey" Height="35" VerticalContentAlignment="Center"/>
+     </StackPanel>
+     <CheckBox Name="RemoveBunny" Content="Xóa" Grid.Column="3" Grid.Row="1" VerticalAlignment="Center"/>
+     <StackPanel Grid.Column="1" Grid.Row="2" Margin="0,0,10,8">
+      <TextBlock Text="Lưu trữ (USD/GB-tháng)" Style="{StaticResource Note}"/>
+      <TextBox Name="StorageRate" Height="35"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2" Grid.Row="2" Margin="0,0,10,8">
+      <TextBlock Text="Truyền tải (USD/GB)" Style="{StaticResource Note}"/>
+      <TextBox Name="TrafficRate" Height="35"/>
+     </StackPanel>
+     <TextBlock Text="Vercel" Grid.Row="3" VerticalAlignment="Center" FontWeight="SemiBold"/>
+     <StackPanel Grid.Column="1" Grid.Row="3" Margin="0,0,10,8">
+      <TextBlock Text="Team ID" Style="{StaticResource Note}"/>
+      <TextBox Name="VercelTeam" Height="35"/>
+     </StackPanel>
+     <StackPanel Grid.Column="2" Grid.Row="3" Margin="0,0,10,8">
+      <TextBlock Text="Token có quyền đọc chi phí" Style="{StaticResource Note}"/>
+      <PasswordBox Name="VercelToken" Height="35" VerticalContentAlignment="Center"/>
+     </StackPanel>
+     <CheckBox Name="RemoveVercel" Content="Xóa" Grid.Column="3" Grid.Row="3" VerticalAlignment="Center"/>
+    </Grid>
+    <Button Content="Lưu cấu hình" Style="{StaticResource Action}" HorizontalAlignment="Left" Click="Save_Click"/>
+   </StackPanel>
+  </Expander>
+ </StackPanel>
+</UserControl>

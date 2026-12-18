@@ -13,6 +13,9 @@ public class CustomWebApplicationFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable(
             "JwtSettings__Secret",
             "IntegrationTestOnlySecretKey2026-DoNotUseInProduction-LongEnough");
+        Environment.SetEnvironmentVariable(
+            "Integrations__SePay__ApiKey",
+            "TestSePayWebhookKey2026");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

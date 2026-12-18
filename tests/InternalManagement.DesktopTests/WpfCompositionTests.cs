@@ -51,6 +51,38 @@ public sealed class WpfCompositionTests
                 Assert.Equal(ScrollBarVisibility.Auto, ScrollViewer.GetHorizontalScrollBarVisibility(attendanceDataGrid));
                 Assert.Equal(90, attendanceDataGrid.MinColumnWidth);
                 Assert.IsType<SyncRunsView>(window.FindName("ViewSyncContainer"));
+                var servers = Assert.IsType<ServerCenterView>(window.FindName("ViewServers"));
+                var ops = Assert.IsType<ServerOperationsView>(servers.FindName("Operations"));
+                Assert.Equal(Visibility.Collapsed, Assert.IsType<Button>(ops.FindName("QuickBackup")).Visibility);
+                Assert.Equal(Visibility.Collapsed, Assert.IsType<TabItem>(ops.FindName("DbTab")).Visibility);
+                var controls = Assert.IsType<TabItem>(ops.FindName("ControlTab"));
+                Assert.Equal(Visibility.Collapsed, controls.Visibility);
+                var providersTab = Assert.IsType<TabItem>(servers.FindName("ProvidersTab"));
+                var providers = Assert.IsType<ProviderCostsView>(servers.FindName("Providers"));
+                Assert.Equal(Visibility.Collapsed, providersTab.Visibility);
+                foreach (var name in new[] { "Sources", "Breakdown" })
+                    Assert.True(Assert.IsType<DataGrid>(providers.FindName(name)).IsReadOnly);
+                servers.SetBackupAccess(true, Guid.NewGuid());
+                Assert.Equal(Visibility.Visible, providersTab.Visibility);
+                var apiKey = Assert.IsType<PasswordBox>(providers.FindName("BunnyKey"));
+                apiKey.Password = "placeholder";
+                Assert.Equal(Visibility.Visible, controls.Visibility);
+                Assert.False(Assert.IsType<Button>(ops.FindName("ExecuteControl")).IsEnabled);
+                servers.SetBackupAccess(false);
+                Assert.Equal(Visibility.Collapsed, providersTab.Visibility);
+                Assert.Empty(apiKey.Password);
+                Assert.Equal(Visibility.Collapsed, controls.Visibility);
+                foreach (var name in new[] { "Logs", "Alerts", "Deploys", "Archives" })
+                    Assert.True(Assert.IsType<DataGrid>(ops.FindName(name)).IsReadOnly);
+                Assert.Equal(System.Windows.Visibility.Collapsed, servers.Visibility);
+                Assert.Equal(System.Windows.Visibility.Collapsed,
+                    Assert.IsType<RadioButton>(window.FindName("NavServers")).Visibility);
+                foreach (var gridName in new[] { "ServicesGrid", "CostsGrid" })
+                {
+                    var grid = Assert.IsType<DataGrid>(servers.FindName(gridName));
+                    Assert.True(grid.IsReadOnly);
+                    Assert.Empty(grid.Items);
+                }
                 Assert.IsType<LmsOperationsView>(window.FindName("ViewLmsContainer"));
                 var payrollView = Assert.IsType<PayrollView>(window.FindName("ViewPayrollContainer"));
                 Assert.NotNull(payrollView.FindName("PayrollGuideView"));

@@ -1,6 +1,5 @@
 param(
-    [string]$ApiBaseUrl = "https://internal-management-api-production-6f08.up.railway.app/"
+    [string]$ApiBaseUrl
 )
 
-$env:MOLY_API_BASE_URL = $ApiBaseUrl
-dotnet watch --project (Join-Path $PSScriptRoot "..\InternalManagement.Desktop") --no-restore
+& (Join-Path $PSScriptRoot "..\MOLY-Watch-Production.cmd") $ApiBaseUrl

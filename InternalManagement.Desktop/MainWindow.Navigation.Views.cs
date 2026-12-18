@@ -120,7 +120,8 @@ public partial class MainWindow
             SetEmployeesSubmenuVisibility(isFashionEmployee, true);
             ViewEmployeesContainer.Visibility = Visibility.Visible;
             ViewHeaderTitle.Text = "Nhân sự & CV";
-            ViewHeaderSubtitle.Text = $"Hồ sơ, loại hợp đồng, mức lương và CV riêng của mảng {ActiveSegmentName}";
+            ViewHeaderSubtitle.Text = $"Hồ sơ, đơn từ nghỉ phép/OT, hợp đồng lao động và CV riêng của mảng {ActiveSegmentName}";
+            ViewEmployeesContainer.ConfigureHrRequests(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
             SelectEmployeesFunction(sender);
             _ = LoadViewOnceAsync(SegmentViewKey("employees"), "Đang tải danh sách nhân sự...", async () =>
             {
@@ -137,6 +138,18 @@ public partial class MainWindow
             ViewHeaderSubtitle.Text = $"Nhật ký chấm công chỉ của nhân sự mảng {ActiveSegmentName}";
             _ = LoadViewOnceAsync(SegmentViewKey("attendance"), "Đang tải dữ liệu chấm công...", () => LoadAttendanceAsync(), $"Tổng hợp bảng chấm công thời gian thực của {ActiveSegmentName}");
         }
+        else if (sender == NavTechCrm || sender == NavFashionCrm)
+        {
+            var isFashion = sender == NavFashionCrm;
+            SetActiveArea(isFashion ? FashionSegment : TechnologySegment);
+            ViewCrmContainer.Visibility = Visibility.Visible;
+            ViewHeaderTitle.Text = "CRM · Khách Tiềm Năng & Phễu Bán Hàng";
+            ViewHeaderSubtitle.Text = isFashion
+                ? "Quản lý Lead Thời trang, lịch hẹn gọi lại, phễu Kanban & hoa hồng Sale"
+                : "Quản lý Lead CSCA/Interview, học thử, chốt vào lớp 1-click & hoa hồng Sale";
+            ViewCrmContainer.Configure(_apiClient, isFashion ? "FASHION" : "TECHNOLOGY_EDUCATION", (msg, isErr) => SetViewStatus(msg, isErr));
+            _ = LoadViewOnceAsync(SegmentViewKey("crm"), "Đang tải phễu khách tiềm năng CRM...", () => ViewCrmContainer.LoadWorkspaceAsync(includeLookups: true), "Tải Lead, lịch sử chăm sóc và báo cáo chuyển đổi Sale");
+        }
         else if (sender == NavCustomers)
         {
             SetActiveArea(TechnologySegment);
@@ -145,13 +158,44 @@ public partial class MainWindow
             ViewHeaderSubtitle.Text = "Tách riêng học viên từ lớp học và khách hàng đăng ký/đồng bộ";
             _ = LoadViewOnceAsync("customers", "Đang tải học viên và khách hàng...", () => LoadCustomersAsync(), "Tải đầy đủ liên hệ, khóa học, lớp học và công nợ");
         }
+        else if (sender == NavServers && NavServers.IsEnabled)
+        {
+            SetActiveArea(null);
+            ViewHeaderTitle.Text = "Trung tâm máy chủ";
+            ViewHeaderSubtitle.Text = "Hiệu năng, triển khai và chi phí dịch vụ";
+            ViewServers.Visibility = Visibility.Visible;
+            SetViewStatus("Railway CLI trên máy này • Bản sao PostgreSQL lưu cục bộ");
+        }
         else if (sender == NavSync)
         {
             SetActiveArea(null);
             ViewSyncContainer.Visibility = Visibility.Visible;
-            ViewHeaderTitle.Text = "Hạ Tầng Đồng Bộ Dữ Liệu";
-            ViewHeaderSubtitle.Text = "Theo dõi tiến trình đồng bộ webhook, REST pull & quản lý Dead-Letter Queue";
+            ViewHeaderTitle.Text = "Đồng Bộ Dữ Liệu & Nhật Ký Kiểm Toán";
+            ViewHeaderSubtitle.Text = "Theo dõi đồng bộ webhook, Dead-Letter Queue & đối chiếu Audit Trail (Trước → Sau)";
+            ViewSyncContainer.ConfigureAuditLog(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
             _ = LoadViewOnceAsync("sync", "Đang tải lịch sử đồng bộ...", () => LoadSyncRunsAsync(), "Kiểm tra tiến trình webhook, REST pull & Dead-Letter Queue");
+        }
+        else if (sender == NavUsersRoles)
+        {
+            SetActiveArea(null);
+            ViewUsersRolesContainer.Visibility = Visibility.Visible;
+            ViewHeaderTitle.Text = "Tài khoản & Phân quyền";
+            ViewHeaderSubtitle.Text = "Quản trị tài khoản đăng nhập, vai trò RBAC, ma trận phân quyền & yêu cầu cấp lại mật khẩu";
+            ViewUsersRolesContainer.Configure(_apiClient, _currentUser, (msg, isErr) => SetViewStatus(msg, isErr));
+            _ = LoadViewOnceAsync("users-roles", "Đang tải danh sách tài khoản & phân quyền...", () => ViewUsersRolesContainer.EnsureLoadedAsync(force: true), "Tải người dùng, vai trò RBAC và hàng đợi đặt lại mật khẩu");
+        }
+        else if (sender == NavCompanySettings)
+        {
+            SetActiveArea(null);
+            ViewCompanySettingsContainer.Visibility = Visibility.Visible;
+            ViewHeaderTitle.Text = "Cài đặt Công ty & Chi nhánh";
+            ViewHeaderSubtitle.Text = "Hồ sơ doanh nghiệp, nhận diện thương hiệu, bật/tắt phân hệ (Feature Flags) & danh sách chi nhánh";
+            ViewCompanySettingsContainer.Configure(
+                _apiClient,
+                _currentUser,
+                (msg, isErr) => SetViewStatus(msg, isErr),
+                (enabledModules, brandName) => ApplyUpdatedTenantSettings(enabledModules, brandName));
+            _ = LoadViewOnceAsync("company-settings", "Đang tải cài đặt doanh nghiệp & chi nhánh...", () => ViewCompanySettingsContainer.EnsureLoadedAsync(force: true), "Tải hồ sơ công ty, cấu hình phân hệ và chi nhánh");
         }
         else if (sender == NavLms)
         {
@@ -186,8 +230,10 @@ public partial class MainWindow
         {
             SetActiveArea(null);
             ViewFinanceHubContainer.Visibility = Visibility.Visible;
-            ViewHeaderTitle.Text = "Tài chính";
-            ViewHeaderSubtitle.Text = "Dòng tiền, công nợ, lương giáo viên và hòa vốn trong một không gian thống nhất";
+            ViewHeaderTitle.Text = "Tài chính & Kế toán";
+            ViewHeaderSubtitle.Text = "Dòng tiền, công nợ, lương giáo viên, kế toán TT133, AP NCC, đối soát sao kê & Import Excel";
+            ViewAccountingAndApContainer.Configure(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
+            _ = ViewAccountingAndApContainer.EnsureLoadedAsync();
             _ = LoadViewOnceAsync("finance-hub", "Đang đối soát toàn bộ dữ liệu tài chính...", LoadFinanceHubAsync,
                 "Đối chiếu doanh thu, công nợ, bảng lương MolyCourse và chi phí hợp nhất");
         }
@@ -197,7 +243,8 @@ public partial class MainWindow
             SetFashionSubmenuVisibility(true);
             ViewFashionContainer.Visibility = Visibility.Visible;
             ViewHeaderTitle.Text = "Thời trang & Quản lý kho";
-            ViewHeaderSubtitle.Text = "Một luồng dữ liệu từ API nội bộ: sản phẩm → SKU → nhập kho → tồn kho → sổ giao dịch";
+            ViewHeaderSubtitle.Text = "Một luồng dữ liệu từ API nội bộ: sản phẩm → SKU → PO/nhập kho → chuyển kho/kiểm kê → đơn hàng";
+            ViewFashionContainer.ConfigureWarehouseOps(_apiClient, (msg, isErr) => SetViewStatus(msg, isErr));
             SelectFashionFunction(sender);
             _ = LoadViewOnceAsync("fashion-products", "Đang tải danh mục sản phẩm thời trang...", LoadFashionDataAsync, "Tổng hợp danh mục thiết kế, định mức nguyên phụ liệu & tồn kho xưởng");
         }
@@ -213,10 +260,14 @@ public partial class MainWindow
         ViewAttendanceContainer.Visibility = Visibility.Collapsed;
         ViewCustomersContainer.Visibility = Visibility.Collapsed;
         ViewSyncContainer.Visibility = Visibility.Collapsed;
+        ViewServers.Visibility = Visibility.Collapsed;
         ViewLmsContainer.Visibility = Visibility.Collapsed;
         ViewPayrollContainer.Visibility = Visibility.Collapsed;
         if (ViewFashionContainer != null) ViewFashionContainer.Visibility = Visibility.Collapsed;
         ViewFinanceHubContainer.Visibility = Visibility.Collapsed;
         ViewInternalDataContainer.Visibility = Visibility.Collapsed;
+        if (ViewUsersRolesContainer != null) ViewUsersRolesContainer.Visibility = Visibility.Collapsed;
+        if (ViewCompanySettingsContainer != null) ViewCompanySettingsContainer.Visibility = Visibility.Collapsed;
+        if (ViewCrmContainer != null) ViewCrmContainer.Visibility = Visibility.Collapsed;
     }
 }

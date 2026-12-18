@@ -17,6 +17,19 @@ public partial class DashboardView : UserControl
     public DashboardView()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => SetValue(WideProperty, ActualWidth >= 1280);
+    }
+
+    public static readonly DependencyProperty WideProperty =
+        DependencyProperty.Register(nameof(Wide), typeof(bool), typeof(DashboardView));
+    public bool Wide => (bool)GetValue(WideProperty);
+    public event Action<string>? NavigateRequested;
+
+    private void Action_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string target }) return;
+        if (target == "Refresh") Refresh_Click(sender, e);
+        else NavigateRequested?.Invoke(target);
     }
 
     public void SelectScope(string scope, bool notify = false)
@@ -49,6 +62,24 @@ public partial class DashboardView : UserControl
 
     private void Refresh_Click(object sender, RoutedEventArgs e) =>
         RefreshRequested?.Invoke(sender, e);
+
+    private void PrevYear_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ViewModels.DashboardViewModel vm)
+        {
+            vm.SelectedYear -= 1;
+            RefreshRequested?.Invoke(sender, e);
+        }
+    }
+
+    private void NextYear_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ViewModels.DashboardViewModel vm)
+        {
+            vm.SelectedYear += 1;
+            RefreshRequested?.Invoke(sender, e);
+        }
+    }
 
     private void GoToCourses_Click(object sender, RoutedEventArgs e) =>
         OpenCoursesRequested?.Invoke(sender, e);

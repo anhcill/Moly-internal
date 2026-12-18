@@ -1,0 +1,286 @@
+<UserControl x:Class="InternalManagement.Desktop.Views.CrmLeadsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:InternalManagement.Desktop.Controls"
+             xmlns:behaviors="clr-namespace:InternalManagement.Desktop.Behaviors">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- ROW 0: KPI SUMMARY STRIP -->
+        <UniformGrid Grid.Row="0" Columns="4" Margin="0,0,0,14">
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="TỔNG KHÁCH TIỀM NĂNG" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiTotalLeadsText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,3,0,0" />
+                    <TextBlock x:Name="KpiPipelineValueText" Text="Giá trị phễu: 0 đ" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="4,0,8,0" Cursor="Hand" MouseLeftButtonUp="KpiDueToday_Click" ToolTip="Bấm để lọc nhanh danh sách cần gọi hôm nay">
+                <StackPanel>
+                    <TextBlock Text="CẦN GỌI / CHĂM SÓC HÔM NAY" FontSize="10" FontWeight="SemiBold" Foreground="#F59E0B" />
+                    <TextBlock x:Name="KpiDueTodayText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#F59E0B" Margin="0,3,0,0" />
+                    <TextBlock Text="Bấm để lọc ngay theo lịch hẹn" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="4,0,8,0">
+                <StackPanel>
+                    <TextBlock Text="CHỐT THÀNH CÔNG (WON)" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                    <TextBlock x:Name="KpiWonLeadsText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#10B981" Margin="0,3,0,0" />
+                    <TextBlock x:Name="KpiConversionRateText" Text="Tỷ lệ chuyển đổi: 0%" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="4,0,0,0">
+                <StackPanel>
+                    <TextBlock Text="DOANH THU CHỐT TỪ CRM" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" />
+                    <TextBlock x:Name="KpiWonValueText" Text="0 đ" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource PrimaryBrush}" Margin="0,3,0,0" />
+                    <TextBlock x:Name="KpiSegmentHintText" Text="Mảng Công nghệ - Giáo dục" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- ROW 1: FILTER & ACTION TOOLBAR -->
+        <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="155" />
+                    <ColumnDefinition Width="135" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ComboBox x:Name="StageFilterCombo" Grid.Column="0" Height="34" Margin="0,0,8,0" SelectionChanged="Filter_Changed" />
+                <ComboBox x:Name="SourceFilterCombo" Grid.Column="1" Height="34" Margin="0,0,8,0" SelectionChanged="Filter_Changed" />
+
+                <Button x:Name="DueTodayFilterButton"
+                        Grid.Column="2"
+                        Content="📞 Cần gọi hôm nay"
+                        Click="ToggleDueToday_Click"
+                        Style="{StaticResource OutlineButton}"
+                        Height="34"
+                        Padding="12,0"
+                        Margin="0,0,8,0" />
+
+                <TextBox x:Name="SearchBox"
+                         Grid.Column="3"
+                         Height="34"
+                         Margin="0,0,8,0"
+                         VerticalContentAlignment="Center"
+                         KeyDown="SearchBox_KeyDown"
+                         Style="{StaticResource ModernTextBox}"
+                         ToolTip="Tìm theo tên, SĐT, email, mã Lead hoặc môn học quan tâm..." />
+
+                <StackPanel Grid.Column="4" Orientation="Horizontal">
+                    <Button x:Name="AddLeadButton"
+                            Content="+ Thêm Lead"
+                            Click="AddLead_Click"
+                            Style="{StaticResource PrimaryGradientButton}"
+                            Height="34"
+                            Padding="14,0"
+                            Margin="0,0,8,0" />
+                    <Button x:Name="RefreshButton"
+                            Click="Refresh_Click"
+                            Style="{StaticResource OutlineButton}"
+                            Height="34"
+                            Padding="12,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72C;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
+                            <TextBlock Text="Tải lại" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ROW 2: 3-TAB CRM WORKSPACE -->
+        <TabControl x:Name="CrmTabControl" Grid.Row="2" Background="Transparent" BorderThickness="0">
+
+            <!-- TAB 1: TABLE + ACTIVITY TIMELINE -->
+            <TabItem x:Name="TabTableView" Header="Danh sách &amp; Lịch sử chăm sóc" FontWeight="SemiBold">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="1.15*" />
+                        <RowDefinition Height="0.9*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- LEADS TABLE -->
+                    <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="10" Margin="0,0,0,12">
+                        <DataGrid x:Name="LeadsDataGrid"
+                                  MinHeight="240"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  SelectionChanged="LeadsDataGrid_SelectionChanged"
+                                  HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal"
+                                  HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                  Background="{DynamicResource TableBgBrush}"
+                                  BorderThickness="0"
+                                  MinRowHeight="42"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="MÃ LEAD" Binding="{Binding LeadCode}" Width="112" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="KHÁCH HÀNG" Binding="{Binding FullName}" Width="1.15*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                <DataGridTextColumn Header="LIÊN HỆ" Binding="{Binding ContactSummary}" Width="1.2*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="NGUỒN" Binding="{Binding Source}" Width="92" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="QUAN TÂM" Binding="{Binding InterestLabel}" Width="1.0*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTemplateColumn Header="GIAI ĐOẠN" Width="128">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <controls:StatusPill Text="{Binding StageLabel}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="SALE PHỤ TRÁCH" Binding="{Binding SaleDisplay}" Width="1.0*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="DỰ KIẾN" Binding="{Binding EstimatedValueDisplay}" Width="110" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                <DataGridTextColumn Header="HẸN GỌI" Binding="{Binding NextFollowUpDisplay}" Width="92" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+
+                    <!-- SELECTED LEAD ACTIONS & ACTIVITY TIMELINE -->
+                    <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,12">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0" Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SelectedLeadTitleText" Text="Lịch sử tư vấn &amp; Thao tác nhanh" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
+                                    <TextBlock x:Name="SelectedLeadMetaText" Text="Chọn một khách hàng tiềm năng phía trên để ghi nhận cuộc gọi, đổi giai đoạn hoặc chốt lớp/đơn." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="LogActivityButton" Content="+ Ghi chăm sóc" Click="LogActivity_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" />
+                                    <Button x:Name="ChangeStageButton" Content="⇄ Chuyển bước" Click="ChangeStage_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" />
+                                    <Button x:Name="ConvertLeadButton" Content="🎓 Chốt vào lớp CSCA" Click="ConvertLead_Click" Style="{StaticResource PrimaryGradientButton}" Height="32" Padding="14,0" Margin="0,0,6,0" />
+                                    <Button x:Name="EditLeadButton" Content="✎ Sửa" Click="EditLead_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="10,0" Margin="0,0,6,0" />
+                                    <Button x:Name="DeleteLeadButton" Content="Xóa" Click="DeleteLead_Click" Style="{StaticResource OutlineButton}" Foreground="#EF4444" Height="32" Padding="10,0" />
+                                </StackPanel>
+                            </Grid>
+
+                            <DataGrid Grid.Row="1"
+                                      x:Name="ActivitiesDataGrid"
+                                      MinHeight="150"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="True"
+                                      HeadersVisibility="Column"
+                                      GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                      Background="{DynamicResource TableBgBrush}"
+                                      BorderThickness="0"
+                                      MinRowHeight="36"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding CreatedAtDisplay}" Width="135" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="KÊNH / LOẠI" Binding="{Binding ActivityTypeLabel}" Width="125" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="NỘI DUNG CHĂM SÓC" Binding="{Binding Content}" Width="2*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="HẸN GỌI LẠI" Binding="{Binding NextFollowUpDisplay}" Width="130" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="NGƯỜI GHI" Binding="{Binding CreatedBy}" Width="110" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- TAB 2: KANBAN PIPELINE (6 STAGES) -->
+            <TabItem x:Name="TabKanbanView" Header="Phễu Kanban (6 giai đoạn)" FontWeight="SemiBold">
+                <UniformGrid x:Name="KanbanBoardGrid" Columns="6" Margin="0,12,0,0" MinHeight="480" />
+            </TabItem>
+
+            <!-- TAB 3: ANALYTICS & SALE LEADERBOARD -->
+            <TabItem x:Name="TabAnalyticsView" Header="Báo cáo Sale &amp; Tỷ lệ chuyển đổi" FontWeight="SemiBold">
+                <Grid Margin="0,12,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1*" />
+                        <ColumnDefinition Width="1.25*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="0,0,8,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                <TextBlock Text="Hiệu quả theo Nguồn khách hàng" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
+                                <TextBlock Text="So sánh số Lead, số chốt và tỷ lệ chuyển đổi theo từng kênh." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <DataGrid Grid.Row="1"
+                                      x:Name="SourceAnalyticsGrid"
+                                      MinHeight="300"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="True"
+                                      HeadersVisibility="Column"
+                                      GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                      Background="{DynamicResource TableBgBrush}"
+                                      BorderThickness="0"
+                                      MinRowHeight="38"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="NGUỒN" Binding="{Binding Source}" Width="1.0*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="TỔNG" Binding="{Binding TotalLeads}" Width="66" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="CHỐT" Binding="{Binding WonLeads}" Width="66" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                    <DataGridTextColumn Header="TỶ LỆ" Binding="{Binding ConversionRateDisplay}" Width="76" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="DOANH THU CHỐT" Binding="{Binding WonValueDisplay}" Width="1.15*" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="1" Background="{DynamicResource CardBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="12" Padding="14,12" Margin="8,0,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <StackPanel Grid.Row="0" Margin="0,0,0,10">
+                                <TextBlock Text="Bảng xếp hạng Sale &amp; Hoa hồng" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
+                                <TextBlock Text="Hoa hồng chốt Lead tự động đổ sang Phiếu công việc (PayrollWorkEntry) trong kỳ lương tháng." FontSize="11.5" Foreground="{DynamicResource TextMutedBrush}" Margin="0,2,0,0" />
+                            </StackPanel>
+                            <DataGrid Grid.Row="1"
+                                      x:Name="SaleLeaderboardGrid"
+                                      MinHeight="300"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="True"
+                                      HeadersVisibility="Column"
+                                      GridLinesVisibility="Horizontal"
+                                      HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                      Background="{DynamicResource TableBgBrush}"
+                                      BorderThickness="0"
+                                      MinRowHeight="38"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                      behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="NHÂN VIÊN SALE" Binding="{Binding EmployeeName}" Width="1.2*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="LEAD" Binding="{Binding TotalLeads}" Width="60" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="CHỐT" Binding="{Binding WonLeads}" Width="60" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                    <DataGridTextColumn Header="TỶ LỆ" Binding="{Binding ConversionRateDisplay}" Width="72" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                    <DataGridTextColumn Header="DOANH THU" Binding="{Binding WonValueDisplay}" Width="1.05*" ElementStyle="{StaticResource DataGridEmeraldTextCellStyle}" />
+                                    <DataGridTextColumn Header="HOA HỒNG" Binding="{Binding CommissionDisplay}" Width="1.0*" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

@@ -23,6 +23,8 @@ public class Company : BaseEntity, IAuditableEntity, ISoftDeletable
     public ICollection<Department> Departments { get; set; } = new List<Department>();
     public ICollection<User> Users { get; set; } = new List<User>();
     public ICollection<Role> Roles { get; set; } = new List<Role>();
+    public TenantSetting? TenantSetting { get; set; }
+    public ICollection<CompanyModule> Modules { get; set; } = new List<CompanyModule>();
 }
 
 public class BusinessUnit : BaseEntity, IAuditableEntity, ISoftDeletable
@@ -52,6 +54,46 @@ public class Branch : BaseEntity, IAuditableEntity
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Address { get; set; }
+    public string? PhoneNumber { get; set; }
+    public string? Email { get; set; }
+    public string? ManagerName { get; set; }
+    public bool IsHeadquarters { get; set; }
+    public bool IsActive { get; set; } = true;
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? CreatedBy { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+public class TenantSetting : BaseEntity, IAuditableEntity
+{
+    public Guid CompanyId { get; set; }
+    public Company Company { get; set; } = null!;
+
+    public string BrandName { get; set; } = string.Empty;
+    public string? LogoUrl { get; set; }
+    public string PrimaryColor { get; set; } = "#4F46E5";
+    public string Timezone { get; set; } = "Asia/Ho_Chi_Minh";
+    public string CurrencyCode { get; set; } = "VND";
+    public string? PhoneNumber { get; set; }
+    public string? Email { get; set; }
+    public string? Website { get; set; }
+    public string? InvoiceFooterNote { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? CreatedBy { get; set; }
+    public DateTime? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
+public class CompanyModule : BaseEntity, IAuditableEntity
+{
+    public Guid CompanyId { get; set; }
+    public Company Company { get; set; } = null!;
+
+    public string ModuleCode { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string? CreatedBy { get; set; }
@@ -87,6 +129,11 @@ public class User : BaseEntity, IAuditableEntity, ISoftDeletable
     public string FullName { get; set; } = string.Empty;
     public string? PhoneNumber { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool MustChangePassword { get; set; } = false;
+    public bool TwoFactorEnabled { get; set; } = false;
+    public string? TwoFactorSecret { get; set; }
+    public string? TwoFactorPendingSecret { get; set; }
+    public string? RecoveryCodesHashJson { get; set; }
     public DateTime? LastLoginAt { get; set; }
     public int FailedLoginCount { get; set; }
     public DateTime? LastFailedLoginAt { get; set; }
@@ -102,6 +149,7 @@ public class User : BaseEntity, IAuditableEntity, ISoftDeletable
 
     public ICollection<UserRole> UserRoles { get; set; } = new List<UserRole>();
     public ICollection<UserRefreshToken> RefreshTokens { get; set; } = new List<UserRefreshToken>();
+    public ICollection<PasswordResetToken> PasswordResetTokens { get; set; } = new List<PasswordResetToken>();
 }
 
 public class Role : BaseEntity, IAuditableEntity
@@ -160,6 +208,9 @@ public class UserRefreshToken : BaseEntity
     public string TokenHash { get; set; } = string.Empty;
     public DateTime ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? LastUsedAt { get; set; }
+    public string? DeviceName { get; set; }
+    public string? UserAgent { get; set; }
     public string? CreatedByIp { get; set; }
     public DateTime? RevokedAt { get; set; }
     public string? RevokedByIp { get; set; }
@@ -168,6 +219,23 @@ public class UserRefreshToken : BaseEntity
     public bool IsExpired => DateTime.UtcNow >= ExpiresAt;
     public bool IsRevoked => RevokedAt != null;
     public bool IsActive => !IsRevoked && !IsExpired;
+}
+
+public class PasswordResetToken : BaseEntity
+{
+    public Guid UserId { get; set; }
+    public User User { get; set; } = null!;
+
+    public string TokenHash { get; set; } = string.Empty;
+    public DateTime ExpiresAt { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? UsedAt { get; set; }
+    public string? RequestedByIp { get; set; }
+    public Guid? IssuedByUserId { get; set; }
+
+    public bool IsExpired => DateTime.UtcNow >= ExpiresAt;
+    public bool IsUsed => UsedAt != null;
+    public bool IsActive => !IsUsed && !IsExpired;
 }
 
 public class AuditLog : BaseEntity

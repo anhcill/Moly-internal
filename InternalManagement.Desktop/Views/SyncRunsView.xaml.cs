@@ -30,6 +30,19 @@ public partial class SyncRunsView : UserControl
     public void SetDeadLetters(IEnumerable<ApiClient.DeadLetterItem>? deadLetters) =>
         DeadLettersDataGrid.ItemsSource = deadLetters?.ToArray() ?? Array.Empty<ApiClient.DeadLetterItem>();
 
+    public void ConfigureAuditLog(ApiClient apiClient, Action<string, bool>? statusCallback = null)
+    {
+        AuditLogTabView.Configure(apiClient, statusCallback);
+    }
+
+    private void SyncTabControl_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (e.Source == SyncTabControl && SyncTabControl.SelectedItem == TabAuditTrail)
+        {
+            _ = AuditLogTabView.EnsureLoadedAsync();
+        }
+    }
+
     private void TriggerSyncCourses_Click(object sender, RoutedEventArgs e) => SyncCoursesRequested?.Invoke(sender, e);
     private void TriggerSyncCustomers_Click(object sender, RoutedEventArgs e) => SyncCustomersRequested?.Invoke(sender, e);
     private void RefreshSyncRuns_Click(object sender, RoutedEventArgs e) => RefreshRunsRequested?.Invoke(sender, e);

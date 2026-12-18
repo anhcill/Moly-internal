@@ -21,7 +21,86 @@ public partial class MainWindow
     private static bool HasPermission(ApiClient.UserInfo? user, string permission)
         => user?.Permissions?.Any(p => string.Equals(p, permission, StringComparison.OrdinalIgnoreCase)) == true;
 
-    private void ApplyNavigationPermissions()
+    private bool IsModuleEnabled(string moduleCode)
+    {
+        var enabled = _currentUser?.EnabledModules;
+        if (enabled is null || enabled.Count == 0)
+            return true;
+
+        return enabled.Any(m => string.Equals(m, moduleCode, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void ApplyTenantModuleVisibility()
+    {
+        var edTechEnabled = IsModuleEnabled("EDTECH_CSCA");
+        var fashionEnabled = IsModuleEnabled("FASHION_RETAIL");
+        var hrEnabled = IsModuleEnabled("HR_PAYROLL");
+        var financeEnabled = IsModuleEnabled("FINANCE_PRO");
+
+        if (!financeEnabled)
+        {
+            NavFinance.Visibility = Visibility.Collapsed;
+            NavFinance.IsEnabled = false;
+        }
+
+        if (!hrEnabled)
+        {
+            foreach (var item in new[]
+            {
+                NavTechEmployees, NavFashionEmployees,
+                NavTechAttendance, NavFashionAttendance,
+                NavTechPayroll, NavFashionPayroll
+            })
+            {
+                item.Visibility = Visibility.Collapsed;
+                item.IsEnabled = false;
+            }
+        }
+
+        SegmentTechnologyButton.Visibility = edTechEnabled ? Visibility.Visible : Visibility.Collapsed;
+        SegmentFashionButton.Visibility = fashionEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        var showSwitcher = !_isSidebarCollapsed && (edTechEnabled || fashionEnabled);
+        SegmentSwitcher.Visibility = showSwitcher ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!edTechEnabled && _activeSegment == TechnologySegment)
+        {
+            TechnologyNavigationGroup.Visibility = Visibility.Collapsed;
+            if (fashionEnabled)
+            {
+                _activeSegment = FashionSegment;
+                FashionNavigationGroup.Visibility = Visibility.Visible;
+                SegmentFashionButton.IsChecked = true;
+            }
+        }
+        else if (!fashionEnabled && _activeSegment == FashionSegment)
+        {
+            FashionNavigationGroup.Visibility = Visibility.Collapsed;
+            if (edTechEnabled)
+            {
+                _activeSegment = TechnologySegment;
+                TechnologyNavigationGroup.Visibility = Visibility.Visible;
+                SegmentTechnologyButton.IsChecked = true;
+            }
+        }
+    }
+
+    public void ApplyUpdatedTenantSettings(IReadOnlyList<string> enabledModules, string? brandName)
+    {
+        if (_currentUser is not null)
+        {
+            _currentUser = _currentUser with { EnabledModules = enabledModules };
+        }
+
+        ApplyNavigationPermissions(keepCurrentView: true);
+        if (!string.IsNullOrWhiteSpace(brandName))
+        {
+            Title = $"{brandName.Trim()} — Không gian điều hành nội bộ";
+        }
+        ShowToast("Đã cập nhật cấu hình công ty & phân hệ hoạt động.");
+    }
+
+    private void ApplyNavigationPermissions(bool keepCurrentView = false)
     {
         SetNavigationAccess(NavCourses, "Permissions.Courses.View", "Permissions.CscaClasses.View");
         SetNavigationAccess(NavCscaMoly, "Permissions.Courses.View", "Permissions.CscaClasses.View");
@@ -40,8 +119,20 @@ public partial class MainWindow
             "Permissions.Employees.View");
         SetNavigationAccess(NavTechAttendance, "Permissions.Employees.View", "Permissions.Attendance.Import");
         SetNavigationAccess(NavFashionAttendance, "Permissions.Employees.View", "Permissions.Attendance.Import");
+        SetNavigationAccess(NavTechCrm, "Permissions.EdTechCustomers.View", "Permissions.CscaClasses.View", "Permissions.InternalCustomers.View");
+        SetNavigationAccess(NavFashionCrm, "Permissions.Orders.View", "Permissions.InternalCustomers.View", "Permissions.Products.View");
         SetNavigationAccess(NavCustomers, "Permissions.EdTechCustomers.View");
         SetNavigationAccess(NavSync, "Permissions.SystemSync.View");
+        var canInspectServers = _currentUser?.Roles?.Any(role =>
+            role.Equals("SuperAdmin", StringComparison.OrdinalIgnoreCase) ||
+            role.Equals("SystemAdmin", StringComparison.OrdinalIgnoreCase)) == true;
+        NavServers.IsEnabled = canInspectServers;
+        ViewServers.SetBackupAccess(_currentUser?.Roles?.Contains("SuperAdmin", StringComparer.OrdinalIgnoreCase) == true,
+            _currentUser?.Id ?? Guid.Empty);
+        NavServers.Visibility = canInspectServers ? Visibility.Visible : Visibility.Collapsed;
+        if (!canInspectServers && NavServers.IsChecked == true) NavDashboard.IsChecked = true;
+        SetNavigationAccess(NavUsersRoles, "Permissions.Users.View", "Permissions.Roles.View");
+        SetNavigationAccess(NavCompanySettings, "Permissions.Users.View", "Permissions.Users.Manage", "Permissions.Roles.View");
         SetNavigationAccess(NavLms, "Permissions.SystemSync.View");
         SetNavigationAccess(NavTechPayroll, "Permissions.Payroll.ViewAll", "Permissions.Payroll.ViewPersonal");
         SetNavigationAccess(NavFashionPayroll, "Permissions.Payroll.ViewAll", "Permissions.Payroll.ViewPersonal");
@@ -81,11 +172,16 @@ public partial class MainWindow
         RetryLmsOutboxButton.Visibility = canOperateLms ? Visibility.Visible : Visibility.Collapsed;
         DispatchLmsOutboxButton.Visibility = canOperateLms ? Visibility.Visible : Visibility.Collapsed;
 
+        ApplyTenantModuleVisibility();
+
         NavDashboard.Visibility = Visibility.Visible;
-        ViewDashboardContainer.SelectScope(DashboardViewModel.CompanyScope);
-        NavDashboard.IsChecked = true;
-        SetActiveArea(null);
-        SetViewStatus("Đã tải quyền truy cập theo tài khoản hiện tại");
+        if (!keepCurrentView)
+        {
+            ViewDashboardContainer.SelectScope(DashboardViewModel.CompanyScope);
+            NavDashboard.IsChecked = true;
+            SetActiveArea(null);
+            SetViewStatus("Đã tải quyền truy cập theo tài khoản hiện tại");
+        }
     }
 
     private void SetNavigationAccess(RadioButton navigationItem, params string[] permissions)
@@ -354,11 +450,12 @@ public partial class MainWindow
             UserProfileCard.Padding = new Thickness(8, 10, 8, 10);
             UserAvatarBadge.HorizontalAlignment = HorizontalAlignment.Center;
             UserAvatarBadge.Margin = new Thickness(0);
-            Grid.SetRow(LogoutButton, 1);
-            Grid.SetColumn(LogoutButton, 0);
-            Grid.SetColumnSpan(LogoutButton, 3);
-            LogoutButton.HorizontalAlignment = HorizontalAlignment.Center;
-            LogoutButton.Margin = new Thickness(0, 8, 0, 0);
+            ChangePasswordButton.Visibility = Visibility.Collapsed;
+            Grid.SetRow(UserProfileActions, 1);
+            Grid.SetColumn(UserProfileActions, 0);
+            Grid.SetColumnSpan(UserProfileActions, 3);
+            UserProfileActions.HorizontalAlignment = HorizontalAlignment.Center;
+            UserProfileActions.Margin = new Thickness(0, 8, 0, 0);
             LogoutButton.Width = 32;
             LogoutButton.Height = 32;
             LogoutButton.Padding = new Thickness(0);
@@ -380,11 +477,12 @@ public partial class MainWindow
             UserProfileCard.Padding = new Thickness(12);
             UserAvatarBadge.HorizontalAlignment = HorizontalAlignment.Left;
             UserAvatarBadge.Margin = new Thickness(0, 0, 10, 0);
-            Grid.SetRow(LogoutButton, 0);
-            Grid.SetColumn(LogoutButton, 2);
-            Grid.SetColumnSpan(LogoutButton, 1);
-            LogoutButton.HorizontalAlignment = HorizontalAlignment.Right;
-            LogoutButton.Margin = new Thickness(0);
+            ChangePasswordButton.Visibility = Visibility.Visible;
+            Grid.SetRow(UserProfileActions, 0);
+            Grid.SetColumn(UserProfileActions, 2);
+            Grid.SetColumnSpan(UserProfileActions, 1);
+            UserProfileActions.HorizontalAlignment = HorizontalAlignment.Right;
+            UserProfileActions.Margin = new Thickness(0);
             LogoutButton.Width = double.NaN;
             LogoutButton.Height = double.NaN;
             LogoutButton.Padding = new Thickness(6);
@@ -476,6 +574,10 @@ public partial class MainWindow
             (Item: NavDashboard, Label: "Tổng quan"),
             (Item: NavFinance, Label: "Tài chính"),
             (Item: NavSync, Label: "Nhật ký hệ thống"),
+            (Item: NavServers, Label: "Trung tâm máy chủ"),
+            (Item: NavUsersRoles, Label: "Tài khoản & Phân quyền"),
+            (Item: NavCompanySettings, Label: "Cài đặt công ty"),
+            (Item: NavTechCrm, Label: "CRM · Khách tiềm năng"),
             (Item: NavCustomers, Label: "Học viên & khách hàng"),
             (Item: NavCourses, Label: "Khóa học ▾"),
             (Item: NavCourseClasses, Label: "Lớp học"),
@@ -504,6 +606,7 @@ public partial class MainWindow
             (Item: NavTechPayrollReview, Label: "Xem xét & gửi duyệt"),
             (Item: NavTechPayrollWorkflow, Label: "Duyệt · chi · phát hành"),
             (Item: NavTechPayrollMonthly, Label: "Tổng hợp theo tháng"),
+            (Item: NavFashionCrm, Label: "CRM · Khách tiềm năng"),
             (Item: NavFashionResources, Label: "Kế hoạch & mẫu thiết kế"),
             (Item: NavFashion, Label: "Sản phẩm · kho · đơn hàng"),
             (Item: NavFashionProducts, Label: "Sản phẩm"),
@@ -549,32 +652,49 @@ public partial class MainWindow
         "NavDashboard" => "\uE80F",
         "NavFinance" => "\uE9F9",
         "NavSync" => "\uE895",
-        "NavCustomers" or "NavTechInternalCustomers" or "NavFashionInternalCustomers" => "\uE716",
-        "NavCourses" or "NavCourseClasses" or "NavCscaMoly" => "\uE7BE",
-        "NavCourseFinance" => "\uE8D4",
-        "NavCourseMaterials" => "\uE8B7",
-        "NavCourseVocabulary" => "\uE8FD",
+        "NavServers" => "\uE968",
+        "NavUsersRoles" => "\uE72E",
+        "NavCompanySettings" => "\uE713",
+        "NavTechCrm" or "NavFashionCrm" => "\uE71C",
+        "NavCustomers" => "\uE716",
+        "NavCourses" => "\uE7BE",
+        "NavCourseClasses" => "\uE787",
+        "NavCourseFinance" => "\uE8C7",
+        "NavCscaMoly" => "\uE774",
+        "NavCourseMaterials" => "\uE82D",
+        "NavCourseVocabulary" => "\uE8D2",
         "NavCourseCommunity" => "\uE8F2",
         "NavCourseMolyVip" => "\uE734",
         "NavLms" => "\uE71B",
-        "NavInterview" => "\uE77B",
+        "NavInterview" => "\uE720",
         "NavQuestions" => "\uE8FD",
-        "NavTechResources" or "NavFashionResources" => "\uE8B7",
+        "NavTechResources" => "\uE8B7",
+        "NavTechInternalCustomers" or "NavFashionInternalCustomers" => "\uE821",
         "NavTechEmployees" or "NavFashionEmployees" => "\uE77B",
-        "NavTechEmployeesWorking" or "NavFashionEmployeesWorking" => "\uE716",
+        "NavTechEmployeesWorking" or "NavFashionEmployeesWorking" => "\uE8FA",
         "NavTechEmployeesProfiles" or "NavFashionEmployeesProfiles" => "\uE8A5",
         "NavTechEmployeesMissingCv" or "NavFashionEmployeesMissingCv" => "\uE7BA",
         "NavTechEmployeesResigned" or "NavFashionEmployeesResigned" => "\uE7E8",
         "NavTechEmployeesBlacklist" or "NavFashionEmployeesBlacklist" => "\uE711",
         "NavTechAttendance" or "NavFashionAttendance" => "\uE823",
         "NavTechPayroll" or "NavFashionPayroll" => "\uE8EF",
+        "NavTechPayrollCreate" or "NavFashionPayrollCreate" => "\uE710",
         "NavTechPayrollTable" or "NavFashionPayrollTable" => "\uE809",
         "NavTechPayrollAdjustments" or "NavFashionPayrollAdjustments" => "\uE70F",
-        "NavTechPayrollCreate" or "NavFashionPayrollCreate" => "\uE710",
-        "NavTechPayrollMonthly" or "NavFashionPayrollMonthly" => "\uE9D9",
         "NavTechPayrollReview" or "NavFashionPayrollReview" => "\uE7C3",
-        "NavTechPayrollWorkflow" or "NavFashionPayrollWorkflow" => "\uE8D4",
-        "NavFashion" => "\uE719",
+        "NavTechPayrollWorkflow" or "NavFashionPayrollWorkflow" => "\uE8FB",
+        "NavTechPayrollMonthly" or "NavFashionPayrollMonthly" => "\uE9D9",
+        "NavFashionResources" => "\uE790",
+        "NavFashion" => "\uE7B8",
+        "NavFashionProducts" => "\uE8EC",
+        "NavFashionVariants" => "\uE7C5",
+        "NavFashionSuppliers" => "\uE804",
+        "NavFashionReceipts" => "\uE896",
+        "NavFashionManufacturing" => "\uE90F",
+        "NavFashionBalances" => "\uE9D5",
+        "NavFashionMovements" => "\uE81C",
+        "NavFashionWarehouses" => "\uE8F1",
+        "NavFashionOrders" => "\uE7BF",
         _ when name.Contains("Employees") => "\uE77B",
         _ when name.Contains("Payroll") => "\uE8EF",
         _ when name.Contains("Fashion") => "\uE7B8",
@@ -591,339 +711,4 @@ public partial class MainWindow
 
     private bool IsEducationNavigationItem(object sender)
         => IsCourseNavigationItem(sender) || IsCscaMolyNavigationItem(sender);
-
-    private void SetCoursesSubmenuVisibility(bool show)
-    {
-        var visible = show && !_isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
-        TechnologyCoursesSubmenu.Visibility = visible;
-    }
-
-    private void SetCscaMolySubmenuVisibility(bool show)
-    {
-        var visible = show && !_isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
-        TechnologyCscaMolySubmenu.Visibility = visible;
-    }
-
-    private void SelectCourseFunction(object sender)
-    {
-        if (_isCourseFunctionSelectionSyncing)
-        {
-            return;
-        }
-
-        _isCourseFunctionSelectionSyncing = true;
-        try
-        {
-            var index = sender == NavCourseClasses ? 1
-                : sender == NavCourseFinance ? 2
-                : sender == NavCourseMaterials || sender == NavCourseVocabulary || sender == NavCourseCommunity || sender == NavCourseMolyVip || sender == NavCscaMoly ? 3
-                : 0;
-
-            var children = new[] { NavCourseClasses, NavCourseFinance, NavCourseMaterials, NavCourseVocabulary, NavCourseCommunity, NavCourseMolyVip };
-            foreach (var child in children) child.IsChecked = false;
-
-            if (sender == NavCourseClasses) NavCourseClasses.IsChecked = true;
-            else if (sender == NavCourseFinance) NavCourseFinance.IsChecked = true;
-            else if (sender == NavCourseMaterials) NavCourseMaterials.IsChecked = true;
-            else if (sender == NavCourseVocabulary) NavCourseVocabulary.IsChecked = true;
-            else if (sender == NavCourseCommunity) NavCourseCommunity.IsChecked = true;
-            else if (sender == NavCourseMolyVip) NavCourseMolyVip.IsChecked = true;
-
-            if (sender != NavCscaMoly && IsCscaMolyNavigationItem(sender))
-            {
-                NavCscaMoly.IsChecked = true;
-            }
-
-            if (IsCourseNavigationItem(sender) && sender != NavCourses && NavCourses.IsChecked != true)
-            {
-                NavCourses.IsChecked = true;
-            }
-            else if (IsCscaMolyNavigationItem(sender) && sender != NavCscaMoly && NavCscaMoly.IsChecked != true)
-            {
-                NavCscaMoly.IsChecked = true;
-            }
-
-            if (CourseModuleTabControl != null)
-            {
-                CourseModuleTabControl.SelectedIndex = index;
-                if (index == 3 && CscaMolyTabControl != null)
-                {
-                    CscaMolyTabControl.SelectedIndex = sender == NavCourseVocabulary ? 1
-                        : sender == NavCourseCommunity ? 2
-                        : sender == NavCourseMolyVip ? 3
-                        : 0;
-                }
-            }
-        }
-        finally
-        {
-            _isCourseFunctionSelectionSyncing = false;
-        }
-    }
-
-    private void SyncCourseNavigationSelection(int index)
-    {
-        if (_isCourseFunctionSelectionSyncing) return;
-        _isCourseFunctionSelectionSyncing = true;
-        try
-        {
-            NavCourseClasses.IsChecked = false;
-            NavCourseFinance.IsChecked = false;
-            NavCourseMaterials.IsChecked = false;
-            NavCourseVocabulary.IsChecked = false;
-            NavCourseCommunity.IsChecked = false;
-            NavCourseMolyVip.IsChecked = false;
-
-            if (index == 1)
-            {
-                SetCoursesSubmenuVisibility(true);
-                SetCscaMolySubmenuVisibility(false);
-                NavCourses.IsChecked = true;
-                NavCourseClasses.IsChecked = true;
-            }
-            else if (index == 2)
-            {
-                SetCoursesSubmenuVisibility(true);
-                SetCscaMolySubmenuVisibility(false);
-                NavCourses.IsChecked = true;
-                NavCourseFinance.IsChecked = true;
-            }
-            else if (index == 3)
-            {
-                SetCoursesSubmenuVisibility(false);
-                SetCscaMolySubmenuVisibility(true);
-                NavCscaMoly.IsChecked = true;
-                var molyIndex = CscaMolyTabControl?.SelectedIndex ?? 0;
-                NavCourseMaterials.IsChecked = molyIndex == 0;
-                NavCourseVocabulary.IsChecked = molyIndex == 1;
-                NavCourseCommunity.IsChecked = molyIndex == 2;
-                NavCourseMolyVip.IsChecked = molyIndex == 3;
-            }
-            else
-            {
-                SetCoursesSubmenuVisibility(true);
-                SetCscaMolySubmenuVisibility(false);
-                NavCourses.IsChecked = true;
-            }
-        }
-        finally
-        {
-            _isCourseFunctionSelectionSyncing = false;
-        }
-    }
-
-    private void CoursesNavigationParent_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton) return;
-        SetCoursesSubmenuVisibility(true);
-        SelectCourseFunction(NavCourses);
-    }
-
-    private void CscaMolyNavigationParent_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton) return;
-        SetCoursesSubmenuVisibility(false);
-        SetCscaMolySubmenuVisibility(true);
-        SelectCourseFunction(NavCscaMoly);
-    }
-
-    private void SyncCscaMolyNavigationSelection(int index)
-    {
-        if (_isCourseFunctionSelectionSyncing) return;
-
-        _isCourseFunctionSelectionSyncing = true;
-        try
-        {
-            NavCourseMaterials.IsChecked = index == 0;
-            NavCourseVocabulary.IsChecked = index == 1;
-            NavCourseCommunity.IsChecked = index == 2;
-            NavCourseMolyVip.IsChecked = index == 3;
-            NavCscaMoly.IsChecked = true;
-        }
-        finally
-        {
-            _isCourseFunctionSelectionSyncing = false;
-        }
-    }
-
-    private bool _isEmployeeFunctionSelectionSyncing;
-
-    private bool IsEmployeeNavigationItem(object sender)
-        => sender == NavTechEmployees || sender == NavTechEmployeesWorking || sender == NavTechEmployeesProfiles || sender == NavTechEmployeesMissingCv || sender == NavTechEmployeesResigned || sender == NavTechEmployeesBlacklist
-            || sender == NavFashionEmployees || sender == NavFashionEmployeesWorking || sender == NavFashionEmployeesProfiles || sender == NavFashionEmployeesMissingCv || sender == NavFashionEmployeesResigned || sender == NavFashionEmployeesBlacklist;
-
-    private bool IsFashionEmployeeNavigationItem(object sender)
-        => sender == NavFashionEmployees || sender == NavFashionEmployeesWorking || sender == NavFashionEmployeesProfiles || sender == NavFashionEmployeesMissingCv || sender == NavFashionEmployeesResigned || sender == NavFashionEmployeesBlacklist;
-
-    private void SetEmployeesSubmenuVisibility(bool isFashion, bool show)
-    {
-        var visible = show && !_isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
-        TechnologyEmployeesSubmenu.Visibility = isFashion ? Visibility.Collapsed : visible;
-        FashionEmployeesSubmenu.Visibility = isFashion ? visible : Visibility.Collapsed;
-    }
-
-    private void SelectEmployeesFunction(object sender)
-    {
-        if (_isEmployeeFunctionSelectionSyncing)
-        {
-            return;
-        }
-
-        _isEmployeeFunctionSelectionSyncing = true;
-        try
-        {
-            var isFashion = IsFashionEmployeeNavigationItem(sender);
-            var index = sender == NavTechEmployeesProfiles || sender == NavFashionEmployeesProfiles ? 1
-                : sender == NavTechEmployeesMissingCv || sender == NavFashionEmployeesMissingCv ? 2
-                : sender == NavTechEmployeesResigned || sender == NavFashionEmployeesResigned ? 3
-                : sender == NavTechEmployeesBlacklist || sender == NavFashionEmployeesBlacklist ? 4
-                : 0;
-
-            var children = isFashion
-                ? new[] { NavFashionEmployeesWorking, NavFashionEmployeesProfiles, NavFashionEmployeesMissingCv, NavFashionEmployeesResigned, NavFashionEmployeesBlacklist }
-                : new[] { NavTechEmployeesWorking, NavTechEmployeesProfiles, NavTechEmployeesMissingCv, NavTechEmployeesResigned, NavTechEmployeesBlacklist };
-            foreach (var child in children) child.IsChecked = false;
-            (index switch
-            {
-                1 => isFashion ? NavFashionEmployeesProfiles : NavTechEmployeesProfiles,
-                2 => isFashion ? NavFashionEmployeesMissingCv : NavTechEmployeesMissingCv,
-                3 => isFashion ? NavFashionEmployeesResigned : NavTechEmployeesResigned,
-                4 => isFashion ? NavFashionEmployeesBlacklist : NavTechEmployeesBlacklist,
-                _ => isFashion ? NavFashionEmployeesWorking : NavTechEmployeesWorking
-            }).IsChecked = true;
-            ViewEmployeesContainer.SelectedTabIndex = index;
-        }
-        finally
-        {
-            _isEmployeeFunctionSelectionSyncing = false;
-        }
-    }
-
-    private void EmployeesNavigationParent_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton navigationItem) return;
-        SetEmployeesSubmenuVisibility(navigationItem == NavFashionEmployees, true);
-        ViewEmployeesContainer.SelectedTabIndex = 0;
-    }
-
-    private bool IsPayrollNavigationItem(object sender)
-        => sender == NavTechPayroll || sender == NavTechPayrollTable || sender == NavTechPayrollAdjustments || sender == NavTechPayrollCreate || sender == NavTechPayrollMonthly || sender == NavTechPayrollReview || sender == NavTechPayrollWorkflow
-            || sender == NavFashionPayroll || sender == NavFashionPayrollTable || sender == NavFashionPayrollAdjustments || sender == NavFashionPayrollCreate || sender == NavFashionPayrollMonthly || sender == NavFashionPayrollReview || sender == NavFashionPayrollWorkflow;
-
-    private bool IsFashionPayrollNavigationItem(object sender)
-        => sender == NavFashionPayroll || sender == NavFashionPayrollTable || sender == NavFashionPayrollAdjustments || sender == NavFashionPayrollCreate || sender == NavFashionPayrollMonthly || sender == NavFashionPayrollReview || sender == NavFashionPayrollWorkflow;
-
-    private void SetPayrollSubmenuVisibility(bool isFashion, bool show)
-    {
-        var visible = show && !_isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
-        TechnologyPayrollSubmenu.Visibility = isFashion ? Visibility.Collapsed : visible;
-        FashionPayrollSubmenu.Visibility = isFashion ? visible : Visibility.Collapsed;
-    }
-
-    private void SelectPayrollFunction(object sender)
-    {
-        if (_isPayrollFunctionSelectionSyncing)
-        {
-            return;
-        }
-
-        _isPayrollFunctionSelectionSyncing = true;
-        try
-        {
-            var isFashion = IsFashionPayrollNavigationItem(sender);
-            var index = sender == NavTechPayrollAdjustments || sender == NavFashionPayrollAdjustments ? 1
-                : sender == NavTechPayrollCreate || sender == NavFashionPayrollCreate ? 2
-                : sender == NavTechPayrollMonthly || sender == NavFashionPayrollMonthly ? 3
-                : sender == NavTechPayrollReview || sender == NavFashionPayrollReview ? 4
-                : sender == NavTechPayrollWorkflow || sender == NavFashionPayrollWorkflow ? 5
-                : 0;
-
-            var children = isFashion
-                ? new[] { NavFashionPayrollTable, NavFashionPayrollAdjustments, NavFashionPayrollCreate, NavFashionPayrollMonthly, NavFashionPayrollReview, NavFashionPayrollWorkflow }
-                : new[] { NavTechPayrollTable, NavTechPayrollAdjustments, NavTechPayrollCreate, NavTechPayrollMonthly, NavTechPayrollReview, NavTechPayrollWorkflow };
-            foreach (var child in children) child.IsChecked = false;
-            (index switch
-            {
-                1 => isFashion ? NavFashionPayrollAdjustments : NavTechPayrollAdjustments,
-                2 => isFashion ? NavFashionPayrollCreate : NavTechPayrollCreate,
-                3 => isFashion ? NavFashionPayrollMonthly : NavTechPayrollMonthly,
-                4 => isFashion ? NavFashionPayrollReview : NavTechPayrollReview,
-                5 => isFashion ? NavFashionPayrollWorkflow : NavTechPayrollWorkflow,
-                _ => isFashion ? NavFashionPayrollTable : NavTechPayrollTable
-            }).IsChecked = true;
-            PayrollFunctionTabs.SelectedIndex = index;
-        }
-        finally
-        {
-            _isPayrollFunctionSelectionSyncing = false;
-        }
-    }
-
-    private void PayrollNavigationParent_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton navigationItem) return;
-        SetPayrollSubmenuVisibility(navigationItem == NavFashionPayroll, true);
-        PayrollFunctionTabs.SelectedIndex = 0;
-    }
-
-    private bool IsFashionInventoryNavigationItem(object sender)
-        => sender == NavFashion || sender == NavFashionProducts || sender == NavFashionVariants || sender == NavFashionSuppliers || sender == NavFashionReceipts || sender == NavFashionBalances || sender == NavFashionMovements || sender == NavFashionManufacturing || sender == NavFashionWarehouses || sender == NavFashionOrders;
-
-    private void SetFashionSubmenuVisibility(bool show)
-    {
-        var visible = show && !_isSidebarCollapsed ? Visibility.Visible : Visibility.Collapsed;
-        FashionInventorySubmenu.Visibility = visible;
-    }
-
-    private void SelectFashionFunction(object sender)
-    {
-        if (_isFashionFunctionSelectionSyncing)
-        {
-            return;
-        }
-
-        _isFashionFunctionSelectionSyncing = true;
-        try
-        {
-            var index = sender == NavFashionVariants ? 1
-                : sender == NavFashionSuppliers ? 2
-                : sender == NavFashionReceipts ? 3
-                : sender == NavFashionBalances ? 4
-                : sender == NavFashionMovements ? 5
-                : sender == NavFashionManufacturing ? 6
-                : sender == NavFashionWarehouses ? 7
-                : sender == NavFashionOrders ? 8
-                : 0;
-
-            var children = new[] { NavFashionProducts, NavFashionVariants, NavFashionSuppliers, NavFashionReceipts, NavFashionBalances, NavFashionMovements, NavFashionManufacturing, NavFashionWarehouses, NavFashionOrders };
-            foreach (var child in children) child.IsChecked = false;
-
-            (index switch
-            {
-                1 => NavFashionVariants,
-                2 => NavFashionSuppliers,
-                3 => NavFashionReceipts,
-                4 => NavFashionBalances,
-                5 => NavFashionMovements,
-                6 => NavFashionManufacturing,
-                7 => NavFashionWarehouses,
-                8 => NavFashionOrders,
-                _ => NavFashionProducts
-            }).IsChecked = true;
-
-            FashionTabs.SelectedIndex = index;
-        }
-        finally
-        {
-            _isFashionFunctionSelectionSyncing = false;
-        }
-    }
-
-    private void FashionNavigationParent_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton) return;
-        SetFashionSubmenuVisibility(true);
-        FashionTabs.SelectedIndex = 0;
-    }
-
 }

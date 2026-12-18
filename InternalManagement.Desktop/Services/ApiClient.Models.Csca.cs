@@ -81,10 +81,19 @@ public sealed partial class ApiClient
         string? RecordingContentMode = null,
         Guid? SourceClassId = null,
         string? SourceClassCode = null,
-        string? SourceClassName = null)
+        string? SourceClassName = null,
+        string? MolySubjectCode = null)
     {
         public decimal DebtAmount => Math.Max(0, ExpectedRevenue - TotalRevenue);
         public bool IsTrialEffective => IsTrial || TuitionFee == 0;
+        public string? EffectiveSubjectCode =>
+            CscaCatalogHelper.NormalizeSubjectCode(MolySubjectCode)
+            ?? CscaCatalogHelper.InferSubjectCode(Name, CourseTitle, Code);
+        public string SubjectDisplay => CscaCatalogHelper.GetSubjectLabel(EffectiveSubjectCode);
+        public string SubjectAccentHex => CscaCatalogHelper.GetSubjectAccentHex(EffectiveSubjectCode);
+        public string BatchDisplay => string.IsNullOrWhiteSpace(Batch)
+            ? "—"
+            : CscaCatalogHelper.NormalizeBatchLabel(Batch);
         public string ClassTypeDisplay => IsTrialEffective
             ? "Học thử (Miễn phí)"
             : string.Equals(ClassType, "RECORDING", StringComparison.OrdinalIgnoreCase)
@@ -156,7 +165,8 @@ public sealed partial class ApiClient
         string? RecordingContentMode = null,
         Guid? SourceClassId = null,
         string? SourceClassCode = null,
-        string? SourceClassName = null);
+        string? SourceClassName = null,
+        string? MolySubjectCode = null);
 
     public sealed record CscaStudentItem(
         Guid Id,

@@ -106,6 +106,7 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
 
@@ -202,8 +203,72 @@
                         </Border>
                     </WrapPanel>
 
+                    <!-- Segmented subject switcher (Tất cả môn / Toán / Vật lý / Hóa học / Tiếng Trung Tự nhiên / Tiếng Trung Xã hội) -->
+                    <Border Grid.Row="2" Background="{DynamicResource CardAltBgBrush}" CornerRadius="10" Padding="4" Margin="0,0,0,10" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" HorizontalAlignment="Left">
+                        <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <RadioButton x:Name="CscaSubjectTabAllButton" GroupName="CscaSubjectGroup" Tag="" Style="{StaticResource ClassModeSegmentRadioButton}" IsChecked="True" Checked="CscaSubjectTab_Checked" ToolTip="Hiển thị tất cả các môn">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Tất cả môn" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource PillSlateBgBrush}" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectAllCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource PillSlateTextBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="CscaSubjectTabMathButton" GroupName="CscaSubjectGroup" Tag="MATH" Style="{StaticResource ClassModeSegmentRadioButton}" Checked="CscaSubjectTab_Checked" ToolTip="Lớp môn Toán CSCA">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#3B82F6" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Toán" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectMathCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SurfaceInfoTextBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="CscaSubjectTabPhysicsButton" GroupName="CscaSubjectGroup" Tag="PHYSICS" Style="{StaticResource ClassModeSegmentRadioButton}" Checked="CscaSubjectTab_Checked" ToolTip="Lớp môn Vật lý CSCA">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#A855F7" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Vật lý" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource PillSlateBgBrush}" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectPhysicsCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="#A855F7" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="CscaSubjectTabChemistryButton" GroupName="CscaSubjectGroup" Tag="CHEMISTRY" Style="{StaticResource ClassModeSegmentRadioButton}" Checked="CscaSubjectTab_Checked" ToolTip="Lớp môn Hóa học CSCA">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#10B981" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Hóa học" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource SurfaceSuccessBgBrush}" BorderBrush="{DynamicResource SurfaceSuccessBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectChemistryCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SurfaceSuccessTextBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="CscaSubjectTabChineseSciButton" GroupName="CscaSubjectGroup" Tag="CHINESE_SCI" Style="{StaticResource ClassModeSegmentRadioButton}" Checked="CscaSubjectTab_Checked" ToolTip="Lớp môn Tiếng Trung Tự nhiên">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#F59E0B" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Tiếng Trung Tự nhiên" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource SurfaceWarningBgBrush}" BorderBrush="{DynamicResource SurfaceWarningBorderBrush}" BorderThickness="1" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectChineseSciCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource SurfaceWarningTextBrush}" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+
+                            <RadioButton x:Name="CscaSubjectTabChineseSocButton" GroupName="CscaSubjectGroup" Tag="CHINESE_SOC" Style="{StaticResource ClassModeSegmentRadioButton}" Margin="0" Checked="CscaSubjectTab_Checked" ToolTip="Lớp môn Tiếng Trung Xã hội">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#EC4899" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="Tiếng Trung Xã hội" VerticalAlignment="Center" />
+                                    <Border Background="{DynamicResource PillSlateBgBrush}" CornerRadius="9" Padding="6,1" Margin="6,0,0,0">
+                                        <TextBlock x:Name="CscaSubjectChineseSocCountText" Text="0" FontSize="10.5" FontWeight="Bold" Foreground="#EC4899" />
+                                    </Border>
+                                </StackPanel>
+                            </RadioButton>
+                        </WrapPanel>
+                    </Border>
+
                     <!-- TOOLBAR -->
-                    <Border Grid.Row="2" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="14,10" Margin="0,0,0,14" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
+                    <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="14,10" Margin="0,0,0,14" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <DockPanel LastChildFill="False">
                             <!-- VÙNG TÌM KIẾM & BỘ LỌC (BÊN TRÁI) -->
                             <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
@@ -215,6 +280,8 @@
                                 </Grid>
                                 <!-- Course Filter ComboBox -->
                                 <ComboBox x:Name="CscaCourseFilterComboBox" Width="195" Height="36" Margin="0,2,8,2" VerticalContentAlignment="Center" DisplayMemberPath="Title" SelectedValuePath="Id" SelectionChanged="CscaCourseFilterComboBox_SelectionChanged" />
+                                <!-- Batch (Đợt tháng/năm) Filter ComboBox -->
+                                <ComboBox x:Name="CscaBatchFilterComboBox" Width="155" Height="36" Margin="0,2,8,2" VerticalContentAlignment="Center" SelectionChanged="CscaBatchFilterComboBox_SelectionChanged" ToolTip="Lọc theo đợt tuyển sinh (Tháng/Năm)" />
                                 <ComboBox x:Name="CscaClassTypeFilterComboBox" Visibility="Collapsed" Width="150" Height="36" Margin="0,2,8,2" VerticalContentAlignment="Center" SelectionChanged="CscaClassTypeFilterComboBox_SelectionChanged">
                                     <ComboBoxItem Content="Tất cả dạng lớp" />
                                     <ComboBoxItem Content="Lớp Live chính thức" IsSelected="True" />
@@ -235,10 +302,22 @@
                     </Border>
 
                     <!-- CSCA CLASSES DATAGRID -->
-                    <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
+                    <Border Grid.Row="4" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <DataGrid x:Name="CscaClassesDataGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="48" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto" MouseDoubleClick="CscaClassesDataGrid_MouseDoubleClick">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="MÃ LỚP" Binding="{Binding Code}" Width="105" FontWeight="Bold" />
+                                <DataGridTemplateColumn Header="MÔN HỌC" Width="155">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Ellipse Width="7" Height="7" Fill="{Binding SubjectAccentHex}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding SubjectDisplay}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="LOẠI LỚP" Width="135">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -289,7 +368,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="ĐỢT" Binding="{Binding Batch}" Width="105" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="ĐỢT" Binding="{Binding BatchDisplay}" Width="115" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="LỊCH HỌC" Binding="{Binding Schedule}" Width="1.3*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="SĨ SỐ" Binding="{Binding StudentCount}" Width="65" />
                                 <DataGridTemplateColumn Header="TRẠNG THÁI" Width="130">

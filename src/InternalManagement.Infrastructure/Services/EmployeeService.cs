@@ -7,6 +7,8 @@ using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.HrPayroll.DTOs;
 using InternalManagement.Application.Features.HrPayroll.Services;
 using InternalManagement.Application.Features.Integration.Interfaces;
+using InternalManagement.Application.Features.Saas.DTOs;
+using InternalManagement.Application.Features.Saas.Services;
 using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Enums;
@@ -19,17 +21,20 @@ public sealed class EmployeeService : IEmployeeService
     private readonly ICurrentUserService _currentUser;
     private readonly ILogger<EmployeeService> _logger;
     private readonly ILmsOutboxDispatcher? _lmsOutboxDispatcher;
+    private readonly ITenantQuotaService? _quotaService;
 
     public EmployeeService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
         ILogger<EmployeeService> logger,
-        ILmsOutboxDispatcher? lmsOutboxDispatcher = null)
+        ILmsOutboxDispatcher? lmsOutboxDispatcher = null,
+        ITenantQuotaService? quotaService = null)
     {
         _db = db;
         _currentUser = currentUser;
         _logger = logger;
         _lmsOutboxDispatcher = lmsOutboxDispatcher;
+        _quotaService = quotaService;
     }
 
     private async Task<Guid> GetCompanyIdAsync(CancellationToken ct)
@@ -124,7 +129,10 @@ public sealed class EmployeeService : IEmployeeService
                 e.Skills,
                 e.Experience,
                 e.StatusChangedAt,
-                e.StatusReason))
+                e.StatusReason,
+                e.HasSocialInsurance,
+                e.InsuranceSalaryBase,
+                e.DependentsCount))
             .ToListAsync(ct);
 
         var pageBusinessUnitIds = items
@@ -201,7 +209,10 @@ public sealed class EmployeeService : IEmployeeService
             emp.Skills,
             emp.Experience,
             emp.StatusChangedAt,
-            emp.StatusReason);
+            emp.StatusReason,
+            emp.HasSocialInsurance,
+            emp.InsuranceSalaryBase,
+            emp.DependentsCount);
 
         return Result<EmployeeDetailDto>.Success(detail);
     }
@@ -355,6 +366,11 @@ public sealed class EmployeeService : IEmployeeService
     {
         var companyId = await GetCompanyIdAsync(ct);
 
+        if (_quotaService is not null && companyId != Guid.Empty)
+        {
+            await _quotaService.EnsureWithinQuotaAsync(companyId, QuotaResource.Employees, ct: ct);
+        }
+
         var employeeCode = !string.IsNullOrWhiteSpace(request.EmployeeCode) ? request.EmployeeCode.Trim() : await GenerateNextEmployeeCodeAsync(companyId, ct);
 
         if (string.IsNullOrWhiteSpace(request.FullName))
@@ -428,6 +444,9 @@ public sealed class EmployeeService : IEmployeeService
             BankName = bankName,
             BankAccountNumber = bankAccountNumber,
             BankAccountHolder = bankAccountHolder,
+            HasSocialInsurance = request.HasSocialInsurance,
+            InsuranceSalaryBase = request.InsuranceSalaryBase,
+            DependentsCount = Math.Max(0, request.DependentsCount),
             CvUrlOrPath = NormalizeOptional(request.CvUrlOrPath),
             ProfessionalSummary = NormalizeOptional(request.ProfessionalSummary),
             Skills = NormalizeOptional(request.Skills),
@@ -483,7 +502,10 @@ public sealed class EmployeeService : IEmployeeService
             emp.Skills,
             emp.Experience,
             emp.StatusChangedAt,
-            emp.StatusReason);
+            emp.StatusReason,
+            emp.HasSocialInsurance,
+            emp.InsuranceSalaryBase,
+            emp.DependentsCount);
 
         return Result<EmployeeDto>.Success(dto);
     }
@@ -568,6 +590,9 @@ public sealed class EmployeeService : IEmployeeService
         emp.BankName = bankName;
         emp.BankAccountNumber = bankAccountNumber;
         emp.BankAccountHolder = bankAccountHolder;
+        emp.HasSocialInsurance = request.HasSocialInsurance;
+        emp.InsuranceSalaryBase = request.InsuranceSalaryBase;
+        emp.DependentsCount = Math.Max(0, request.DependentsCount);
         if (request.CvUrlOrPath != null) emp.CvUrlOrPath = NormalizeOptional(request.CvUrlOrPath);
         if (request.ProfessionalSummary != null) emp.ProfessionalSummary = NormalizeOptional(request.ProfessionalSummary);
         if (request.Skills != null) emp.Skills = NormalizeOptional(request.Skills);
@@ -654,7 +679,10 @@ public sealed class EmployeeService : IEmployeeService
             emp.Skills,
             emp.Experience,
             emp.StatusChangedAt,
-            emp.StatusReason);
+            emp.StatusReason,
+            emp.HasSocialInsurance,
+            emp.InsuranceSalaryBase,
+            emp.DependentsCount);
 
         return Result<EmployeeDto>.Success(dto);
     }

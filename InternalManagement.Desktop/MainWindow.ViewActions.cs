@@ -51,6 +51,8 @@ public partial class MainWindow
             case nameof(CscaFinanceCourseFilterComboBox_SelectionChanged): CscaFinanceCourseFilterComboBox_SelectionChanged(action.Sender, (SelectionChangedEventArgs)action.Args); break;
             case nameof(CscaClassTypeFilterComboBox_SelectionChanged): CscaClassTypeFilterComboBox_SelectionChanged(action.Sender, (SelectionChangedEventArgs)action.Args); break;
             case nameof(CscaClassModeTab_Checked): CscaClassModeTab_Checked(action.Sender, action.Args); break;
+            case nameof(CscaSubjectTab_Checked): CscaSubjectTab_Checked(action.Sender, action.Args); break;
+            case nameof(CscaBatchFilterComboBox_SelectionChanged): CscaBatchFilterComboBox_SelectionChanged(action.Sender, (SelectionChangedEventArgs)action.Args); break;
             case nameof(CourseSearch_TextChanged): CourseSearch_TextChanged(action.Sender, (TextChangedEventArgs)action.Args); break;
             case nameof(CscaSearch_TextChanged): CscaSearch_TextChanged(action.Sender, (TextChangedEventArgs)action.Args); break;
             case nameof(AutoGenerateSlug_Click): AutoGenerateSlug_Click(action.Sender, action.Args); break;

@@ -134,7 +134,11 @@ public record PayslipDto(
     decimal HealthInsurance = 0,
     decimal TotalIncome = 0,
     decimal TotalDeductions = 0,
-    decimal WorkEarnings = 0);
+    decimal WorkEarnings = 0,
+    decimal OvertimePay = 0,
+    decimal SocialInsuranceEmployee = 0,
+    decimal SocialInsuranceEmployer = 0,
+    decimal PersonalIncomeTax = 0);
 
 /// <summary>
 /// Danh mục mã khoản lương ổn định cho UI. API cũ vẫn có thể gửi Bonus,

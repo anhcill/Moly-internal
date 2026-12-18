@@ -30,7 +30,10 @@ public record EmployeeDto(
     string? Skills = null,
     string? Experience = null,
     DateTime? StatusChangedAt = null,
-    string? StatusReason = null);
+    string? StatusReason = null,
+    bool HasSocialInsurance = false,
+    decimal? InsuranceSalaryBase = null,
+    int DependentsCount = 0);
 
 public record EmployeeDetailDto(
     Guid Id,
@@ -62,7 +65,10 @@ public record EmployeeDetailDto(
     string? Skills = null,
     string? Experience = null,
     DateTime? StatusChangedAt = null,
-    string? StatusReason = null);
+    string? StatusReason = null,
+    bool HasSocialInsurance = false,
+    decimal? InsuranceSalaryBase = null,
+    int DependentsCount = 0);
 
 public record EmployeePaymentDetailsDto(
     Guid EmployeeId,
@@ -93,7 +99,10 @@ public record CreateEmployeeRequest(
     Guid? UserId = null,
     string? BankName = null,
     string? BankAccountNumber = null,
-    string? BankAccountHolder = null);
+    string? BankAccountHolder = null,
+    bool HasSocialInsurance = false,
+    decimal? InsuranceSalaryBase = null,
+    int DependentsCount = 0);
 
 public record UpdateEmployeeRequest(
     string FullName,
@@ -117,4 +126,7 @@ public record UpdateEmployeeRequest(
     Guid? UserId = null,
     string? BankName = null,
     string? BankAccountNumber = null,
-    string? BankAccountHolder = null);
+    string? BankAccountHolder = null,
+    bool HasSocialInsurance = false,
+    decimal? InsuranceSalaryBase = null,
+    int DependentsCount = 0);

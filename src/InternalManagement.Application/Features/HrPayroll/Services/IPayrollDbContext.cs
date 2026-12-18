@@ -26,6 +26,8 @@ public interface IPayrollDbContext
     DbSet<TeacherAdvance> TeacherAdvances { get; }
     DbSet<TeacherPayment> TeacherPayments { get; }
     DbSet<TeacherPaymentAllocation> TeacherPaymentAllocations { get; }
+    DbSet<LeaveRequest> LeaveRequests { get; }
+    DbSet<OvertimeRequest> OvertimeRequests { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

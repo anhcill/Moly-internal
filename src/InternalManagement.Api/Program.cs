@@ -8,9 +8,38 @@ using InternalManagement.Application;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Infrastructure;
 using InternalManagement.Infrastructure.Persistence;
+using InternalManagement.Infrastructure.Integration;
 using InternalManagement.Api.Middlewares;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Start only the maintenance responder. Do not register database, migrations or hosted workers.
+if (string.Equals(
+        builder.Configuration["MOLY_MAINTENANCE_MODE"] ?? Environment.GetEnvironmentVariable("MOLY_MAINTENANCE_MODE"),
+        "1",
+        StringComparison.Ordinal))
+{
+    var maintenance = builder.Build();
+    maintenance.Run(async context =>
+    {
+        var probe = (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+            && context.Request.Path.Value is "/health" or "/health/live";
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["X-Maintenance-Mode"] = "1";
+        if (!probe)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            context.Response.Headers.RetryAfter = "300";
+        }
+        await context.Response.WriteAsJsonAsync(new
+        {
+            status = "maintenance",
+            message = "Hệ thống đang bảo trì. Vui lòng thử lại sau."
+        });
+    });
+    maintenance.Run();
+    return;
+}
 
 if (builder.Environment.IsProduction())
 {
@@ -65,6 +94,38 @@ builder.Services.AddRateLimiter(options =>
                 AutoReplenishment = true
             });
     });
+    options.AddPolicy("api-per-tenant", context =>
+    {
+        if (isTestingEnvironment) return RateLimitPartition.GetNoLimiter("testing");
+        var tenantKey = context.User.FindFirst("company_id")?.Value
+            ?? context.Connection.RemoteIpAddress?.ToString()
+            ?? "anonymous";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"tenant:{tenantKey}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 10,
+                AutoReplenishment = true
+            });
+    });
+    options.AddPolicy("api-heavy-export", context =>
+    {
+        if (isTestingEnvironment) return RateLimitPartition.GetNoLimiter("testing");
+        var userKey = context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? context.Connection.RemoteIpAddress?.ToString()
+            ?? "anonymous";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"export:{userKey}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            });
+    });
 });
 
 // Add Health Checks
@@ -78,11 +139,16 @@ if (!builder.Environment.IsEnvironment("Testing"))
     }
 
     builder.Services.AddHealthChecks()
-        .AddNpgSql(connectionString, name: "PostgreSQL", tags: new[] { "ready", "db" });
+        .AddNpgSql(WorkerActivity.ConnectionString(connectionString, builder.Configuration),
+            name: "PostgreSQL", tags: new[] { "ready", "db" })
+        .AddCheck<InternalManagement.Api.Health.OutboxLagHealthCheck>(
+            "IntegrationOutboxLag", tags: new[] { "ready", "outbox" });
 }
 else
 {
-    builder.Services.AddHealthChecks();
+    builder.Services.AddHealthChecks()
+        .AddCheck<InternalManagement.Api.Health.OutboxLagHealthCheck>(
+            "IntegrationOutboxLag", tags: new[] { "ready", "outbox" });
 }
 
 // Add OpenAPI / Swagger with JWT Security Definition
@@ -249,7 +315,8 @@ forwardedHeadersOptions.KnownIPNetworks.Clear();
 forwardedHeadersOptions.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardedHeadersOptions);
 
-// Global Exception Handler
+// Global Exception Handler & Structured Request Correlation Observability
+app.UseMiddleware<RequestObservabilityMiddleware>();
 app.UseMiddleware<GlobalExceptionHandlerMiddleware>();
 
 // Configure HTTP request pipeline
@@ -273,13 +340,31 @@ app.Use(async (context, next) =>
     context.Response.Headers["X-Frame-Options"] = "DENY";
     context.Response.Headers["Referrer-Policy"] = "no-referrer";
     context.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+    if (app.Environment.IsProduction())
+    {
+        context.Response.Headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    }
     await next();
 });
 
 // Authentication & Authorization
 app.UseAuthentication();
 app.UseMiddleware<TenantScopeMiddleware>();
+app.UseMiddleware<SubscriptionEnforcementMiddleware>();
 app.UseAuthorization();
+
+var workerActivity = app.Services.GetRequiredService<WorkerActivity>();
+if (workerActivity.Enabled)
+{
+    app.Use(async (context, next) =>
+    {
+        await next();
+        // Includes accepted webhooks and logins. Probes, preflights and failed authentication stay passive.
+        if (context.Request.Path.StartsWithSegments("/api") && !HttpMethods.IsOptions(context.Request.Method)
+            && context.Response.StatusCode is >= 200 and < 300)
+            workerActivity.Signal();
+    });
+}
 
 // Audit Logging Middleware
 app.UseMiddleware<AuditLogMiddleware>();
@@ -316,7 +401,24 @@ app.MapHealthChecks("/health/live", new HealthCheckOptions
 
 app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
-    Predicate = check => check.Tags.Contains("ready")
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = async (context, report) =>
+    {
+        context.Response.ContentType = "application/json";
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            status = report.Status.ToString(),
+            durationMs = Math.Round(report.TotalDuration.TotalMilliseconds, 1),
+            checks = report.Entries.Select(e => new
+            {
+                name = e.Key,
+                status = e.Value.Status.ToString(),
+                description = e.Value.Description,
+                data = e.Value.Data
+            })
+        });
+        await context.Response.WriteAsync(payload);
+    }
 });
 
 app.MapControllers();

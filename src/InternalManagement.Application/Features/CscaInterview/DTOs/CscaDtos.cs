@@ -16,6 +16,7 @@ public sealed record CscaClassDto
     public decimal TuitionFee { get; init; }
     public bool IsTrial { get; init; }
     public string ClassType { get; init; } = "LIVE";
+    public string? MolySubjectCode { get; init; }
     public string? RecordingContentMode { get; init; }
     public Guid? SourceClassId { get; init; }
     public string? SourceClassCode { get; init; }
@@ -53,6 +54,7 @@ public sealed record CscaClassDetailDto
     public decimal TuitionFee { get; init; }
     public bool IsTrial { get; init; }
     public string ClassType { get; init; } = "LIVE";
+    public string? MolySubjectCode { get; init; }
     public string? RecordingContentMode { get; init; }
     public Guid? SourceClassId { get; init; }
     public string? SourceClassCode { get; init; }
@@ -84,7 +86,8 @@ public sealed record CreateCscaClassRequest(
     bool IsTrial = false,
     string ClassType = "LIVE",
     string? RecordingContentMode = null,
-    Guid? SourceClassId = null);
+    Guid? SourceClassId = null,
+    string? MolySubjectCode = null);
 
 public sealed record UpdateCscaClassRequest(
     string Name,
@@ -98,7 +101,8 @@ public sealed record UpdateCscaClassRequest(
     bool IsTrial = false,
     string? ClassType = null,
     string? RecordingContentMode = null,
-    Guid? SourceClassId = null);
+    Guid? SourceClassId = null,
+    string? MolySubjectCode = null);
 
 /// <summary>
 /// Reuses the non-video curriculum of one LIVE class in an INDEPENDENT

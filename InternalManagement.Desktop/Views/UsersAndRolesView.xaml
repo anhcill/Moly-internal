@@ -1,0 +1,749 @@
+<UserControl x:Class="InternalManagement.Desktop.Views.UsersAndRolesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:behaviors="clr-namespace:InternalManagement.Desktop.Behaviors"
+             xmlns:controls="clr-namespace:InternalManagement.Desktop.Controls">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- DEPLOYMENT / NOTICE BANNER -->
+        <Border x:Name="BackendNoticeBanner"
+                Grid.Row="0"
+                Visibility="Collapsed"
+                Background="{DynamicResource SurfaceWarningBgBrush}"
+                BorderBrush="{DynamicResource SurfaceWarningBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="10"
+                Padding="14,10"
+                Margin="0,0,0,12">
+            <DockPanel LastChildFill="True">
+                <Button DockPanel.Dock="Right"
+                        Click="RefreshAll_Click"
+                        Style="{StaticResource OutlineButton}"
+                        Height="30"
+                        Padding="10,0"
+                        Margin="12,0,0,0"
+                        Content="Thử lại" />
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock FontFamily="Segoe MDL2 Assets"
+                               Text="&#xE7BA;"
+                               FontSize="15"
+                               Foreground="{DynamicResource SurfaceWarningTextBrush}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0" />
+                    <TextBlock x:Name="BackendNoticeText"
+                               Text="Đang kiểm tra dịch vụ quản trị tài khoản..."
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource SurfaceWarningTextBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- KPI SUMMARY STRIP -->
+        <UniformGrid Grid.Row="1" Columns="5" Margin="0,0,0,14">
+            <Border Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderLightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,11"
+                    Margin="0,0,8,0"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="KpiAllUsers_Click"
+                    ToolTip="Xem toàn bộ tài khoản người dùng">
+                <StackPanel>
+                    <TextBlock Text="TỔNG TÀI KHOẢN" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+                    <TextBlock x:Name="KpiTotalUsersText" Text="0" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" Margin="0,3,0,0" />
+                    <TextBlock Text="Nhấn để xem tất cả" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderLightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,11"
+                    Margin="4,0,8,0"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="KpiActiveUsers_Click"
+                    ToolTip="Lọc tài khoản đang hoạt động">
+                <StackPanel>
+                    <TextBlock Text="ĐANG HOẠT ĐỘNG" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                    <TextBlock x:Name="KpiActiveUsersText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#10B981" Margin="0,3,0,0" />
+                    <TextBlock Text="Được phép đăng nhập" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderLightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,11"
+                    Margin="4,0,8,0"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="KpiLockedUsers_Click"
+                    ToolTip="Lọc tài khoản bị khóa hoặc tạm khóa sai mật khẩu">
+                <StackPanel>
+                    <TextBlock Text="ĐANG KHÓA" FontSize="10" FontWeight="SemiBold" Foreground="#FB7185" />
+                    <TextBlock x:Name="KpiLockedUsersText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#FB7185" Margin="0,3,0,0" />
+                    <TextBlock Text="Vô hiệu hóa / sai MK" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderLightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,11"
+                    Margin="4,0,8,0"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="KpiRoles_Click"
+                    ToolTip="Chuyển sang quản lý Vai trò &amp; Ma trận phân quyền">
+                <StackPanel>
+                    <TextBlock Text="VAI TRÒ RBAC" FontSize="10" FontWeight="SemiBold" Foreground="#818CF8" />
+                    <TextBlock x:Name="KpiRolesCountText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#818CF8" Margin="0,3,0,0" />
+                    <TextBlock x:Name="KpiPermissionsCountText" Text="0 quyền hệ thống" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource CardBgBrush}"
+                    BorderBrush="{DynamicResource BorderLightBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="14,11"
+                    Margin="4,0,0,0"
+                    Cursor="Hand"
+                    MouseLeftButtonUp="KpiResets_Click"
+                    ToolTip="Chuyển sang danh sách yêu cầu cấp lại mật khẩu">
+                <StackPanel>
+                    <TextBlock Text="CHỜ CẤP LẠI MK" FontSize="10" FontWeight="SemiBold" Foreground="#F59E0B" />
+                    <TextBlock x:Name="KpiPendingResetsText" Text="0" FontSize="22" FontWeight="Bold" Foreground="#F59E0B" Margin="0,3,0,0" />
+                    <TextBlock Text="Yêu cầu từ màn đăng nhập" FontSize="10.5" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- MAIN 3-TAB WORKSPACE -->
+        <TabControl x:Name="IamTabControl"
+                    Grid.Row="2"
+                    Background="Transparent"
+                    BorderThickness="0">
+
+            <!-- ═══ TAB 1: TÀI KHOẢN NGƯỜI DÙNG ═══ -->
+            <TabItem x:Name="TabUsers" Header="Tài khoản người dùng" FontWeight="SemiBold">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- TOOLBAR -->
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="12,10"
+                            Margin="0,0,0,12">
+                        <DockPanel LastChildFill="False">
+                            <WrapPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Grid Width="230" Height="34" Margin="0,2,8,2">
+                                    <TextBox x:Name="UserSearchBox"
+                                             Style="{StaticResource ModernTextBox}"
+                                             Height="34"
+                                             Padding="30,0,10,0"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="12"
+                                             TextChanged="UserSearchBox_TextChanged" />
+                                    <TextBlock FontFamily="Segoe MDL2 Assets"
+                                               Text="&#xE721;"
+                                               Foreground="#94A3B8"
+                                               FontSize="11"
+                                               Margin="10,0,0,0"
+                                               VerticalAlignment="Center"
+                                               HorizontalAlignment="Left"
+                                               IsHitTestVisible="False" />
+                                    <TextBlock x:Name="UserSearchPlaceholder"
+                                               Text="Tìm tên, username, email..."
+                                               Foreground="#94A3B8"
+                                               FontSize="11.5"
+                                               Margin="30,0,0,0"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False" />
+                                </Grid>
+
+                                <ComboBox x:Name="UserRoleFilterCombo"
+                                          Width="175"
+                                          Height="34"
+                                          Margin="0,2,8,2"
+                                          VerticalContentAlignment="Center"
+                                          SelectionChanged="UserFilter_SelectionChanged"
+                                          ToolTip="Lọc theo vai trò" />
+
+                                <ComboBox x:Name="UserStatusFilterCombo"
+                                          Width="145"
+                                          Height="34"
+                                          Margin="0,2,8,2"
+                                          VerticalContentAlignment="Center"
+                                          SelectionChanged="UserFilter_SelectionChanged"
+                                          ToolTip="Lọc theo trạng thái tài khoản">
+                                    <ComboBoxItem Content="Tất cả trạng thái" Tag="ALL" IsSelected="True" />
+                                    <ComboBoxItem Content="Đang hoạt động" Tag="ACTIVE" />
+                                    <ComboBoxItem Content="Đã khóa / tạm khóa" Tag="LOCKED" />
+                                </ComboBox>
+                            </WrapPanel>
+
+                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                <Button Click="RefreshAll_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,6,2"
+                                        ToolTip="Tải lại dữ liệu IAM">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE895;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Tải lại" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="EditUserButton"
+                                        Click="EditUser_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,6,2"
+                                        ToolTip="Sửa thông tin, vai trò &amp; liên kết nhân sự">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE70F;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Sửa" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="ToggleActiveButton"
+                                        Click="ToggleUserActive_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,6,2"
+                                        ToolTip="Khóa hoặc mở lại quyền đăng nhập của tài khoản">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72E;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Khóa / Mở" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="UnlockUserButton"
+                                        Click="UnlockUser_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,6,2"
+                                        ToolTip="Gỡ khóa do nhập sai mật khẩu nhiều lần">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE785;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Gỡ khóa" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="ResetPasswordButton"
+                                        Click="AdminResetPassword_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,8,2"
+                                        ToolTip="Cấp mật khẩu tạm 14 ký tự mới cho tài khoản đã chọn">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8D7;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Đặt lại MK" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="CreateUserButton"
+                                        Click="CreateUser_Click"
+                                        Style="{StaticResource PrimaryGradientButton}"
+                                        Height="34"
+                                        Padding="14,0"
+                                        Margin="0,2,0,2">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE710;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Tạo tài khoản" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </WrapPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- USERS DATAGRID -->
+                    <Border Grid.Row="1"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="8">
+                        <DataGrid x:Name="UsersDataGrid"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal"
+                                  HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                  Background="{DynamicResource TableBgBrush}"
+                                  BorderThickness="0"
+                                  MinRowHeight="52"
+                                  MinHeight="380"
+                                  MaxHeight="580"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  MouseDoubleClick="UsersDataGrid_MouseDoubleClick">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="TÀI KHOẢN"
+                                                    Binding="{Binding Username}"
+                                                    Width="145"
+                                                    FontWeight="Bold"
+                                                    ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTemplateColumn Header="HỌ TÊN &amp; EMAIL" Width="1.6*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel VerticalAlignment="Center" Margin="2,4">
+                                                <TextBlock Text="{Binding FullName}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="12.5"
+                                                           Foreground="{DynamicResource TextDarkBrush}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Email}"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextMutedBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           Margin="0,1,0,0" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="VAI TRÒ"
+                                                    Binding="{Binding RolesDisplay}"
+                                                    Width="1.2*"
+                                                    FontWeight="SemiBold"
+                                                    ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="NHÂN SỰ LIÊN KẾT"
+                                                    Binding="{Binding LinkedEmployeeDisplay}"
+                                                    Width="1.2*"
+                                                    ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="ĐƠN VỊ MẶC ĐỊNH"
+                                                    Binding="{Binding BusinessUnitDisplay}"
+                                                    Width="150"
+                                                    ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="ĐĂNG NHẬP GẦN NHẤT"
+                                                    Binding="{Binding LastLoginDisplay}"
+                                                    Width="160"
+                                                    ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTemplateColumn Header="TRẠNG THÁI" Width="138">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <controls:StatusPill Text="{Binding StatusToneKey}" DisplayText="{Binding StatusDisplay}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- ═══ TAB 2: VAI TRÒ & MA TRẬN PHÂN QUYỀN ═══ -->
+            <TabItem x:Name="TabRoles" Header="Vai trò &amp; Ma trận phân quyền" FontWeight="SemiBold">
+                <Grid Margin="0,12,0,0" MinHeight="520">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="330" />
+                        <ColumnDefinition Width="14" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- LEFT: ROLE LIST -->
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="12">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                <Button x:Name="CreateRoleButton"
+                                        DockPanel.Dock="Right"
+                                        Click="CreateRole_Click"
+                                        Style="{StaticResource PrimaryGradientButton}"
+                                        Height="30"
+                                        Padding="10,0"
+                                        FontSize="11.5">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE710;" FontSize="11" Margin="0,0,5,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Tạo vai trò" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Danh sách vai trò" FontSize="13.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" />
+                                    <TextBlock Text="Chọn 1 vai trò để cấu hình quyền" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <ListBox x:Name="RolesListBox"
+                                     Grid.Row="1"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     VerticalAlignment="Top"
+                                     MaxHeight="490"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     SelectionChanged="RolesListBox_SelectionChanged">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                        <Setter Property="Padding" Value="0" />
+                                        <Setter Property="Margin" Value="0,0,0,6" />
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="ListBoxItem">
+                                                    <Border x:Name="RoleCardBorder"
+                                                            Background="{DynamicResource CardAltBgBrush}"
+                                                            BorderBrush="{DynamicResource BorderLightBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="10"
+                                                            Padding="11,9"
+                                                            Cursor="Hand">
+                                                        <ContentPresenter />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="RoleCardBorder" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsSelected" Value="True">
+                                                            <Setter TargetName="RoleCardBorder" Property="Background" Value="{DynamicResource SurfaceAccentBgBrush}" />
+                                                            <Setter TargetName="RoleCardBorder" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel>
+                                            <DockPanel LastChildFill="True">
+                                                <Border DockPanel.Dock="Right"
+                                                        Background="{DynamicResource SurfaceInfoBgBrush}"
+                                                        BorderBrush="{DynamicResource SurfaceInfoBorderBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="7"
+                                                        Padding="6,1"
+                                                        Margin="8,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding ScopeBadge}"
+                                                               FontSize="9.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SurfaceInfoTextBrush}" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontSize="12.5"
+                                                           FontWeight="Bold"
+                                                           Foreground="{DynamicResource TextDarkBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding Code}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource PrimaryBrush}"
+                                                       Margin="0,2,0,0" />
+                                            <TextBlock Text="{Binding SummaryDisplay}"
+                                                       FontSize="11"
+                                                       Foreground="{DynamicResource TextMutedBrush}"
+                                                       Margin="0,3,0,0" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <Grid Grid.Row="2" Margin="0,10,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="EditRoleButton"
+                                        Grid.Column="0"
+                                        Click="EditRole_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="32"
+                                        Content="Sửa tên / mô tả" />
+                                <Button x:Name="DeleteRoleButton"
+                                        Grid.Column="2"
+                                        Click="DeleteRole_Click"
+                                        Style="{StaticResource DangerOutlineButton}"
+                                        Height="32"
+                                        Content="Xóa vai trò" />
+                            </Grid>
+                        </Grid>
+                    </Border>
+
+                    <!-- RIGHT: PERMISSION MATRIX -->
+                    <Border Grid.Column="2"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="14">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <!-- ROLE HEADER -->
+                            <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                                <Button x:Name="SavePermissionsButton"
+                                        DockPanel.Dock="Right"
+                                        Click="SaveRolePermissions_Click"
+                                        Style="{StaticResource PrimaryGradientButton}"
+                                        Height="34"
+                                        Padding="14,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74E;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Lưu ma trận quyền" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="SelectedRoleTitleText"
+                                                   Text="Chọn một vai trò bên trái"
+                                                   FontSize="15"
+                                                   FontWeight="Bold"
+                                                   Foreground="{DynamicResource TextDarkBrush}"
+                                                   VerticalAlignment="Center" />
+                                        <Border x:Name="SelectedRoleCodeBadge"
+                                                Visibility="Collapsed"
+                                                Background="{DynamicResource SurfaceAccentBgBrush}"
+                                                BorderBrush="{DynamicResource SurfaceAccentBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="7,2"
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center">
+                                            <TextBlock x:Name="SelectedRoleCodeText"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource SurfaceAccentTextBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="SelectedRoleSubtitleText"
+                                               Text="Tích chọn các quyền theo nhóm nghiệp vụ rồi nhấn Lưu ma trận quyền."
+                                               FontSize="11.5"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- SUPERADMIN LOCK BANNER -->
+                            <Border x:Name="SuperAdminNoticeBanner"
+                                    Grid.Row="1"
+                                    Visibility="Collapsed"
+                                    Background="{DynamicResource SurfaceInfoBgBrush}"
+                                    BorderBrush="{DynamicResource SurfaceInfoBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="9"
+                                    Padding="12,8"
+                                    Margin="0,0,0,10">
+                                <TextBlock Text="Vai trò SuperAdmin luôn giữ toàn quyền hệ thống để đảm bảo không tự khóa quyền quản trị."
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SurfaceInfoTextBrush}"
+                                           TextWrapping="Wrap" />
+                            </Border>
+
+                            <!-- PERMISSION SEARCH & QUICK ACTIONS -->
+                            <DockPanel Grid.Row="2" Margin="0,0,0,10" LastChildFill="False">
+                                <Grid DockPanel.Dock="Left" Width="260" Height="32">
+                                    <TextBox x:Name="PermissionSearchBox"
+                                             Style="{StaticResource ModernTextBox}"
+                                             Height="32"
+                                             Padding="28,0,10,0"
+                                             VerticalContentAlignment="Center"
+                                             FontSize="12"
+                                             TextChanged="PermissionSearchBox_TextChanged" />
+                                    <TextBlock FontFamily="Segoe MDL2 Assets"
+                                               Text="&#xE721;"
+                                               Foreground="#94A3B8"
+                                               FontSize="11"
+                                               Margin="9,0,0,0"
+                                               VerticalAlignment="Center"
+                                               HorizontalAlignment="Left"
+                                               IsHitTestVisible="False" />
+                                    <TextBlock x:Name="PermissionSearchPlaceholder"
+                                               Text="Lọc nhanh tên hoặc mã quyền..."
+                                               Foreground="#94A3B8"
+                                               FontSize="11.5"
+                                               Margin="28,0,0,0"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False" />
+                                </Grid>
+
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="SelectedPermissionCountText"
+                                               Text="Đã chọn 0 / 0 quyền"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextMutedBrush}"
+                                               VerticalAlignment="Center"
+                                               Margin="0,0,12,0" />
+                                    <Button x:Name="SelectAllPermissionsButton"
+                                            Click="SelectAllPermissions_Click"
+                                            Style="{StaticResource OutlineButton}"
+                                            Height="30"
+                                            Padding="9,0"
+                                            FontSize="11"
+                                            Margin="0,0,6,0"
+                                            Content="Chọn tất cả" />
+                                    <Button x:Name="ClearAllPermissionsButton"
+                                            Click="ClearAllPermissions_Click"
+                                            Style="{StaticResource OutlineButton}"
+                                            Height="30"
+                                            Padding="9,0"
+                                            FontSize="11"
+                                            Content="Bỏ chọn" />
+                                </StackPanel>
+                            </DockPanel>
+
+                            <!-- GROUPED PERMISSION CARDS -->
+                            <ScrollViewer Grid.Row="3"
+                                          VerticalAlignment="Top"
+                                          MaxHeight="470"
+                                          Padding="0,0,6,0"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel x:Name="PermissionMatrixHost" />
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </TabItem>
+
+            <!-- ═══ TAB 3: YÊU CẦU CẤP LẠI MẬT KHẨU ═══ -->
+            <TabItem x:Name="TabPasswordResets" Header="Yêu cầu cấp lại mật khẩu" FontWeight="SemiBold">
+                <Grid Margin="0,12,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Border Grid.Row="0"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="14,10"
+                            Margin="0,0,0,12">
+                        <DockPanel LastChildFill="False">
+                            <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <TextBlock Text="Hàng đợi yêu cầu cấp lại mật khẩu"
+                                           FontSize="13.5"
+                                           FontWeight="Bold"
+                                           Foreground="{DynamicResource TextDarkBrush}" />
+                                <TextBlock Text="Ghi nhận các yêu cầu gửi từ màn hình đăng nhập. Nhấn 'Cấp mật khẩu tạm' để sinh mật khẩu 14 ký tự mới và gửi lại nhân sự."
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextMutedBrush}"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+
+                            <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Click="RefreshAll_Click"
+                                        Style="{StaticResource OutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE895;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Tải lại" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ResetFromRequestButton"
+                                        Click="ResetFromSelectedRequest_Click"
+                                        Style="{StaticResource PrimaryGradientButton}"
+                                        Height="34"
+                                        Padding="14,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8D7;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Cấp mật khẩu tạm" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </WrapPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Grid.Row="1"
+                            Background="{DynamicResource CardBgBrush}"
+                            BorderBrush="{DynamicResource BorderLightBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="8">
+                        <DataGrid x:Name="PasswordResetRequestsGrid"
+                                  behaviors:DataGridColumnWidthPersistence.IsEnabled="False"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectionMode="Single"
+                                  HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal"
+                                  HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}"
+                                  Background="{DynamicResource TableBgBrush}"
+                                  BorderThickness="0"
+                                  MinRowHeight="48"
+                                  MinHeight="380"
+                                  MaxHeight="560"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding RequestedAtDisplay}" Width="128" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="TÀI KHOẢN / EMAIL" Binding="{Binding UsernameOrEmail}" Width="*" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="NGƯỜI YÊU CẦU" Binding="{Binding RequesterDisplay}" Width="1.2*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Note}" Width="1.3*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="IP" Binding="{Binding IpAddress}" Width="106" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTemplateColumn Header="TRẠNG THÁI" Width="172">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <controls:StatusPill Text="{Binding StatusToneKey}" DisplayText="{Binding Status}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTemplateColumn Header="THAO TÁC" Width="116">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="Cấp lại MK"
+                                                    Click="ResetSingleRequestRow_Click"
+                                                    Tag="{Binding}"
+                                                    IsEnabled="{Binding CanQuickReset}"
+                                                    Style="{StaticResource OutlineButton}"
+                                                    Height="28"
+                                                    Padding="10,0"
+                                                    FontSize="11" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Border>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</UserControl>

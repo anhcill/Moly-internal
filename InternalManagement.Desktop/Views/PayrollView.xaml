@@ -234,10 +234,12 @@
                                     <DataGridTextColumn Header="HÌNH THỨC" Binding="{Binding EmploymentTypeNameVi}" Width="110" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                     <DataGridTextColumn Header="NGÀY CÔNG / GIỜ" Binding="{Binding WorkQuantityDisplay}" Width="130" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                     <DataGridTextColumn Header="LƯƠNG CƠ BẢN" Binding="{Binding PayRateDisplay}" Width="130" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                                    <DataGridTextColumn Header="PHỤ CẤP" Binding="{Binding Allowances, StringFormat='{}{0:N0} đ'}" Width="120" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                                    <DataGridTextColumn Header="THƯỞNG KPI" Binding="{Binding KpiBonus, StringFormat='{}{0:N0} đ'}" Width="120" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                                    <DataGridTextColumn Header="KHẤU TRỪ BHYT" Binding="{Binding HealthInsurance, StringFormat='{}{0:N0} đ'}" Width="130" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                                    <DataGridTextColumn Header="THỰC LĨNH (NET PAY)" Binding="{Binding NetSalary, StringFormat='{}{0:N0} đ'}" Width="160" FontWeight="Bold" ElementStyle="{StaticResource DataGridWrapGreenTextCellStyle}" />
+                                    <DataGridTextColumn Header="PHỤ CẤP" Binding="{Binding Allowances, StringFormat='{}{0:N0} đ'}" Width="110" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="LƯƠNG OT" Binding="{Binding OvertimePay, StringFormat='{}{0:N0} đ'}" Width="105" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="THƯỞNG KPI" Binding="{Binding KpiBonus, StringFormat='{}{0:N0} đ'}" Width="110" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                    <DataGridTextColumn Header="BHXH (10.5%)" Binding="{Binding SocialInsuranceEmployee, StringFormat='{}{0:N0} đ'}" Width="112" ElementStyle="{StaticResource DataGridRedTextCellStyle}" />
+                                    <DataGridTextColumn Header="THUẾ TNCN" Binding="{Binding PersonalIncomeTax, StringFormat='{}{0:N0} đ'}" Width="108" ElementStyle="{StaticResource DataGridRedTextCellStyle}" />
+                                    <DataGridTextColumn Header="THỰC LĨNH (NET PAY)" Binding="{Binding NetSalary, StringFormat='{}{0:N0} đ'}" Width="155" FontWeight="Bold" ElementStyle="{StaticResource DataGridWrapGreenTextCellStyle}" />
                                 </DataGrid.Columns>
                             </DataGrid>
                             <TextBlock x:Name="PayslipsEmptyText" Text="Chưa có phiếu lương cho mảng hoặc kỳ lương đã chọn." Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="620" />

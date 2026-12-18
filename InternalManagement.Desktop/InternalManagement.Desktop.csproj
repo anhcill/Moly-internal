@@ -3,23 +3,21 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <Version>2.7.7</Version>
-    <AssemblyVersion>2.7.7.0</AssemblyVersion>
-    <FileVersion>2.7.7.0</FileVersion>
+    <Version>3.0.0</Version>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <FileVersion>3.0.0.0</FileVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>Assets\app-icon.ico</ApplicationIcon>
-    <StartupObject>InternalManagement.Desktop.App</StartupObject>
+    <StartupObject>InternalManagement.Desktop.Program</StartupObject>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="DocumentFormat.OpenXml" />
     <PackageReference Include="Velopack" />
 
-    <!-- Velopack must bootstrap before WPF creates any windows. -->
-    <ApplicationDefinition Remove="App.xaml" />
-    <Page Include="App.xaml" />
+    <Watch Include="@(Page);@(ApplicationDefinition)" />
 
     <Resource Include="Assets\app-icon.ico" />
     <Resource Include="Assets\login-background.png" />

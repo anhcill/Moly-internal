@@ -32,6 +32,11 @@ public class Employee : BaseEntity, IAuditableEntity, ITenantScoped, ISoftDeleta
     public string? BankAccountNumber { get; set; }
     public string? BankAccountHolder { get; set; }
 
+    // Chính sách BHXH & Thuế TNCN chuẩn VN (tùy chọn bật theo nhân sự Full-Time)
+    public bool HasSocialInsurance { get; set; }
+    public decimal? InsuranceSalaryBase { get; set; }
+    public int DependentsCount { get; set; }
+
     // Hồ sơ nghề nghiệp/CV. Nullable để dữ liệu nhân sự cũ tiếp tục hợp lệ.
     public string? CvUrlOrPath { get; set; }
     public string? ProfessionalSummary { get; set; }
@@ -176,7 +181,11 @@ public class Payslip : BaseEntity, IAuditableEntity
     public decimal Allowances { get; set; }
     public decimal KpiBonus { get; set; }
     public decimal WorkEarnings { get; set; }
+    public decimal OvertimePay { get; set; }
     public decimal HealthInsurance { get; set; }
+    public decimal SocialInsuranceEmployee { get; set; }
+    public decimal SocialInsuranceEmployer { get; set; }
+    public decimal PersonalIncomeTax { get; set; }
     public decimal TotalIncome { get; set; }
     public decimal Deductions { get; set; }
     public decimal TotalDeductions { get; set; }

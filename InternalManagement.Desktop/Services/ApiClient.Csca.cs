@@ -216,13 +216,31 @@ public sealed partial class ApiClient
         return envelope?.Data;
     }
 
-    public async Task<bool> CreateCscaClassAsync(string code, string name, string batch, string schedule, decimal tuitionFee, Guid? courseId = null,
+    public async Task<CscaClassItem?> CreateCscaClassAsync(string code, string name, string batch, string schedule, decimal tuitionFee, Guid? courseId = null,
         bool isTrial = false, string classType = "LIVE", string? recordingContentMode = null, Guid? sourceClassId = null,
-        DateTime? startDate = null, DateTime? endDate = null, CancellationToken ct = default)
+        DateTime? startDate = null, DateTime? endDate = null, string? molySubjectCode = null, CancellationToken ct = default)
     {
-        var req = new { Code = code, Name = name, Batch = batch, Schedule = schedule, TuitionFee = isTrial ? 0 : tuitionFee, StartDate = startDate, EndDate = endDate, CourseId = courseId, Status = "Active", IsTrial = isTrial, ClassType = classType, RecordingContentMode = recordingContentMode, SourceClassId = sourceClassId };
+        var req = new
+        {
+            Code = code,
+            Name = name,
+            Batch = batch,
+            Schedule = schedule,
+            TuitionFee = isTrial ? 0 : tuitionFee,
+            StartDate = startDate,
+            EndDate = endDate,
+            CourseId = courseId,
+            Status = "Active",
+            IsTrial = isTrial,
+            ClassType = classType,
+            RecordingContentMode = recordingContentMode,
+            SourceClassId = sourceClassId,
+            MolySubjectCode = molySubjectCode
+        };
         using var res = await SendWithRefreshAsync(() => _httpClient.PostAsJsonAsync("api/v1/csca/classes", req, _jsonOptions, ct), ct);
-        return await EnsureCscaSuccessAsync(res, "Tạo lớp CSCA thất bại", ct);
+        await EnsureCscaSuccessAsync(res, "Tạo lớp CSCA thất bại", ct);
+        var envelope = await res.Content.ReadFromJsonAsync<ApiEnvelope<CscaClassItem>>(_jsonOptions, ct);
+        return envelope?.Data;
     }
 
     public async Task<bool> EnrollStudentAsync(Guid classId, string studentName, string email, string phone, decimal paidAmount, CancellationToken ct = default)
@@ -339,9 +357,25 @@ public sealed partial class ApiClient
     public async Task<bool> UpdateCscaClassAsync(
         Guid classId, string name, string batch, string schedule, decimal tuitionFee,
         DateTime? startDate, DateTime? endDate, string status, Guid? courseId = null, bool? isTrial = null,
-        string? classType = null, string? recordingContentMode = null, Guid? sourceClassId = null, CancellationToken ct = default)
+        string? classType = null, string? recordingContentMode = null, Guid? sourceClassId = null,
+        string? molySubjectCode = null, CancellationToken ct = default)
     {
-        var req = new { Name = name, Batch = batch, Schedule = schedule, TuitionFee = isTrial == true ? 0 : tuitionFee, StartDate = startDate, EndDate = endDate, CourseId = courseId, Status = status, IsTrial = isTrial, ClassType = classType, RecordingContentMode = recordingContentMode, SourceClassId = sourceClassId };
+        var req = new
+        {
+            Name = name,
+            Batch = batch,
+            Schedule = schedule,
+            TuitionFee = isTrial == true ? 0 : tuitionFee,
+            StartDate = startDate,
+            EndDate = endDate,
+            CourseId = courseId,
+            Status = status,
+            IsTrial = isTrial,
+            ClassType = classType,
+            RecordingContentMode = recordingContentMode,
+            SourceClassId = sourceClassId,
+            MolySubjectCode = molySubjectCode
+        };
         using var res = await SendWithRefreshAsync(() => _httpClient.PutAsJsonAsync($"api/v1/csca/classes/{classId}", req, _jsonOptions, ct), ct);
         return await EnsureCscaSuccessAsync(res, "Cập nhật lớp CSCA thất bại", ct);
     }
@@ -353,8 +387,8 @@ public sealed partial class ApiClient
     }
 
     public async Task<bool> UpdateCscaStudentAsync(
-        Guid classId, Guid studentId, string studentName, string email, string phone,
-        int? age, string hometown, decimal paidAmount, int paymentStatus, string notes, DateTime? debtDueDate = null,
+        Guid classId, Guid studentId, string studentName, string? email, string? phone,
+        int? age, string? hometown, decimal paidAmount, int paymentStatus, string? notes, DateTime? debtDueDate = null,
         decimal discountAmount = 0, string? discountNote = null, string? studentCode = null, CancellationToken ct = default)
     {
         var req = new

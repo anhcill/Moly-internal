@@ -217,6 +217,23 @@ public sealed partial class PayrollService
             .Where(w => w.PayrollPeriodId == period.Id && !w.IsVoided)
             .ToListAsync(ct);
 
+        var approvedOvertimeRequests = await _db.OvertimeRequests
+            .AsNoTracking()
+            .Where(o => o.CompanyId == companyId
+                && o.Status == "Approved"
+                && o.WorkDate >= period.StartDate
+                && o.WorkDate <= period.EndDate)
+            .ToListAsync(ct);
+        var approvedOvertimeLookup = approvedOvertimeRequests.ToLookup(o => o.EmployeeId);
+
+        var activePolicyJson = await _db.PayrollPolicyVersions
+            .AsNoTracking()
+            .Where(p => p.CompanyId == companyId && p.IsActive)
+            .OrderByDescending(p => p.EffectiveDate)
+            .Select(p => p.ConfigJson)
+            .FirstOrDefaultAsync(ct);
+        var vnTaxPolicy = VnTaxPolicyConfig.FromPolicyJson(activePolicyJson);
+
         var openAdvanceQuery = _db.TeacherAdvances.AsNoTracking()
             .Where(a => a.CompanyId == companyId && a.Status != "Cancelled");
         if (period.BusinessUnitId.HasValue)
@@ -359,10 +376,19 @@ public sealed partial class PayrollService
             var allowances = SumAdjustments(empAdjustments, PayrollComponentCodes.Allowance);
             var kpiBonus = SumAdjustments(empAdjustments, PayrollComponentCodes.KpiBonus);
             var bonuses = SumAdjustments(empAdjustments, PayrollComponentCodes.Bonus);
-            var overtime = SumAdjustments(empAdjustments, PayrollComponentCodes.Overtime);
+            var manualOvertime = SumAdjustments(empAdjustments, PayrollComponentCodes.Overtime);
             var healthInsurance = SumAdjustments(empAdjustments, PayrollComponentCodes.HealthInsurance);
             var otherDeductions = SumAdjustments(empAdjustments, PayrollComponentCodes.Deduction);
             var workEarnings = workEntriesLookup[emp.Id].Sum(w => w.Amount) + teachingWorkEarnings;
+
+            // Compute approved OT pay from OvertimeRequest records in this period
+            var hourlyRateForOt = emp.EmploymentType == EmploymentType.PART_TIME && emp.PartTimeUnitRate.HasValue && emp.PartTimeUnitRate.Value > 0m
+                ? emp.PartTimeUnitRate.Value
+                : (emp.BaseSalary > 0m ? emp.BaseSalary / (22.0m * 8.0m) : 0m);
+            var approvedOvertimePay = VnPayrollTaxCalculator.CalculateOvertimePay(
+                hourlyRateForOt,
+                approvedOvertimeLookup[emp.Id].Select(o => (o.Hours, o.Multiplier)));
+            var overtimePay = manualOvertime + approvedOvertimePay;
 
             // Compute base/hourly salary BEFORE adding LMS display hours so PART_TIME hourly isn't double-multiplied.
             var earnedSalary = emp.EmploymentType == EmploymentType.PART_TIME
@@ -375,9 +401,28 @@ public sealed partial class PayrollService
                 ? Math.Round(displayWorkHours / 8.0m, 2)
                 : actualWorkDays;
 
-            var otherIncomeAdjustments = allowances + bonuses + overtime;
+            var otherIncomeAdjustments = allowances + bonuses + overtimePay;
             var totalIncome = earnedSalary + otherIncomeAdjustments + kpiBonus + workEarnings;
-            var totalDeductions = healthInsurance + otherDeductions;
+
+            // Vietnam BHXH/BHYT/BHTN (10.5% NV / 21.5% DN) & 7-bracket PIT (opt-in per Full-Time employee)
+            decimal socialInsuranceEmployee = 0m;
+            decimal socialInsuranceEmployer = 0m;
+            decimal personalIncomeTax = 0m;
+            if (emp.HasSocialInsurance && emp.EmploymentType == EmploymentType.FULL_TIME)
+            {
+                var taxResult = VnPayrollTaxCalculator.Calculate(
+                    grossTaxableIncome: totalIncome,
+                    hasSocialInsurance: true,
+                    insuranceSalaryBase: emp.InsuranceSalaryBase,
+                    fallbackBaseSalary: emp.BaseSalary,
+                    dependentsCount: emp.DependentsCount,
+                    policy: vnTaxPolicy);
+                socialInsuranceEmployee = taxResult.EmployeeInsurance;
+                socialInsuranceEmployer = taxResult.EmployerInsurance;
+                personalIncomeTax = taxResult.PersonalIncomeTax;
+            }
+
+            var totalDeductions = healthInsurance + socialInsuranceEmployee + personalIncomeTax + otherDeductions;
 
             // C) Automatically offset open TeacherAdvances against teaching earnings so net cash payable is accurate.
             if (hasTeachingCompensation &&
@@ -409,7 +454,11 @@ public sealed partial class PayrollService
                     Allowances = otherIncomeAdjustments,
                     KpiBonus = kpiBonus,
                     WorkEarnings = workEarnings,
+                    OvertimePay = overtimePay,
                     HealthInsurance = healthInsurance,
+                    SocialInsuranceEmployee = socialInsuranceEmployee,
+                    SocialInsuranceEmployer = socialInsuranceEmployer,
+                    PersonalIncomeTax = personalIncomeTax,
                     TotalIncome = totalIncome,
                     Deductions = totalDeductions,
                     TotalDeductions = totalDeductions,
@@ -433,7 +482,11 @@ public sealed partial class PayrollService
                 existingSlip.Allowances = otherIncomeAdjustments;
                 existingSlip.KpiBonus = kpiBonus;
                 existingSlip.WorkEarnings = workEarnings;
+                existingSlip.OvertimePay = overtimePay;
                 existingSlip.HealthInsurance = healthInsurance;
+                existingSlip.SocialInsuranceEmployee = socialInsuranceEmployee;
+                existingSlip.SocialInsuranceEmployer = socialInsuranceEmployer;
+                existingSlip.PersonalIncomeTax = personalIncomeTax;
                 existingSlip.TotalIncome = totalIncome;
                 existingSlip.Deductions = totalDeductions;
                 existingSlip.TotalDeductions = totalDeductions;

@@ -71,7 +71,11 @@ public sealed partial class PayrollService
             payslip.HealthInsurance,
             totalIncome,
             totalDeductions,
-            payslip.WorkEarnings);
+            payslip.WorkEarnings,
+            payslip.OvertimePay,
+            payslip.SocialInsuranceEmployee,
+            payslip.SocialInsuranceEmployer,
+            payslip.PersonalIncomeTax);
     }
 
     private static PayrollAdjustmentDto MapAdjustment(PayrollAdjustment adjustment) =>

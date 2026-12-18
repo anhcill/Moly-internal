@@ -95,8 +95,9 @@ public static partial class TeacherPayoutDialog
         headerGrid.Children.Add(leftInfo);
 
         var bankPanel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
+        var currentBankAccountForCopy = teacher.BankAccountNumber;
         var hasBank = !string.IsNullOrWhiteSpace(teacher.BankAccountNumber);
-        bankPanel.Children.Add(new TextBlock
+        var headerBankSummaryText = new TextBlock
         {
             Text = hasBank ? $"{teacher.BankName ?? "Ngân hàng"} · {teacher.BankAccountNumber}" : "Chưa cập nhật số tài khoản NH",
             FontSize = 12,
@@ -105,34 +106,51 @@ public static partial class TeacherPayoutDialog
             Foreground = hasBank
                 ? ThemeService.GetBrush("PrimaryBrush", "#2563EB")
                 : ThemeService.GetBrush("TextMutedBrush", "#94A3B8")
-        });
-        if (!string.IsNullOrWhiteSpace(teacher.BankAccountHolder))
+        };
+        bankPanel.Children.Add(headerBankSummaryText);
+
+        var headerBankHolderText = new TextBlock
         {
-            bankPanel.Children.Add(new TextBlock
-            {
-                Text = $"Chủ TK: {teacher.BankAccountHolder}",
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Foreground = ThemeService.GetBrush("TextMutedBrush", "#64748B")
-            });
-        }
-        if (hasBank)
+            Text = string.IsNullOrWhiteSpace(teacher.BankAccountHolder) ? string.Empty : $"Chủ TK: {teacher.BankAccountHolder}",
+            FontSize = 11,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Foreground = ThemeService.GetBrush("TextMutedBrush", "#64748B"),
+            Visibility = string.IsNullOrWhiteSpace(teacher.BankAccountHolder) ? Visibility.Collapsed : Visibility.Visible
+        };
+        bankPanel.Children.Add(headerBankHolderText);
+
+        var copyBankBtn = new Button
         {
-            var copyBankBtn = new Button
-            {
-                Content = "Sao chép STK",
-                Height = 24,
-                Padding = new Thickness(8, 0, 8, 0),
-                FontSize = 10.5,
-                Margin = new Thickness(0, 4, 0, 0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Style = Application.Current.TryFindResource("OutlineButton") as Style
-            };
-            copyBankBtn.Click += (_, _) =>
-            {
-                try { Clipboard.SetText(teacher.BankAccountNumber!); } catch { }
-            };
-            bankPanel.Children.Add(copyBankBtn);
+            Content = "Sao chép STK",
+            Height = 24,
+            Padding = new Thickness(8, 0, 8, 0),
+            FontSize = 10.5,
+            Margin = new Thickness(0, 4, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Visibility = hasBank ? Visibility.Visible : Visibility.Collapsed,
+            Style = Application.Current.TryFindResource("OutlineButton") as Style
+        };
+        copyBankBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(currentBankAccountForCopy))
+                try { Clipboard.SetText(currentBankAccountForCopy); } catch { }
+        };
+        bankPanel.Children.Add(copyBankBtn);
+
+        void UpdateHeaderBankSummary(string? bankName, string? accountNumber, string? accountHolder)
+        {
+            var cleanAcc = SePayVietQrHelper.SanitizeAccountNumber(accountNumber);
+            var ready = !string.IsNullOrWhiteSpace(cleanAcc);
+            currentBankAccountForCopy = cleanAcc;
+            headerBankSummaryText.Text = ready
+                ? $"{(string.IsNullOrWhiteSpace(bankName) ? "Ngân hàng" : bankName)} · {cleanAcc}"
+                : "Chưa cập nhật số tài khoản NH";
+            headerBankSummaryText.Foreground = ready
+                ? ThemeService.GetBrush("PrimaryBrush", "#2563EB")
+                : ThemeService.GetBrush("TextMutedBrush", "#94A3B8");
+            headerBankHolderText.Text = string.IsNullOrWhiteSpace(accountHolder) ? string.Empty : $"Chủ TK: {accountHolder}";
+            headerBankHolderText.Visibility = string.IsNullOrWhiteSpace(accountHolder) ? Visibility.Collapsed : Visibility.Visible;
+            copyBankBtn.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         }
         Grid.SetColumn(bankPanel, 1);
         headerGrid.Children.Add(bankPanel);
@@ -308,7 +326,8 @@ public static partial class TeacherPayoutDialog
             getCashAmount: () => PromptDialog.TryParseVnd(cashAmountBox.Text, 0, decimal.MaxValue, out var v) ? v : 0m,
             getRawNotes: () => notesBox.Text ?? string.Empty,
             transferRefBox: transferRefBox,
-            datePicker: datePicker);
+            datePicker: datePicker,
+            onBankInfoSynced: UpdateHeaderBankSummary);
         qrController.SetVisible(string.Equals(methodCombo.SelectedValue as string, "BankTransfer", StringComparison.OrdinalIgnoreCase));
         root.Children.Add(qrController.Container);
 

@@ -20,15 +20,19 @@ public sealed class LmsOutboxWorker : BackgroundService
     public LmsOutboxWorker(
         IServiceScopeFactory scopeFactory,
         IConfiguration configuration,
-        ILogger<LmsOutboxWorker> logger)
+        ILogger<LmsOutboxWorker> logger, WorkerActivity activity)
     {
         _scopeFactory = scopeFactory;
         _configuration = configuration;
         _logger = logger;
+        _activity = activity;
     }
+
+    private readonly WorkerActivity _activity;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        await _activity.WaitForTurnAsync(TimeSpan.Zero, stoppingToken);
         while (!stoppingToken.IsCancellationRequested)
         {
             var section = _configuration.GetSection("Integrations:CscaCourseLms:OutboxWorker");
@@ -43,6 +47,8 @@ public sealed class LmsOutboxWorker : BackgroundService
                     var dispatcher = scope.ServiceProvider.GetRequiredService<ILmsOutboxDispatcher>();
                     var batchSize = Math.Clamp(section.GetValue<int?>("BatchSize") ?? 25, 1, 100);
                     var result = await dispatcher.DispatchPendingAsync(batchSize, stoppingToken);
+                    // Keep draining full batches and scheduled short retries before going idle.
+                    if (result.Processed >= batchSize || result.Retrying > 0) _activity.Signal();
                     if (result.Processed > 0)
                     {
                         _logger.LogInformation(
@@ -63,7 +69,7 @@ public sealed class LmsOutboxWorker : BackgroundService
                 }
             }
 
-            await Task.Delay(interval, stoppingToken);
+            await _activity.WaitForTurnAsync(interval, stoppingToken);
         }
     }
 }
