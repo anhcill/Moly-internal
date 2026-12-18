@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using InternalManagement.Infrastructure.Persistence;
 using DotNet.Testcontainers.Containers;
 using Testcontainers.PostgreSql;
@@ -79,6 +80,7 @@ public sealed class PostgreSqlContainerFixture : IAsyncLifetime
             .UseNpgsql(ConnectionString, npgsql =>
                 npgsql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName))
             .UseSnakeCaseNamingConvention()
+            .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
             .Options;
         return new ApplicationDbContext(options);
     }

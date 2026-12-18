@@ -114,6 +114,7 @@ public sealed class PostgreSqlIntegrationTests
             .UseNpgsql(_fixture.ConnectionString, npgsql =>
                 npgsql.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName))
             .UseSnakeCaseNamingConvention()
+            .ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning))
             .AddInterceptors(interceptor)
             .Options;
         return new ApplicationDbContext(options);

@@ -57,7 +57,9 @@ public static class DependencyInjection
                 var root = sp.GetRequiredService<InMemoryDatabaseRoot>();
                 options.UseInMemoryDatabase("MoliTestInMemoryDb", root);
                 options.UseSnakeCaseNamingConvention();
-                options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
+                options.ConfigureWarnings(w => w
+                    .Ignore(RelationalEventId.PendingModelChangesWarning)
+                    .Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
         }
         else
