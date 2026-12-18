@@ -152,8 +152,8 @@
                         <DataGridTextColumn Header="HỌ VÀ TÊN" Binding="{Binding EmployeeName}" Width="1.8*" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTextColumn Header="PHÒNG BAN" Binding="{Binding DepartmentName}" Width="1.5*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTextColumn Header="NGÀY CHẤM CÔNG" Binding="{Binding Date, StringFormat='{}{0:dd/MM/yyyy}'}" Width="140" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ VÀO" Binding="{Binding CheckInTime, StringFormat='{}{0:hh\\:mm}'}" Width="86" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ RA" Binding="{Binding CheckOutTime, StringFormat='{}{0:hh\\:mm}'}" Width="86" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="GIỜ VÀO" Binding="{Binding CheckInTime, StringFormat='{}{0:HH\\:mm\\:ss}'}" Width="96" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="GIỜ RA" Binding="{Binding CheckOutTime, StringFormat='{}{0:HH\\:mm\\:ss}'}" Width="96" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTextColumn Header="GIỜ CÔNG" Binding="{Binding WorkHours, StringFormat='{}{0:0.##} h'}" Width="92" FontWeight="Bold" ElementStyle="{StaticResource DataGridWrapSkyTextCellStyle}" />
                         <DataGridTextColumn Header="TRỄ / SỚM" Binding="{Binding LateEarlyDisplay}" Width="115" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTemplateColumn Header="TRẠNG THÁI" Width="118">

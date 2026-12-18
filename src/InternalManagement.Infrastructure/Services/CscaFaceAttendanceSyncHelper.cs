@@ -58,9 +58,9 @@ public static class CscaFaceAttendanceSyncHelper
         }
 
         if (fromUtc.HasValue)
-            snapshotQuery = snapshotQuery.Where(s => s.StartTime >= fromUtc.Value.AddDays(-1));
+            snapshotQuery = snapshotQuery.Where(s => s.StartTime >= fromUtc.Value.AddDays(-3) || (s.CheckInAt != null && s.CheckInAt >= fromUtc.Value.AddDays(-1)));
         if (toUtc.HasValue)
-            snapshotQuery = snapshotQuery.Where(s => s.StartTime <= toUtc.Value.AddDays(1));
+            snapshotQuery = snapshotQuery.Where(s => s.StartTime <= toUtc.Value.AddDays(3) || (s.CheckInAt != null && s.CheckInAt <= toUtc.Value.AddDays(1)));
 
         var snapshots = await snapshotQuery.ToListAsync(ct);
         if (snapshots.Count == 0)
@@ -141,19 +141,22 @@ public static class CscaFaceAttendanceSyncHelper
                     pendingReviewSessions++;
                 }
 
-                int? sessionActualMins = s.ActualDurationMinutes;
-                if (!sessionActualMins.HasValue && s.CheckInAt.HasValue && s.CheckOutAt.HasValue && s.CheckOutAt > s.CheckInAt)
+                var hasRealCheckInOut = s.CheckInAt.HasValue && s.CheckOutAt.HasValue && s.CheckOutAt.Value >= s.CheckInAt.Value;
+                if (hasRealCheckInOut)
                 {
-                    sessionActualMins = Math.Max(0, (int)Math.Round((s.CheckOutAt.Value - s.CheckInAt.Value).TotalMinutes));
-                }
-
-                if (sessionActualMins is > 0)
-                {
-                    totalActualMinutes += sessionActualMins.Value;
+                    var realSpan = s.CheckOutAt!.Value - s.CheckInAt!.Value;
+                    var sessionActualMins = Math.Max(0, (int)Math.Round(realSpan.TotalMinutes));
+                    totalActualMinutes += sessionActualMins;
                     hasAnyActualMinutes = true;
-                    totalWorkHours += Math.Round(sessionActualMins.Value / 60m, 2, MidpointRounding.AwayFromZero);
+                    totalWorkHours += Math.Round((decimal)realSpan.TotalHours, 2, MidpointRounding.AwayFromZero);
                 }
-                else if (isApprovedOverride || (s.IsCompleted && s.PayrollEligible != false))
+                else if (s.ActualDurationMinutes is > 0)
+                {
+                    totalActualMinutes += s.ActualDurationMinutes.Value;
+                    hasAnyActualMinutes = true;
+                    totalWorkHours += Math.Round(s.ActualDurationMinutes.Value / 60m, 2, MidpointRounding.AwayFromZero);
+                }
+                else if (isApprovedOverride)
                 {
                     totalWorkHours += Math.Max(0m, s.DurationHours);
                 }

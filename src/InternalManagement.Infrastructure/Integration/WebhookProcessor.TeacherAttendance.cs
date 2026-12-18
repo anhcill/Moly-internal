@@ -202,7 +202,7 @@ public sealed partial class WebhookProcessor
             var timeEnded = snapshot.EndTime <= nowUtc || string.Equals(snapshot.Status, "ended", StringComparison.OrdinalIgnoreCase);
 
             var eligibleForPay = !isCancelled && snapshot.IsPayable && !isRejected
-                && (isApproved || (att.Required ? att.PayrollEligible : timeEnded));
+                && (isApproved || att.PayrollEligible || (!att.Required && timeEnded));
             snapshot.IsCompleted = eligibleForPay;
             if (eligibleForPay && snapshot.CustomAmount is null && snapshot.DurationHours > 0 && snapshot.EffectiveHourlyRate > 0)
             {

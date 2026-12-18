@@ -194,8 +194,8 @@ public sealed partial class PayrollExcelExportService
                 CellText(r.EmployeeName, TextStyle),
                 CellText(r.DepartmentName, TextStyle),
                 CellText(r.Date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture), IntCenterStyle),
-                CellText(r.CheckInTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "—", IntCenterStyle),
-                CellText(r.CheckOutTime?.ToString("HH:mm", CultureInfo.InvariantCulture) ?? "—", IntCenterStyle),
+                CellText(r.CheckInTime?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—", IntCenterStyle),
+                CellText(r.CheckOutTime?.ToString("HH:mm:ss", CultureInfo.InvariantCulture) ?? "—", IntCenterStyle),
                 CellNumber(r.WorkHours, DecimalStyle),
                 CellNumber(r.LateMinutes, IntCenterStyle),
                 CellNumber(r.EarlyLeaveMinutes, IntCenterStyle),
@@ -252,8 +252,8 @@ public sealed partial class PayrollExcelExportService
             var s = rows[i];
             var startVn = DateTime.SpecifyKind(s.StartTime, DateTimeKind.Utc).AddHours(7);
             var endVn = DateTime.SpecifyKind(s.EndTime, DateTimeKind.Utc).AddHours(7);
-            var checkInStr = s.CheckInAt.HasValue ? DateTime.SpecifyKind(s.CheckInAt.Value, DateTimeKind.Utc).AddHours(7).ToString("HH:mm", CultureInfo.InvariantCulture) : "—";
-            var checkOutStr = s.CheckOutAt.HasValue ? DateTime.SpecifyKind(s.CheckOutAt.Value, DateTimeKind.Utc).AddHours(7).ToString("HH:mm", CultureInfo.InvariantCulture) : "—";
+            var checkInStr = s.CheckInAt.HasValue ? DateTime.SpecifyKind(s.CheckInAt.Value, DateTimeKind.Utc).AddHours(7).ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "—";
+            var checkOutStr = s.CheckOutAt.HasValue ? DateTime.SpecifyKind(s.CheckOutAt.Value, DateTimeKind.Utc).AddHours(7).ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "—";
             var faceStatus = s.AdminOverrideStatus switch
             {
                 "approved" => "Admin đã duyệt",
