@@ -242,7 +242,7 @@
                                            Margin="0,1,0,0" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                             <StackPanel x:Name="UserProfileActions" Grid.Row="0" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button x:Name="ChangePasswordButton" ToolTip="Bảo mật cá nhân (Đổi mật khẩu · 2FA · Thiết bị)" AutomationProperties.Name="Bảo mật cá nhân"
+                                <Button x:Name="ChangePasswordButton" ToolTip="Tài khoản &amp; Đổi mật khẩu · 2FA · Thiết bị" AutomationProperties.Name="Tài khoản và đổi mật khẩu"
                                         Click="ChangePasswordButton_Click" MinWidth="30" MinHeight="32" Margin="0,0,5,0" Cursor="Hand">
                                     <Button.Template>
                                         <ControlTemplate TargetType="Button">

@@ -38,6 +38,11 @@ public interface IIdentityManagementService
         string? ipAddress,
         CancellationToken ct = default);
 
+    Task<Result> DeleteUserAsync(
+        Guid userId,
+        string? ipAddress,
+        CancellationToken ct = default);
+
     Task<Result<IReadOnlyList<PasswordResetRequestItemDto>>> GetPendingPasswordResetRequestsAsync(
         CancellationToken ct = default);
 

@@ -48,6 +48,7 @@ public partial class UsersAndRolesView : UserControl
         ToggleActiveButton.Visibility = _canManageUsers ? Visibility.Visible : Visibility.Collapsed;
         UnlockUserButton.Visibility = _canManageUsers ? Visibility.Visible : Visibility.Collapsed;
         ResetPasswordButton.Visibility = _canManageUsers ? Visibility.Visible : Visibility.Collapsed;
+        DeleteUserButton.Visibility = _canManageUsers ? Visibility.Visible : Visibility.Collapsed;
         ResetFromRequestButton.Visibility = _canManageUsers ? Visibility.Visible : Visibility.Collapsed;
 
         CreateRoleButton.Visibility = _canManageRoles ? Visibility.Visible : Visibility.Collapsed;
@@ -605,26 +606,60 @@ public partial class UsersAndRolesView : UserControl
             return;
         }
 
-        await ResetPasswordForUserAsync(selected.Id, selected.Username, selected.FullName);
+        await ResetPasswordForUserAsync(selected.Id, selected.Username, selected.FullName, selected.Email);
     }
 
-    private async Task ResetPasswordForUserAsync(Guid userId, string username, string? fullName)
+    private async void DeleteUser_Click(object sender, RoutedEventArgs e)
     {
-        if (_apiClient is null) return;
-        var owner = Window.GetWindow(this);
-        if (owner is null) return;
+        if (_apiClient is null || !_canManageUsers) return;
+        if (UsersDataGrid.SelectedItem is not ApiClient.UserManagementItem selected)
+        {
+            MessageBox.Show("Vui lòng chọn một tài khoản cần xóa.", "Thông báo", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_currentUser is not null && selected.Id == _currentUser.Id)
+        {
+            MessageBox.Show("Bạn không thể tự xóa tài khoản đang đăng nhập.", "Không được phép", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         var confirm = MessageBox.Show(
-            $"Cấp mật khẩu tạm 14 ký tự mới cho tài khoản '{username}'" +
-            (string.IsNullOrWhiteSpace(fullName) ? "?" : $" ({fullName})?") +
-            "\n\nCác phiên đăng nhập cũ sẽ bị đăng xuất và người dùng sẽ được yêu cầu đổi mật khẩu mới khi đăng nhập lại.",
-            "Xác nhận đặt lại mật khẩu",
+            $"Bạn có chắc chắn muốn xóa tài khoản '{selected.Username}' ({selected.FullName})?\n\n" +
+            "• Toàn bộ phiên đăng nhập của tài khoản này sẽ bị thu hồi ngay lập tức.\n" +
+            "• Hồ sơ nhân sự liên kết (nếu có) sẽ được gỡ liên kết, dữ liệu lịch sử hệ thống vẫn được giữ nguyên.\n" +
+            "• Tài khoản sau khi xóa không thể đăng nhập lại.",
+            "Xác nhận xóa tài khoản",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
 
         if (confirm != MessageBoxResult.Yes) return;
 
-        var result = await _apiClient.AdminResetPasswordAsync(userId, newPassword: null, mustChangePassword: true);
+        var ok = await _apiClient.DeleteUserAsync(selected.Id);
+        if (!ok)
+        {
+            ShowOperationError("Xóa tài khoản thất bại");
+            return;
+        }
+
+        await LoadAllAsync();
+        SetStatus($"Đã xóa tài khoản {selected.Username}");
+    }
+
+    private async Task ResetPasswordForUserAsync(Guid userId, string username, string? fullName, string? email = null)
+    {
+        if (_apiClient is null) return;
+        var owner = Window.GetWindow(this);
+        if (owner is null) return;
+
+        var resolvedEmail = email ?? _allUsers.FirstOrDefault(u => u.Id == userId)?.Email;
+        if (!AdminResetPasswordDialog.TryShow(owner, username, fullName, resolvedEmail, out var input) || input is null)
+            return;
+
+        var result = await _apiClient.AdminResetPasswordAsync(
+            userId,
+            newPassword: input.CustomPassword,
+            mustChangePassword: input.MustChangePassword);
         if (result is null)
         {
             ShowOperationError("Đặt lại mật khẩu thất bại");
@@ -633,7 +668,7 @@ public partial class UsersAndRolesView : UserControl
 
         UserAccountDialog.ShowCredentialsDialog(
             owner,
-            "Đã cấp lại mật khẩu tạm",
+            input.CustomPassword is null ? "Đã cấp mật khẩu ngẫu nhiên mới" : "Đã đặt lại mật khẩu thành công",
             result.Username,
             result.TemporaryPassword,
             result.MustChangePassword);

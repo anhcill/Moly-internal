@@ -256,11 +256,24 @@
                                         Style="{StaticResource OutlineButton}"
                                         Height="34"
                                         Padding="10,0"
-                                        Margin="0,2,8,2"
-                                        ToolTip="Cấp mật khẩu tạm 14 ký tự mới cho tài khoản đã chọn">
+                                        Margin="0,2,6,2"
+                                        ToolTip="Đặt mật khẩu mới hoặc cấp mật khẩu ngẫu nhiên cho tài khoản đã chọn">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8D7;" Margin="0,0,6,0" VerticalAlignment="Center" />
                                         <TextBlock Text="Đặt lại MK" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button x:Name="DeleteUserButton"
+                                        Click="DeleteUser_Click"
+                                        Style="{StaticResource DangerOutlineButton}"
+                                        Height="34"
+                                        Padding="10,0"
+                                        Margin="0,2,8,2"
+                                        ToolTip="Xóa vĩnh viễn tài khoản đã chọn (bảo vệ tài khoản đang đăng nhập và SuperAdmin cuối cùng)">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74D;" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <TextBlock Text="Xóa TK" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
 

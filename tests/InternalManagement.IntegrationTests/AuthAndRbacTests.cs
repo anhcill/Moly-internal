@@ -171,12 +171,29 @@ public class AuthAndRbacTests : IClassFixture<CustomWebApplicationFactory>
 
         // Act: change password
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var samePassRes = await client.PostAsJsonAsync(
+            "/api/v1/auth/change-password", new ChangePasswordRequest("Editor@123456", "Editor@123456"));
+        samePassRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
         var changeReq = new ChangePasswordRequest("Editor@123456", "NewEditorPassword@2026");
         var changeRes = await client.PostAsJsonAsync("/api/v1/auth/change-password", changeReq);
 
-        // Assert
+        // Assert: returns rotated session so current device stays logged in while old tokens are revoked
         changeRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var rotatedPayload = await changeRes.Content.ReadFromJsonAsync<ApiResponse<LoginResponse>>();
+        rotatedPayload!.Success.Should().BeTrue();
+        rotatedPayload.Data.Should().NotBeNull();
+        rotatedPayload.Data!.AccessToken.Should().NotBeNullOrWhiteSpace();
+        rotatedPayload.Data.RefreshToken.Should().NotBeNullOrWhiteSpace();
+        rotatedPayload.Data.RefreshToken.Should().NotBe(refreshToken);
+        rotatedPayload.Data.User.MustChangePassword.Should().BeFalse();
 
+        // New rotated refresh token works
+        var newRefreshRes = await client.PostAsJsonAsync(
+            "/api/v1/auth/refresh-token", new RefreshTokenRequest(rotatedPayload.Data.RefreshToken));
+        newRefreshRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Old refresh token is revoked
         var oldRefreshRes = await client.PostAsJsonAsync(
             "/api/v1/auth/refresh-token", new RefreshTokenRequest(refreshToken));
         oldRefreshRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);

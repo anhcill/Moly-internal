@@ -289,8 +289,8 @@ public partial class MainWindow
             {
                 if (ChangePasswordDialog.TryShow(this, _apiClient, forcedByPolicy: true))
                 {
-                    _currentUser = _currentUser with { MustChangePassword = false };
-                    ShowToast("Đổi mật khẩu mới thành công.");
+                    _currentUser = _apiClient.CurrentSession?.User ?? _currentUser with { MustChangePassword = false };
+                    ShowToast("Đổi mật khẩu mới thành công. Phiên hiện tại đã được làm mới tự động.");
                 }
             });
         }
@@ -300,11 +300,19 @@ public partial class MainWindow
 
     private void ChangePasswordButton_Click(object sender, RoutedEventArgs e)
     {
-        var updated2Fa = SecurityCenterDialog.Show(this, _apiClient, _currentUser);
-        if (updated2Fa.HasValue && _currentUser is not null)
+        var result = SecurityCenterDialog.Show(this, _apiClient, _currentUser);
+        if (_currentUser is null) return;
+
+        if (result.PasswordChanged)
         {
-            _currentUser = _currentUser with { TwoFactorEnabled = updated2Fa.Value };
-            ShowToast(updated2Fa.Value ? "Đã bật xác thực 2 lớp (2FA) cho tài khoản." : "Đã tắt xác thực 2 lớp (2FA).");
+            _currentUser = _apiClient.CurrentSession?.User ?? _currentUser with { MustChangePassword = false };
+            ShowToast("Đã cập nhật mật khẩu mới và làm mới phiên làm việc an toàn.");
+        }
+
+        if (result.TwoFactorEnabled.HasValue)
+        {
+            _currentUser = _currentUser with { TwoFactorEnabled = result.TwoFactorEnabled.Value };
+            ShowToast(result.TwoFactorEnabled.Value ? "Đã bật xác thực 2 lớp (2FA) cho tài khoản." : "Đã tắt xác thực 2 lớp (2FA).");
         }
     }
 

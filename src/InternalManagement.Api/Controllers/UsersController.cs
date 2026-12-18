@@ -82,7 +82,18 @@ public sealed class UsersController : BaseApiController
         var result = await _identityService.AdminResetPasswordAsync(id, request ?? new AdminResetPasswordRequest(), ipAddress, ct);
         if (!result.Succeeded)
             return BadRequest(ApiResponse<AdminResetPasswordResponse>.Fail(result.Errors.FirstOrDefault() ?? "Cấp lại mật khẩu thất bại."));
-        return Ok(ApiResponse<AdminResetPasswordResponse>.Ok(result.Value!, "Đã cấp lại mật khẩu tạm thành công."));
+        return Ok(ApiResponse<AdminResetPasswordResponse>.Ok(result.Value!, "Đã đặt lại mật khẩu thành công."));
+    }
+
+    [HttpDelete("{id:guid}")]
+    [HasPermission(Permissions.UsersManage)]
+    public async Task<IActionResult> DeleteUser(Guid id, CancellationToken ct = default)
+    {
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _identityService.DeleteUserAsync(id, ipAddress, ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Xóa tài khoản thất bại."));
+        return Ok(ApiResponse<string>.Ok("Đã xóa tài khoản thành công.", "Đã xóa tài khoản thành công."));
     }
 
     [HttpGet("password-reset-requests")]

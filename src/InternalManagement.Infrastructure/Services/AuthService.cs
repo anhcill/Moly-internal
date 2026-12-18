@@ -324,45 +324,73 @@ public partial class AuthService : IAuthService
             .ToList();
     }
 
-    public async Task<Result> ChangePasswordAsync(ChangePasswordRequest request, CancellationToken ct = default)
+    public async Task<Result<LoginResponse>> ChangePasswordAsync(ChangePasswordRequest request, string? ipAddress = null, string? userAgent = null, CancellationToken ct = default)
     {
         var currentUserId = _currentUserService.UserId;
         if (!currentUserId.HasValue)
         {
-            return Result.Failure("Người dùng chưa được xác thực.");
+            return Result<LoginResponse>.Failure("Người dùng chưa được xác thực.");
         }
 
         var passwordPolicyError = ValidateNewPassword(request.NewPassword);
         if (passwordPolicyError is not null)
         {
-            return Result.Failure(passwordPolicyError);
+            return Result<LoginResponse>.Failure(passwordPolicyError);
         }
 
-        var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == currentUserId.Value, ct);
+        if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+        {
+            return Result<LoginResponse>.Failure("Mật khẩu mới phải khác mật khẩu hiện tại.");
+        }
+
+        var user = await _context.Users
+            .Include(u => u.Company)
+            .Include(u => u.DefaultBusinessUnit)
+            .Include(u => u.UserRoles)
+                .ThenInclude(ur => ur.Role)
+                    .ThenInclude(r => r.RolePermissions)
+                        .ThenInclude(rp => rp.Permission)
+            .AsSplitQuery()
+            .FirstOrDefaultAsync(u => u.Id == currentUserId.Value, ct);
         if (user == null)
         {
-            return Result.Failure("Không tìm thấy người dùng.");
+            return Result<LoginResponse>.Failure("Không tìm thấy người dùng.");
         }
 
         if (!_passwordHasher.VerifyPassword(request.CurrentPassword, user.PasswordHash))
         {
-            return Result.Failure("Mật khẩu hiện tại không chính xác.");
+            return Result<LoginResponse>.Failure("Mật khẩu hiện tại không chính xác.");
         }
 
+        var now = DateTime.UtcNow;
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
         user.MustChangePassword = false;
+        user.FailedLoginCount = 0;
+        user.LastFailedLoginAt = null;
+        user.LockoutEndAt = null;
+
         var activeTokens = await _context.UserRefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(ct);
         foreach (var token in activeTokens)
         {
-            token.RevokedAt = DateTime.UtcNow;
-            token.RevokedByIp = "PASSWORD_CHANGED";
+            token.RevokedAt = now;
+            token.RevokedByIp = ipAddress ?? "PASSWORD_CHANGED";
             token.ReplacedByTokenHash = "PASSWORD_CHANGED";
         }
-        await _context.SaveChangesAsync(ct);
 
-        return Result.Success();
+        _context.AuditLogs.Add(new AuditLog
+        {
+            CompanyId = user.CompanyId,
+            UserId = user.Id,
+            Action = "PasswordChanged",
+            EntityName = nameof(User),
+            EntityId = user.Id.ToString("D"),
+            IpAddress = ipAddress,
+            NewValues = "{\"mustChangePassword\":false}"
+        });
+
+        return await IssueFullLoginSessionAsync(user, ipAddress, userAgent, now, ct);
     }
 
     private void RegisterFailedLogin(User user, DateTime now)

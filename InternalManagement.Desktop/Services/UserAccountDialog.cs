@@ -47,6 +47,39 @@ public static class UserAccountDialog
 
         var root = new StackPanel();
 
+        // ── Account status summary card (Edit mode) ──
+        if (editing && existing is not null)
+        {
+            var summaryCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            summaryCard.SetResourceReference(Border.BackgroundProperty, "CardAltBgBrush");
+            summaryCard.SetResourceReference(Border.BorderBrushProperty, "BorderLightBrush");
+
+            var infoGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+            void AddMetaItem(string title, string val)
+            {
+                var cell = new StackPanel { Margin = new Thickness(0, 2, 10, 2) };
+                var t = new TextBlock { Text = title, FontSize = 10.5, FontWeight = FontWeights.SemiBold };
+                t.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+                var v = new TextBlock { Text = val, FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+                v.SetResourceReference(TextBlock.ForegroundProperty, "TextDarkBrush");
+                cell.Children.Add(t);
+                cell.Children.Add(v);
+                infoGrid.Children.Add(cell);
+            }
+
+            AddMetaItem("TRẠNG THÁI", existing.StatusDisplay);
+            AddMetaItem("ĐĂNG NHẬP GẦN NHẤT", existing.LastLoginDisplay);
+            AddMetaItem("CHÍNH SÁCH MẬT KHẨU", existing.MustChangePassword ? "Cần đổi khi đăng nhập" : "Bình thường");
+            summaryCard.Child = infoGrid;
+            root.Children.Add(summaryCard);
+        }
+
         // ── Section 1: Linked Employee & Identity ──
         var identitySection = DialogChrome.CreateSectionCard(
             root,
@@ -88,14 +121,14 @@ public static class UserAccountDialog
 
         // ── Section 2: Password Policy (Create mode) ──
         CheckBox? autoPasswordCheck = null;
-        PasswordBox? manualPasswordBox = null;
+        PasswordInputControl? manualPasswordInput = null;
         CheckBox? mustChangeCheck = null;
         if (!editing)
         {
             var pwdSection = DialogChrome.CreateSectionCard(
                 root,
                 "2. Mật khẩu khởi tạo",
-                "Khuyên dùng mật khẩu mạnh ngẫu nhiên và yêu cầu người dùng đổi ngay khi đăng nhập lần đầu.");
+                "Chọn tự động tạo mật khẩu ngẫu nhiên 14 ký tự hoặc tự nhập mật khẩu cố định (≥12 ký tự).");
 
             autoPasswordCheck = new CheckBox
             {
@@ -108,21 +141,15 @@ public static class UserAccountDialog
             autoPasswordCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextDarkBrush");
             pwdSection.Children.Add(autoPasswordCheck);
 
-            manualPasswordBox = new PasswordBox
-            {
-                Height = 34,
-                Padding = new Thickness(10, 5, 10, 5),
-                Margin = new Thickness(0, 0, 0, 8),
-                Visibility = Visibility.Collapsed
-            };
-            if (Application.Current.TryFindResource("ModernPasswordBox") is Style pwdStyle)
-                manualPasswordBox.Style = pwdStyle;
-            var manualPanel = BuildLabeled("Nhập mật khẩu khởi tạo (≥12 ký tự: HOA, thường, số, ký tự đặc biệt)", manualPasswordBox);
-            manualPanel.Visibility = Visibility.Collapsed;
-            pwdSection.Children.Add(manualPanel);
-
-            autoPasswordCheck.Checked += (_, _) => { manualPanel.Visibility = Visibility.Collapsed; manualPasswordBox.Visibility = Visibility.Collapsed; };
-            autoPasswordCheck.Unchecked += (_, _) => { manualPanel.Visibility = Visibility.Visible; manualPasswordBox.Visibility = Visibility.Visible; };
+            var manualHost = new StackPanel { Visibility = Visibility.Collapsed };
+            manualPasswordInput = ChangePasswordDialog.AddPasswordField(
+                manualHost,
+                "Nhập mật khẩu khởi tạo (≥12 ký tự: HOA, thường, số, ký tự đặc biệt) *",
+                "Ví dụ: Anh11223344@");
+            var (checklistCard, updateChecklist) = ChangePasswordDialog.CreateStrengthChecklist(includeMatchRule: false);
+            manualHost.Children.Add(checklistCard);
+            manualPasswordInput.PasswordChanged += (_, _) => updateChecklist(manualPasswordInput.Password, null);
+            pwdSection.Children.Add(manualHost);
 
             mustChangeCheck = new CheckBox
             {
@@ -132,6 +159,18 @@ public static class UserAccountDialog
             };
             mustChangeCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextMutedBrush");
             pwdSection.Children.Add(mustChangeCheck);
+
+            autoPasswordCheck.Checked += (_, _) =>
+            {
+                manualHost.Visibility = Visibility.Collapsed;
+                mustChangeCheck.IsChecked = true;
+            };
+            autoPasswordCheck.Unchecked += (_, _) =>
+            {
+                manualHost.Visibility = Visibility.Visible;
+                mustChangeCheck.IsChecked = false;
+                manualPasswordInput.Focus();
+            };
         }
 
         // ── Section 3: Roles Assignment ──
@@ -263,11 +302,12 @@ public static class UserAccountDialog
             string? manualPwd = null;
             if (!editing && autoPasswordCheck?.IsChecked != true)
             {
-                manualPwd = manualPasswordBox?.Password;
-                if (string.IsNullOrWhiteSpace(manualPwd) || manualPwd.Length < 12)
+                manualPwd = manualPasswordInput?.Password;
+                var pwdError = ChangePasswordDialog.ValidateStrongPassword(manualPwd);
+                if (pwdError is not null)
                 {
-                    MessageBox.Show(dialog, "Mật khẩu khởi tạo phải có ít nhất 12 ký tự (gồm chữ hoa, chữ thường, số và ký tự đặc biệt).", "Mật khẩu chưa đạt chuẩn", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    manualPasswordBox?.Focus();
+                    MessageBox.Show(dialog, pwdError, "Mật khẩu chưa đạt chuẩn", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    manualPasswordInput?.Focus();
                     return;
                 }
             }
@@ -317,11 +357,13 @@ public static class UserAccountDialog
             ShowInTaskbar = false
         };
 
+        var pwdLabel = mustChangePassword ? "Mật khẩu tạm" : "Mật khẩu mới";
         var root = new StackPanel();
         var note = new TextBlock
         {
-            Text = "Mật khẩu tạm chỉ hiển thị duy nhất một lần này. Hãy sao chép và gửi an toàn cho nhân sự."
-                + (mustChangePassword ? " Nhân sự sẽ được yêu cầu đổi mật khẩu ngay khi đăng nhập." : string.Empty),
+            Text = mustChangePassword
+                ? "Mật khẩu tạm chỉ hiển thị duy nhất một lần này. Hãy sao chép và gửi an toàn cho nhân sự. Nhân sự sẽ được yêu cầu đổi mật khẩu ngay khi đăng nhập."
+                : "Mật khẩu mới đã được áp dụng ngay. Bạn có thể sao chép thông tin đăng nhập bên dưới nếu cần gửi cho người dùng.",
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 12)
@@ -331,7 +373,7 @@ public static class UserAccountDialog
 
         var credBox = new TextBox
         {
-            Text = $"Tên đăng nhập: {username}\nMật khẩu tạm: {temporaryPassword}",
+            Text = $"Tên đăng nhập: {username}\n{pwdLabel}: {temporaryPassword}",
             IsReadOnly = true,
             FontFamily = new FontFamily("Consolas"),
             FontSize = 13,
@@ -353,7 +395,7 @@ public static class UserAccountDialog
         {
             try
             {
-                Clipboard.SetText($"Tài khoản MOLY Internal:\nTên đăng nhập: {username}\nMật khẩu tạm: {temporaryPassword}");
+                Clipboard.SetText($"Tài khoản MOLY Internal:\nTên đăng nhập: {username}\n{pwdLabel}: {temporaryPassword}");
                 copyBtn.Content = "✓ Đã sao chép";
             }
             catch { }

@@ -187,4 +187,59 @@ public class UsersAndRolesApiTests : IClassFixture<CustomWebApplicationFactory>
         queueRes.Should().NotBeNull();
         queueRes!.Data.Should().Contain(x => x.MatchedUsername == "hr_staff");
     }
+
+    [Fact]
+    public async Task DeleteUser_ShouldProtectSelfAndFreeUsernameOnSoftDelete()
+    {
+        var admin = await CreateAuthenticatedClientAsync("admin", "Admin@123456");
+
+        var meRes = await admin.GetFromJsonAsync<ApiResponse<UserDto>>("/api/v1/auth/me");
+        var adminId = meRes!.Data!.Id;
+
+        // Self-delete is blocked
+        var selfDelRes = await admin.DeleteAsync($"/api/v1/users/{adminId}");
+        selfDelRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var rolesRes = await admin.GetFromJsonAsync<ApiResponse<IReadOnlyList<RoleItemDto>>>("/api/v1/roles");
+        var hrRole = rolesRes!.Data!.First(r => r.Code == "HrStaff");
+
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var username = $"del_user_{suffix}";
+        var email = $"{username}@moly.internal";
+
+        var createRes = await admin.PostAsJsonAsync("/api/v1/users", new CreateUserRequest(
+            Username: username,
+            Email: email,
+            FullName: "Người dùng Kiểm thử Xóa",
+            PhoneNumber: null,
+            Password: "DeleteTest#2026!",
+            DefaultBusinessUnitId: null,
+            RoleIds: [hrRole.Id],
+            EmployeeId: null,
+            MustChangePassword: false));
+        createRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var createdUser = (await createRes.Content.ReadFromJsonAsync<ApiResponse<CreateUserResponse>>())!.Data!.User;
+
+        // Delete user succeeds
+        var delRes = await admin.DeleteAsync($"/api/v1/users/{createdUser.Id}");
+        delRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // Deleted user cannot login
+        var anon = _factory.CreateClient();
+        var blockedLogin = await anon.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(username, "DeleteTest#2026!"));
+        blockedLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        // Freed username & email can be reused cleanly
+        var recreateRes = await admin.PostAsJsonAsync("/api/v1/users", new CreateUserRequest(
+            Username: username,
+            Email: email,
+            FullName: "Người dùng Tạo lại",
+            PhoneNumber: null,
+            Password: "RecreateTest#2026!",
+            DefaultBusinessUnitId: null,
+            RoleIds: [hrRole.Id],
+            EmployeeId: null,
+            MustChangePassword: false));
+        recreateRes.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
 }

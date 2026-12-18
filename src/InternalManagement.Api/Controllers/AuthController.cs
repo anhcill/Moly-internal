@@ -183,18 +183,23 @@ public class AuthController : BaseApiController
 
     [HttpPost("change-password")]
     [Authorize]
-    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<LoginResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<LoginResponse>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
     {
-        var result = await _authService.ChangePasswordAsync(request, ct);
+        PreventTokenCaching();
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var userAgent = Request.Headers.UserAgent.ToString();
+        var result = await _authService.ChangePasswordAsync(request, ipAddress, userAgent, ct);
 
         if (!result.Succeeded)
         {
-            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Đổi mật khẩu thất bại."));
+            return BadRequest(ApiResponse<LoginResponse>.Fail(result.Errors.FirstOrDefault() ?? "Đổi mật khẩu thất bại."));
         }
 
-        return Ok(ApiResponse<string>.Ok("Đổi mật khẩu thành công.", "Đổi mật khẩu thành công."));
+        return Ok(ApiResponse<LoginResponse>.Ok(
+            result.Value!,
+            "Đổi mật khẩu thành công. Phiên hiện tại đã được làm mới an toàn, các thiết bị khác đã bị đăng xuất."));
     }
 
     [HttpPost("forgot-password")]

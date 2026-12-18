@@ -201,6 +201,12 @@ public sealed partial class ApiClient
         return envelope?.Data;
     }
 
+    public async Task<bool> DeleteUserAsync(Guid userId, CancellationToken ct = default)
+    {
+        using var response = await SendWithRefreshAsync(() => _httpClient.DeleteAsync($"api/v1/users/{userId:D}", ct), ct);
+        return await CheckManagementResponseAsync(response, "Xóa tài khoản", ct);
+    }
+
     public async Task<List<PasswordResetRequestItem>?> GetPasswordResetRequestsAsync(CancellationToken ct = default)
     {
         using var response = await SendWithRefreshAsync(() => _httpClient.GetAsync("api/v1/users/password-reset-requests", ct), ct);
@@ -263,7 +269,32 @@ public sealed partial class ApiClient
         var req = new { CurrentPassword = currentPassword, NewPassword = newPassword };
         using var response = await SendWithRefreshAsync(() => _httpClient.PostAsJsonAsync("api/v1/auth/change-password", req, _jsonOptions, ct), ct);
         if (response.IsSuccessStatusCode)
-            return (true, "Đổi mật khẩu thành công.");
+        {
+            var rawBody = await response.Content.ReadAsStringAsync(ct);
+            string? serverMessage = null;
+            if (!string.IsNullOrWhiteSpace(rawBody))
+            {
+                try
+                {
+                    var envelope = System.Text.Json.JsonSerializer.Deserialize<ApiEnvelope<LoginResponse>>(rawBody, _jsonOptions);
+                    serverMessage = envelope?.Message;
+                    if (envelope?.Success == true
+                        && envelope.Data is { AccessToken.Length: > 0, RefreshToken.Length: > 0 } rotated)
+                    {
+                        SetSession(rotated);
+                        SessionRefreshed?.Invoke(this, rotated);
+                    }
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Legacy servers return ApiResponse<string>; keep backwards compatibility.
+                }
+            }
+
+            return (true, string.IsNullOrWhiteSpace(serverMessage)
+                ? "Đổi mật khẩu thành công. Phiên hiện tại đã được làm mới an toàn, các thiết bị khác đã bị đăng xuất."
+                : serverMessage);
+        }
 
         var error = await TryExtractErrorMessageAsync(response, ct);
         return (false, string.IsNullOrWhiteSpace(error) ? "Đổi mật khẩu thất bại. Kiểm tra lại mật khẩu hiện tại." : error);

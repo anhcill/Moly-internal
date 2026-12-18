@@ -429,6 +429,84 @@ public sealed class IdentityManagementService : IIdentityManagementService
             new AdminResetPasswordResponse(user.Id, user.Username, tempPassword, user.MustChangePassword));
     }
 
+    public async Task<Result> DeleteUserAsync(
+        Guid userId,
+        string? ipAddress,
+        CancellationToken ct = default)
+    {
+        var companyId = await ResolveCompanyIdAsync(ct);
+        if (_currentUser.UserId == userId)
+            return Result.Failure("Không thể tự xóa tài khoản đang đăng nhập.");
+
+        var user = await _db.Users
+            .Include(u => u.UserRoles)
+                .ThenInclude(ur => ur.Role)
+            .FirstOrDefaultAsync(u => u.Id == userId && u.CompanyId == companyId && !u.IsDeleted, ct);
+        if (user is null)
+            return Result.Failure("Không tìm thấy tài khoản người dùng.");
+
+        var isSuperAdmin = user.UserRoles.Any(ur => string.Equals(ur.Role.Code, "SuperAdmin", StringComparison.OrdinalIgnoreCase));
+        if (isSuperAdmin && user.IsActive)
+        {
+            var otherActiveSuperAdmins = await _db.Users
+                .AsNoTracking()
+                .CountAsync(u => u.CompanyId == companyId && !u.IsDeleted && u.IsActive && u.Id != user.Id
+                    && u.UserRoles.Any(ur => ur.Role.Code == "SuperAdmin"), ct);
+            if (otherActiveSuperAdmins == 0)
+                return Result.Failure("Không thể xóa tài khoản SuperAdmin hoạt động cuối cùng của công ty.");
+        }
+
+        var now = DateTime.UtcNow;
+        var originalUsername = user.Username;
+        var originalEmail = user.Email;
+        var roleCodes = user.UserRoles.Select(ur => ur.Role.Code).ToArray();
+
+        await RevokeAllRefreshTokensAsync(user.Id, ipAddress ?? "ADMIN_USER_DELETED", "ADMIN_USER_DELETED", ct);
+
+        var activeResetTokens = await _db.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && t.UsedAt == null)
+            .ToListAsync(ct);
+        foreach (var t in activeResetTokens)
+            t.UsedAt = now;
+
+        var linkedEmployees = await _db.Employees
+            .Where(e => e.CompanyId == companyId && !e.IsDeleted && e.UserId == user.Id)
+            .ToListAsync(ct);
+        foreach (var emp in linkedEmployees)
+            emp.UserId = null;
+
+        foreach (var ur in user.UserRoles.ToList())
+            _db.UserRoles.Remove(ur);
+
+        // Soft-delete while freeing original username/email and invalidating credentials so audit trail remains intact
+        var suffix = user.Id.ToString("N")[..8];
+        user.IsDeleted = true;
+        user.DeletedAt = now;
+        user.IsActive = false;
+        user.TwoFactorEnabled = false;
+        user.TwoFactorSecret = null;
+        user.TwoFactorPendingSecret = null;
+        user.RecoveryCodesHashJson = null;
+        user.Username = $"{originalUsername}__deleted_{suffix}";
+        user.Email = $"deleted_{suffix}@removed.local";
+        user.PasswordHash = _passwordHasher.HashPassword(GenerateStrongTemporaryPassword());
+
+        WriteAuditLog(companyId, "UserDeleted", "User", user.Id.ToString(), new
+        {
+            Username = originalUsername,
+            Email = originalEmail,
+            user.FullName,
+            Roles = roleCodes
+        }, new
+        {
+            DeletedBy = _currentUser.Username,
+            DeletedAtUtc = now
+        });
+
+        await _db.SaveChangesAsync(ct);
+        return Result.Success();
+    }
+
     public async Task<Result<IReadOnlyList<PasswordResetRequestItemDto>>> GetPendingPasswordResetRequestsAsync(CancellationToken ct = default)
     {
         var companyId = await ResolveCompanyIdAsync(ct);

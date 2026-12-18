@@ -5,6 +5,8 @@ using System.Windows.Media.Imaging;
 
 namespace InternalManagement.Desktop.Services;
 
+public sealed record SecurityCenterResult(bool? TwoFactorEnabled, bool PasswordChanged);
+
 public static class SecurityCenterDialog
 {
     public static bool PromptTwoFactorOtp(Window owner, string username, out string otpCode)
@@ -81,18 +83,19 @@ public static class SecurityCenterDialog
         return false;
     }
 
-    public static bool? Show(Window owner, ApiClient apiClient, ApiClient.UserInfo? currentUser)
+    public static SecurityCenterResult Show(Window owner, ApiClient apiClient, ApiClient.UserInfo? currentUser)
     {
         bool? updatedTwoFactorState = null;
+        var passwordChanged = false;
         var is2FaEnabled = currentUser?.TwoFactorEnabled == true;
 
         var dialog = new Window
         {
             Owner = owner,
-            Title = "Trung tâm Bảo mật Tài khoản",
-            Width = 760,
-            MinWidth = 660,
-            Height = 610,
+            Title = "Tài khoản & Bảo mật cá nhân",
+            Width = 800,
+            MinWidth = 680,
+            Height = Math.Min(700, Math.Max(560, SystemParameters.WorkArea.Height - 40)),
             ResizeMode = ResizeMode.CanResizeWithGrip,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowInTaskbar = false
@@ -100,7 +103,171 @@ public static class SecurityCenterDialog
 
         var tabControl = new TabControl { Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
 
-        // ── TAB 1: XÁC THỰC 2 LỚP (2FA TOTP) ──
+        // Placeholder reload delegate filled when sessions tab is created
+        Func<Task>? reloadSessionsAsync = null;
+
+        // ── TAB 1: TÀI KHOẢN & ĐỔI MẬT KHẨU (MỞ MẶC ĐỊNH) ──
+        var accountScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(0, 10, 0, 0)
+        };
+        var accountRoot = new StackPanel();
+
+        // Profile summary card
+        var profileCard = new Border
+        {
+            CornerRadius = new CornerRadius(11),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(14, 12, 14, 12),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        profileCard.SetResourceReference(Border.BackgroundProperty, "CardAltBgBrush");
+        profileCard.SetResourceReference(Border.BorderBrushProperty, "BorderLightBrush");
+
+        var profileGrid = new Grid();
+        profileGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        profileGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        profileGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var displayName = string.IsNullOrWhiteSpace(currentUser?.FullName) ? (currentUser?.Username ?? "Người dùng") : currentUser.FullName;
+        var initials = string.Concat(displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w[0])).ToUpperInvariant();
+        if (initials.Length > 2) initials = initials[..2];
+        if (string.IsNullOrEmpty(initials)) initials = "ML";
+
+        var avatar = new Border
+        {
+            Width = 48,
+            Height = 48,
+            CornerRadius = new CornerRadius(24),
+            Margin = new Thickness(0, 0, 14, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        avatar.SetResourceReference(Border.BackgroundProperty, "PrimaryBrush");
+        avatar.Child = new TextBlock
+        {
+            Text = initials,
+            FontSize = 16,
+            FontWeight = FontWeights.Bold,
+            Foreground = Brushes.White,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(avatar, 0);
+        profileGrid.Children.Add(avatar);
+
+        var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+        var fullNameTb = new TextBlock
+        {
+            Text = displayName,
+            FontSize = 15,
+            FontWeight = FontWeights.Bold
+        };
+        fullNameTb.SetResourceReference(TextBlock.ForegroundProperty, "TextDarkBrush");
+        nameRow.Children.Add(fullNameTb);
+
+        var usernamePill = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(7, 2, 7, 2),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        usernamePill.SetResourceReference(Border.BackgroundProperty, "CardBgBrush");
+        var usernameTb = new TextBlock
+        {
+            Text = $"@{currentUser?.Username ?? "—"}",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Color.FromRgb(129, 140, 248))
+        };
+        usernamePill.Child = usernameTb;
+        nameRow.Children.Add(usernamePill);
+        infoStack.Children.Add(nameRow);
+
+        var metaParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(currentUser?.Email)) metaParts.Add(currentUser.Email);
+        if (!string.IsNullOrWhiteSpace(currentUser?.DefaultBusinessUnitCode)) metaParts.Add($"Đơn vị: {currentUser.DefaultBusinessUnitCode}");
+        var metaTb = new TextBlock
+        {
+            Text = metaParts.Count > 0 ? string.Join("  ·  ", metaParts) : "Tài khoản nội bộ MOLY ERP",
+            FontSize = 11.5,
+            Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        metaTb.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        infoStack.Children.Add(metaTb);
+
+        var rolesText = currentUser?.Roles is { Count: > 0 } ? string.Join(", ", currentUser.Roles) : "Chưa gán vai trò";
+        var permCount = currentUser?.Permissions?.Count ?? 0;
+        var rbacTb = new TextBlock
+        {
+            Text = $"Vai trò: {rolesText}  ·  {permCount} quyền truy cập",
+            FontSize = 11.5,
+            Margin = new Thickness(0, 2, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        rbacTb.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        infoStack.Children.Add(rbacTb);
+
+        Grid.SetColumn(infoStack, 1);
+        profileGrid.Children.Add(infoStack);
+
+        var twoFaBadge = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 5, 10, 5),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
+        var twoFaBadgeText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold };
+        twoFaBadge.Child = twoFaBadgeText;
+        Grid.SetColumn(twoFaBadge, 2);
+        profileGrid.Children.Add(twoFaBadge);
+
+        void UpdateProfile2FaBadge()
+        {
+            if (is2FaEnabled)
+            {
+                twoFaBadge.Background = new SolidColorBrush(Color.FromArgb(35, 16, 185, 129));
+                twoFaBadgeText.Text = "2FA: Đang bật ✓";
+                twoFaBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(16, 185, 129));
+            }
+            else
+            {
+                twoFaBadge.Background = new SolidColorBrush(Color.FromArgb(35, 245, 158, 11));
+                twoFaBadgeText.Text = "2FA: Chưa bật";
+                twoFaBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+            }
+        }
+        UpdateProfile2FaBadge();
+
+        profileCard.Child = profileGrid;
+        accountRoot.Children.Add(profileCard);
+
+        // Inline Change Password Card
+        var pwdCard = DialogChrome.CreateSectionCard(
+            accountRoot,
+            "Đổi mật khẩu đăng nhập",
+            "Sau khi đổi thành công, phiên trên máy này được tự động cấp token mới (không bị văng ra) và tất cả thiết bị đăng nhập cũ khác sẽ bị đăng xuất.");
+
+        var inlinePwdPanel = ChangePasswordDialog.BuildChangePasswordPanel(
+            apiClient,
+            forcedByPolicy: currentUser?.MustChangePassword == true,
+            onSuccess: _msg =>
+            {
+                passwordChanged = true;
+                if (reloadSessionsAsync is not null)
+                    _ = reloadSessionsAsync();
+            });
+        pwdCard.Children.Add(inlinePwdPanel);
+
+        accountScroll.Content = accountRoot;
+        tabControl.Items.Add(new TabItem { Header = "Tài khoản & Đổi mật khẩu", FontWeight = FontWeights.SemiBold, Content = accountScroll });
+
+        // ── TAB 2: XÁC THỰC 2 LỚP (2FA TOTP) ──
         var twoFaRoot = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
         var statusCard = new Border
         {
@@ -112,19 +279,6 @@ public static class SecurityCenterDialog
         statusCard.SetResourceReference(Border.BackgroundProperty, "CardAltBgBrush");
         statusCard.SetResourceReference(Border.BorderBrushProperty, "BorderLightBrush");
 
-        var statusDock = new DockPanel();
-        var openChangePwdBtn = new Button
-        {
-            Content = "Đổi mật khẩu",
-            Height = 32,
-            Padding = new Thickness(12, 0, 12, 0),
-            Margin = new Thickness(10, 0, 0, 0)
-        };
-        if (Application.Current.TryFindResource("OutlineButton") is Style outlineStyle) openChangePwdBtn.Style = outlineStyle;
-        openChangePwdBtn.Click += (_, _) => ChangePasswordDialog.TryShow(dialog, apiClient, forcedByPolicy: false);
-        DockPanel.SetDock(openChangePwdBtn, Dock.Right);
-        statusDock.Children.Add(openChangePwdBtn);
-
         var statusStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var statusHeading = new TextBlock { FontSize = 14, FontWeight = FontWeights.Bold };
         statusHeading.SetResourceReference(TextBlock.ForegroundProperty, "TextDarkBrush");
@@ -132,8 +286,7 @@ public static class SecurityCenterDialog
         statusDesc.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         statusStack.Children.Add(statusHeading);
         statusStack.Children.Add(statusDesc);
-        statusDock.Children.Add(statusStack);
-        statusCard.Child = statusDock;
+        statusCard.Child = statusStack;
         twoFaRoot.Children.Add(statusCard);
 
         // Setup panel (when 2FA is OFF)
@@ -202,9 +355,11 @@ public static class SecurityCenterDialog
         disInfo.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
         disableHost.Children.Add(disInfo);
 
-        var disPwdBox = new PasswordBox { Height = 34, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 0, 8) };
-        if (Application.Current.TryFindResource("ModernPasswordBox") is Style pwdStyle) disPwdBox.Style = pwdStyle;
-        disableHost.Children.Add(disPwdBox);
+        var disPwdInput = ChangePasswordDialog.AddPasswordField(disableHost, "Mật khẩu hiện tại", "Nhập mật khẩu để xác nhận");
+
+        var disOtpLbl = new TextBlock { Text = "Mã OTP 6 số hoặc mã khôi phục", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+        disOtpLbl.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
+        disableHost.Children.Add(disOtpLbl);
 
         var disOtpBox = new TextBox { Height = 34, Padding = new Thickness(10, 0, 10, 0), VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 10) };
         if (Application.Current.TryFindResource("ModernTextBox") is Style tbStyle4) disOtpBox.Style = tbStyle4;
@@ -223,6 +378,7 @@ public static class SecurityCenterDialog
                 : "Khuyên bật 2FA bằng Google Authenticator / Microsoft Authenticator để bảo vệ tài khoản nội bộ MOLY.";
             setupHost.Visibility = is2FaEnabled ? Visibility.Collapsed : Visibility.Visible;
             disableHost.Visibility = is2FaEnabled ? Visibility.Visible : Visibility.Collapsed;
+            UpdateProfile2FaBadge();
         }
         RefreshTwoFaVisualState();
 
@@ -274,7 +430,7 @@ public static class SecurityCenterDialog
         disableBtn.Click += async (_, _) =>
         {
             disableBtn.IsEnabled = false;
-            var ok = await apiClient.DisableTwoFactorAsync(disPwdBox.Password, disOtpBox.Text?.Trim() ?? string.Empty);
+            var ok = await apiClient.DisableTwoFactorAsync(disPwdInput.Password, disOtpBox.Text?.Trim() ?? string.Empty);
             disableBtn.IsEnabled = true;
             if (!ok)
             {
@@ -283,14 +439,14 @@ public static class SecurityCenterDialog
             }
             is2FaEnabled = false;
             updatedTwoFactorState = false;
-            disPwdBox.Password = string.Empty;
+            disPwdInput.Clear();
             disOtpBox.Text = string.Empty;
             RefreshTwoFaVisualState();
         };
 
         tabControl.Items.Add(new TabItem { Header = "Xác thực 2 lớp (2FA)", FontWeight = FontWeights.SemiBold, Content = twoFaRoot });
 
-        // ── TAB 2: THIẾT BỊ ĐANG ĐĂNG NHẬP (ACTIVE SESSIONS) ──
+        // ── TAB 3: THIẾT BỊ ĐANG ĐĂNG NHẬP (ACTIVE SESSIONS) ──
         var sessionsGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
         sessionsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         sessionsGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -320,7 +476,7 @@ public static class SecurityCenterDialog
             SelectionMode = DataGridSelectionMode.Single,
             HeadersVisibility = DataGridHeadersVisibility.Column,
             MinRowHeight = 42,
-            Height = 320
+            MinHeight = 300
         };
         sessDataGrid.Columns.Add(new DataGridTextColumn { Header = "THIẾT BỊ", Binding = new System.Windows.Data.Binding(nameof(ApiClient.ActiveSessionItem.DeviceName)), Width = new DataGridLength(1.4, DataGridLengthUnitType.Star) });
         sessDataGrid.Columns.Add(new DataGridTextColumn { Header = "ĐỊA CHỈ IP", Binding = new System.Windows.Data.Binding(nameof(ApiClient.ActiveSessionItem.IpAddress)), Width = 120 });
@@ -330,13 +486,15 @@ public static class SecurityCenterDialog
         Grid.SetRow(sessDataGrid, 1);
         sessionsGrid.Children.Add(sessDataGrid);
 
-        async Task LoadSessionsAsync()
+        var sessionsTab = new TabItem { Header = "Thiết bị đang đăng nhập", FontWeight = FontWeights.SemiBold, Content = sessionsGrid };
+        reloadSessionsAsync = async () =>
         {
-            var items = await apiClient.GetActiveSessionsAsync();
-            sessDataGrid.ItemsSource = items ?? [];
-        }
+            var items = await apiClient.GetActiveSessionsAsync() ?? [];
+            sessDataGrid.ItemsSource = items;
+            sessionsTab.Header = $"Thiết bị đang đăng nhập ({items.Count})";
+        };
 
-        reloadSessBtn.Click += async (_, _) => await LoadSessionsAsync();
+        reloadSessBtn.Click += async (_, _) => await reloadSessionsAsync();
         revokeBtn.Click += async (_, _) =>
         {
             if (sessDataGrid.SelectedItem is not ApiClient.ActiveSessionItem selected)
@@ -345,19 +503,20 @@ public static class SecurityCenterDialog
                 return;
             }
             if (await apiClient.RevokeSessionAsync(selected.Id))
-                await LoadSessionsAsync();
+                await reloadSessionsAsync();
         };
 
-        tabControl.Items.Add(new TabItem { Header = "Thiết bị đang đăng nhập", FontWeight = FontWeights.SemiBold, Content = sessionsGrid });
+        tabControl.Items.Add(sessionsTab);
+        tabControl.SelectedIndex = 0;
 
         var footerButtons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var closeBtn = new Button { Content = "Đóng", Width = 96, Height = 34, IsCancel = true };
         if (Application.Current.TryFindResource("OutlineButton") is Style clStyle) closeBtn.Style = clStyle;
         footerButtons.Children.Add(closeBtn);
 
-        DialogChrome.BuildModalShell(dialog, "Bảo mật & Thiết bị cá nhân", "Cấu hình xác thực 2 lớp (2FA), đổi mật khẩu và quản lý phiên đăng nhập", "\uE8D7", tabControl, footerButtons);
-        dialog.Loaded += async (_, _) => await LoadSessionsAsync();
+        DialogChrome.BuildModalShell(dialog, "Tài khoản & Bảo mật cá nhân", "Xem hồ sơ tài khoản, đổi mật khẩu trực tiếp, bật 2FA và quản lý thiết bị đăng nhập", "\uE8D7", tabControl, footerButtons);
+        dialog.Loaded += async (_, _) => await reloadSessionsAsync();
         dialog.ShowDialog();
-        return updatedTwoFactorState;
+        return new SecurityCenterResult(updatedTwoFactorState, passwordChanged);
     }
 }
