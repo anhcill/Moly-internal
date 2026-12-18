@@ -11,7 +11,23 @@ public record AttendanceRecordDto(
     TimeOnly? CheckOutTime,
     decimal WorkHours,
     string Status,
-    string? ImportBatchId);
+    string? ImportBatchId,
+    string Source = "Manual",
+    int LateMinutes = 0,
+    int EarlyLeaveMinutes = 0,
+    int? ActualDurationMinutes = null,
+    decimal? FaceConfidenceScore = null,
+    string? VerificationProvider = null,
+    int SessionCount = 0,
+    string? Notes = null);
+
+public record SyncCscaFaceAttendanceResultDto(
+    int SnapshotsSynced,
+    int AttendanceDaysUpserted,
+    int AttendanceDaysSkippedManual,
+    int UnmappedTeacherCount,
+    IReadOnlyList<string> UnmappedTeachers,
+    DateTime SyncedAtUtc);
 
 public record CreateAttendanceRecordRequest(
     Guid EmployeeId,

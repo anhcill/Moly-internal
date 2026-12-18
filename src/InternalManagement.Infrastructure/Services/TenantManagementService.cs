@@ -338,7 +338,31 @@ public sealed partial class TenantManagementService : ITenantManagementService
         }
 
         if (changed)
-            await _context.SaveChangesAsync(ct);
+        {
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                if (_context is DbContext dbContext)
+                {
+                    foreach (var entry in dbContext.ChangeTracker.Entries()
+                                 .Where(e => e.State == EntityState.Added &&
+                                             (e.Entity is TenantSetting || e.Entity is CompanyModule))
+                                 .ToList())
+                    {
+                        entry.State = EntityState.Detached;
+                    }
+                }
+
+                company = await _context.Companies
+                    .AsNoTracking()
+                    .Include(c => c.TenantSetting)
+                    .Include(c => c.Modules)
+                    .FirstOrDefaultAsync(c => c.Id == companyId.Value, ct) ?? company;
+            }
+        }
 
         return Result<CompanySettingsDto>.Success(MapCompanySettings(company));
     }

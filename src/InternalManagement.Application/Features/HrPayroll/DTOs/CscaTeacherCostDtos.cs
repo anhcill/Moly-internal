@@ -52,7 +52,13 @@ public sealed record CscaTeacherCostSnapshotDto(
     int? EarlyLeaveMinutes = null,
     bool? PayrollEligible = null,
     string? AdminOverrideStatus = null,
-    string? AdminOverrideNote = null);
+    string? AdminOverrideNote = null,
+    decimal? CheckInLivenessScore = null,
+    decimal? CheckInFaceSimilarity = null,
+    string? CheckInProvider = null,
+    decimal? CheckOutLivenessScore = null,
+    decimal? CheckOutFaceSimilarity = null,
+    string? CheckOutProvider = null);
 
 public sealed record CscaTeacherCostSummaryDto(
     int ItemCount,
@@ -94,4 +100,5 @@ public sealed record CscaTeacherCostSyncResultDto(
     DateTime CalculatedAt,
     DateTime SyncedAt,
     int UnmappedTeacherCount = 0,
-    IReadOnlyList<string>? UnmappedTeachers = null);
+    IReadOnlyList<string>? UnmappedTeachers = null,
+    int FaceAttendanceDaysSynced = 0);

@@ -74,6 +74,17 @@ public class AttendanceRecord : BaseEntity, ITenantScoped
     public decimal WorkHours { get; set; } = 8;
     public string Status { get; set; } = "Present"; // Present, Late, Absent, Leave
     public string? ImportBatchId { get; set; }
+
+    // Face ID / Biometric & LMS synchronization metadata
+    public string Source { get; set; } = "Manual"; // Manual, Import, CSCA_FACE_ID
+    public int LateMinutes { get; set; }
+    public int EarlyLeaveMinutes { get; set; }
+    public int? ActualDurationMinutes { get; set; }
+    public decimal? FaceConfidenceScore { get; set; }
+    public string? VerificationProvider { get; set; }
+    public int SessionCount { get; set; }
+    public string? Notes { get; set; }
+    public DateTime? SyncedAt { get; set; }
 }
 
 public class PayrollPeriod : BaseEntity, IAuditableEntity, ITenantScoped

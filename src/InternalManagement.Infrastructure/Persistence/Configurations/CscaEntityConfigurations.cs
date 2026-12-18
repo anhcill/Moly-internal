@@ -26,6 +26,7 @@ public sealed class CscaEntityConfigurations :
     {
         builder.HasKey(c => c.Id);
         builder.HasIndex(c => new { c.CompanyId, c.Code }).IsUnique();
+        builder.HasIndex(c => new { c.CompanyId, c.BusinessUnitId, c.IsDeleted });
         builder.Property(c => c.Code).HasMaxLength(100).IsRequired();
         builder.Property(c => c.Name).HasMaxLength(200).IsRequired();
         builder.Property(c => c.TuitionFee).HasPrecision(18, 2);
@@ -50,6 +51,8 @@ public sealed class CscaEntityConfigurations :
         builder.HasKey(s => s.Id);
         builder.Property(s => s.StudentCode).HasMaxLength(50);
         builder.HasIndex(s => s.StudentCode);
+        builder.HasIndex(s => new { s.ClassId, s.PaymentStatus });
+        builder.HasIndex(s => s.Email);
         builder.Property(s => s.StudentName).HasMaxLength(200).IsRequired();
         builder.Property(s => s.Hometown).HasMaxLength(200);
         builder.Property(s => s.DiscountAmount).HasPrecision(18, 2);
@@ -65,6 +68,7 @@ public sealed class CscaEntityConfigurations :
     {
         builder.HasKey(s => s.Id);
         builder.HasIndex(s => new { s.ClassId, s.EmployeeId }).IsUnique();
+        builder.HasIndex(s => new { s.EmployeeId, s.ClassId });
         builder.Property(s => s.CompensationRate).HasPrecision(18, 2);
         builder.HasOne(s => s.Class).WithMany(c => c.Staff).HasForeignKey(s => s.ClassId);
         builder.HasOne(s => s.Employee).WithMany().HasForeignKey(s => s.EmployeeId);
@@ -165,6 +169,7 @@ public sealed class CscaEntityConfigurations :
         builder.Property(p => p.IncomeAmount).HasPrecision(18, 2);
         builder.Property(p => p.ExpenseAmount).HasPrecision(18, 2);
         builder.HasIndex(p => new { p.ReferenceType, p.ReferenceId }).IsUnique();
+        builder.HasIndex(p => new { p.CompanyId, p.ReferenceType, p.ReferenceId });
     }
 
     public void Configure(EntityTypeBuilder<MolyVipGrantLog> builder)

@@ -72,6 +72,13 @@ public static class DependencyInjection
             }
 
             connectionString = WorkerActivity.ConnectionString(connectionString, configuration);
+            var npgsqlBuilder = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+            if (npgsqlBuilder.MaxAutoPrepare == 0)
+            {
+                npgsqlBuilder.MaxAutoPrepare = 64;
+                npgsqlBuilder.AutoPrepareMinUsages = 2;
+                connectionString = npgsqlBuilder.ConnectionString;
+            }
             services.AddDbContext<ApplicationDbContext>(options =>
             {
                 options.UseNpgsql(connectionString, npgsqlOptions =>

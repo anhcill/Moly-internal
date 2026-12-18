@@ -41,6 +41,7 @@ public sealed class HrPayrollEntityConfigurations :
         builder.HasOne(e => e.Department).WithMany().HasForeignKey(e => e.DepartmentId).OnDelete(DeleteBehavior.SetNull);
         builder.HasOne(e => e.Branch).WithMany().HasForeignKey(e => e.BranchId).OnDelete(DeleteBehavior.SetNull);
         builder.HasOne(e => e.User).WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.SetNull);
+        builder.HasIndex(e => new { e.CompanyId, e.IsDeleted, e.BusinessUnitId });
         builder.HasQueryFilter(e => !e.IsDeleted);
     }
 
@@ -48,7 +49,14 @@ public sealed class HrPayrollEntityConfigurations :
     {
         builder.HasKey(a => a.Id);
         builder.HasIndex(a => new { a.EmployeeId, a.Date }).IsUnique();
-        builder.Property(a => a.WorkHours).HasPrecision(4, 2);
+        builder.HasIndex(a => new { a.CompanyId, a.Date });
+        builder.HasIndex(a => new { a.CompanyId, a.BusinessUnitId, a.Date });
+        builder.HasIndex(a => new { a.CompanyId, a.Source, a.Date });
+        builder.Property(a => a.WorkHours).HasPrecision(5, 2);
+        builder.Property(a => a.Source).HasMaxLength(32).HasDefaultValue("Manual").IsRequired();
+        builder.Property(a => a.FaceConfidenceScore).HasPrecision(5, 2);
+        builder.Property(a => a.VerificationProvider).HasMaxLength(40);
+        builder.Property(a => a.Notes).HasMaxLength(500);
         builder.HasOne(a => a.Employee).WithMany(e => e.AttendanceRecords).HasForeignKey(a => a.EmployeeId);
         builder.HasQueryFilter(a => !a.Employee.IsDeleted);
     }

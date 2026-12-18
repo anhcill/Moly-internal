@@ -79,4 +79,39 @@ public sealed partial class ApiClient
             await response.Content.ReadAsByteArrayAsync(ct));
     }
 
+    public async Task<SyncCscaFaceAttendanceResultItem?> SyncCscaFaceAttendanceAsync(DateOnly? fromDate = null, DateOnly? toDate = null, CancellationToken ct = default)
+    {
+        var url = "api/v1/attendance/sync-csca-face";
+        var query = new List<string>();
+        if (fromDate.HasValue) query.Add($"fromDate={fromDate.Value:yyyy-MM-dd}");
+        if (toDate.HasValue) query.Add($"toDate={toDate.Value:yyyy-MM-dd}");
+        if (query.Count > 0) url += "?" + string.Join("&", query);
+
+        using var response = await SendWithRefreshAsync(() => _httpClient.PostAsync(url, content: null, ct), ct);
+        if (!response.IsSuccessStatusCode) return null;
+
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<SyncCscaFaceAttendanceResultItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
+    public async Task<DownloadedFile?> ExportAttendanceExcelAsync(DateOnly? fromDate = null, DateOnly? toDate = null, Guid? departmentId = null, string? businessSegment = null, CancellationToken ct = default)
+    {
+        var url = "api/v1/attendance/export";
+        var query = new List<string>();
+        if (fromDate.HasValue) query.Add($"fromDate={fromDate.Value:yyyy-MM-dd}");
+        if (toDate.HasValue) query.Add($"toDate={toDate.Value:yyyy-MM-dd}");
+        if (departmentId.HasValue) query.Add($"departmentId={departmentId.Value}");
+        if (!string.IsNullOrWhiteSpace(businessSegment)) query.Add($"businessSegment={Uri.EscapeDataString(businessSegment)}");
+        if (query.Count > 0) url += "?" + string.Join("&", query);
+
+        using var response = await SendWithRefreshAsync(() => _httpClient.GetAsync(url, ct), ct);
+        if (!response.IsSuccessStatusCode) return null;
+
+        var contentDisposition = response.Content.Headers.ContentDisposition;
+        var fileName = contentDisposition?.FileNameStar ?? contentDisposition?.FileName?.Trim('"');
+        return new DownloadedFile(
+            Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? "cham-cong-khuon-mat.xlsx" : fileName),
+            await response.Content.ReadAsByteArrayAsync(ct));
+    }
+
 }

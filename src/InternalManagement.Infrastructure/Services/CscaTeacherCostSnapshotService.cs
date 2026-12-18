@@ -315,6 +315,18 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         }
 
         await _db.SaveChangesAsync(ct);
+        var syncedEmployeeIds = byKey.Values
+            .Where(x => x.IsCurrent && x.EmployeeId.HasValue)
+            .Select(x => x.EmployeeId!.Value)
+            .Distinct()
+            .ToList();
+        var faceProjection = await CscaFaceAttendanceSyncHelper.ProjectDailyAttendanceAsync(
+            _db,
+            companyId,
+            syncedEmployeeIds,
+            request.From,
+            request.To,
+            ct);
         await RefreshClassProfitAllocationsAsync(companyId, affectedClassSourceIds, ct);
         var unmappedList = unmappedTeachers.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         return Result<CscaTeacherCostSyncResultDto>.Success(new(
@@ -324,7 +336,8 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
             report.CalculatedAt,
             now,
             unmappedList.Count,
-            unmappedList));
+            unmappedList,
+            faceProjection.UpsertedDays));
     }
 
     public async Task<Result<CscaTeacherCostSummaryDto>> UpdateSettlementAsync(
@@ -521,6 +534,14 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
                 return byUser;
         }
 
+        var teacherCode = Normalize(item.TeacherCode);
+        if (teacherCode is not null && employeeByCode.TryGetValue(teacherCode, out var byExplicitCode))
+            return byExplicitCode;
+
+        var teacherEmail = Normalize(item.TeacherEmail);
+        if (teacherEmail is not null && employeeByEmail.TryGetValue(teacherEmail, out var byExplicitEmail))
+            return byExplicitEmail;
+
         var teacherUsername = Normalize(item.TeacherUsername);
         if (teacherUsername is not null)
         {
@@ -595,9 +616,15 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
             entity.CheckInAt = attendance.CheckInAt;
             entity.CheckInStatus = Normalize(attendance.CheckInStatus);
             entity.LateMinutes = attendance.LateMinutes;
+            entity.CheckInLivenessScore = attendance.CheckInLivenessScore;
+            entity.CheckInFaceSimilarity = attendance.CheckInFaceSimilarity;
+            entity.CheckInProvider = Normalize(attendance.CheckInProvider);
             entity.CheckOutAt = attendance.CheckOutAt;
             entity.CheckOutStatus = Normalize(attendance.CheckOutStatus);
             entity.EarlyLeaveMinutes = attendance.EarlyLeaveMinutes;
+            entity.CheckOutLivenessScore = attendance.CheckOutLivenessScore;
+            entity.CheckOutFaceSimilarity = attendance.CheckOutFaceSimilarity;
+            entity.CheckOutProvider = Normalize(attendance.CheckOutProvider);
             entity.PayrollEligible = attendance.PayrollEligible;
             entity.AdminOverrideStatus = Normalize(attendance.AdminOverrideStatus);
             entity.AdminOverrideNote = Normalize(attendance.AdminOverrideNote);
@@ -608,9 +635,15 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
             entity.CheckInAt = null;
             entity.CheckInStatus = null;
             entity.LateMinutes = null;
+            entity.CheckInLivenessScore = null;
+            entity.CheckInFaceSimilarity = null;
+            entity.CheckInProvider = null;
             entity.CheckOutAt = null;
             entity.CheckOutStatus = null;
             entity.EarlyLeaveMinutes = null;
+            entity.CheckOutLivenessScore = null;
+            entity.CheckOutFaceSimilarity = null;
+            entity.CheckOutProvider = null;
             entity.PayrollEligible = null;
             entity.AdminOverrideStatus = null;
             entity.AdminOverrideNote = null;
@@ -626,7 +659,9 @@ public sealed class CscaTeacherCostSnapshotService : ICscaTeacherCostSnapshotSer
         x.PaidAt, x.SourceUpdatedAt, x.SyncedAt,
         x.ActualDurationMinutes, x.AttendanceRequired, x.CheckInAt, x.CheckInStatus,
         x.LateMinutes, x.CheckOutAt, x.CheckOutStatus, x.EarlyLeaveMinutes,
-        x.PayrollEligible, x.AdminOverrideStatus, x.AdminOverrideNote);
+        x.PayrollEligible, x.AdminOverrideStatus, x.AdminOverrideNote,
+        x.CheckInLivenessScore, x.CheckInFaceSimilarity, x.CheckInProvider,
+        x.CheckOutLivenessScore, x.CheckOutFaceSimilarity, x.CheckOutProvider);
 
     private static string BuildSourceKey(LmsTeacherCostItem item) =>
         $"{item.TeacherLmsId}:{item.ClassLmsId}:{item.SessionLmsId}";

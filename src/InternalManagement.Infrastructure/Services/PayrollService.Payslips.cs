@@ -22,9 +22,7 @@ public sealed partial class PayrollService
         var query = _db.Payslips
             .AsNoTracking()
             .Where(ps => ps.PayrollPeriodId == periodId &&
-                         ps.PayrollPeriod.CompanyId == companyId &&
-                         (!ps.PayrollPeriod.BusinessUnitId.HasValue ||
-                          ps.Employee.BusinessUnitId == ps.PayrollPeriod.BusinessUnitId))
+                         ps.PayrollPeriod.CompanyId == companyId)
             .Include(ps => ps.PayrollPeriod)
             .Include(ps => ps.Employee)
                 .ThenInclude(e => e.Department)
@@ -64,9 +62,7 @@ public sealed partial class PayrollService
             .Include(p => p.Employee)
                 .ThenInclude(e => e.Department)
             .FirstOrDefaultAsync(p => p.Id == id &&
-                                      p.PayrollPeriod.CompanyId == companyId &&
-                                      (!p.PayrollPeriod.BusinessUnitId.HasValue ||
-                                       p.Employee.BusinessUnitId == p.PayrollPeriod.BusinessUnitId), ct);
+                                      p.PayrollPeriod.CompanyId == companyId, ct);
 
         if (ps == null)
         {

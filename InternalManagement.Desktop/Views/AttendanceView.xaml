@@ -127,12 +127,19 @@
                     <DatePicker x:Name="AttendanceToDatePicker" Width="135" Height="36" Margin="0,0,12,0" />
                     <Button Click="FilterAttendance_Click" Style="{StaticResource OutlineButton}" Height="36" Margin="0,0,8,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="Lọc" VerticalAlignment="Center"/></StackPanel></Button>
                 </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Horizontal">
-                    <Button Content="Nhập giờ công" Click="RecordAttendance_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="14,0" Margin="0,0,8,0" />
-                    <Button Content="⬇ Tải mẫu Excel" Click="DownloadAttendanceTemplate_Click" Style="{StaticResource OutlineButton}" Height="36" Margin="0,0,8,0" />
-                    <Button Click="ImportAttendance_Click" Style="{StaticResource ModernPrimaryButton}" Height="36" Padding="16,0" Margin="0,0,8,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="Import File Excel / CSV" VerticalAlignment="Center"/></StackPanel></Button>
-                    <Button Click="RefreshAttendance_Click" Style="{StaticResource OutlineButton}" Height="36"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE895;" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="Tải Lại" VerticalAlignment="Center"/></StackPanel></Button>
-                </StackPanel>
+                <WrapPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Click="SyncFaceAttendance_Click" Style="{StaticResource ModernPrimaryButton}" Height="36" Padding="14,0" Margin="0,0,8,0" ToolTip="Kéo dữ liệu chấm công FaceID mới nhất từ hệ thống CSCA Course về bảng chấm công">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE895;" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="Đồng bộ FaceID Course" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Content="Nhập giờ công" Click="RecordAttendance_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="0,0,8,0" />
+                    <Button Content="⬇ Xuất Excel" Click="ExportAttendanceExcel_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="0,0,8,0" />
+                    <Button Content="⬇ Mẫu nhập" Click="DownloadAttendanceTemplate_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="0,0,8,0" />
+                    <Button Click="ImportAttendance_Click" Style="{StaticResource OutlineButton}" Height="36" Padding="12,0" Margin="0,0,8,0"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8B7;" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="Import" VerticalAlignment="Center"/></StackPanel></Button>
+                    <Button Click="RefreshAttendance_Click" Style="{StaticResource OutlineButton}" Height="36"><StackPanel Orientation="Horizontal" VerticalAlignment="Center"><TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE72C;" Margin="0,0,6,0" VerticalAlignment="Center"/><TextBlock Text="Tải Lại" VerticalAlignment="Center"/></StackPanel></Button>
+                </WrapPanel>
             </Grid>
         </Border>
 
@@ -145,17 +152,20 @@
                         <DataGridTextColumn Header="HỌ VÀ TÊN" Binding="{Binding EmployeeName}" Width="1.8*" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTextColumn Header="PHÒNG BAN" Binding="{Binding DepartmentName}" Width="1.5*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                         <DataGridTextColumn Header="NGÀY CHẤM CÔNG" Binding="{Binding Date, StringFormat='{}{0:dd/MM/yyyy}'}" Width="140" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ VÀO" Binding="{Binding CheckInTime, StringFormat='{}{0:hh\\:mm}'}" Width="100" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ RA" Binding="{Binding CheckOutTime, StringFormat='{}{0:hh\\:mm}'}" Width="100" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                        <DataGridTextColumn Header="GIỜ CÔNG" Binding="{Binding WorkHours, StringFormat='{}{0:0.##} h'}" Width="100" FontWeight="Bold" ElementStyle="{StaticResource DataGridWrapSkyTextCellStyle}" />
-                        <DataGridTemplateColumn Header="TRẠNG THÁI" Width="130">
+                        <DataGridTextColumn Header="GIỜ VÀO" Binding="{Binding CheckInTime, StringFormat='{}{0:hh\\:mm}'}" Width="86" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="GIỜ RA" Binding="{Binding CheckOutTime, StringFormat='{}{0:hh\\:mm}'}" Width="86" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="GIỜ CÔNG" Binding="{Binding WorkHours, StringFormat='{}{0:0.##} h'}" Width="92" FontWeight="Bold" ElementStyle="{StaticResource DataGridWrapSkyTextCellStyle}" />
+                        <DataGridTextColumn Header="TRỄ / SỚM" Binding="{Binding LateEarlyDisplay}" Width="115" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTemplateColumn Header="TRẠNG THÁI" Width="118">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <controls:StatusPill Text="{Binding Status}" DisplayText="{Binding StatusNameVi}" />
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn Header="MÃ ĐỢT IMPORT" Binding="{Binding ImportBatchId}" Width="160" ElementStyle="{StaticResource DataGridMutedTextCellStyle}" />
+                        <DataGridTextColumn Header="NGUỒN" Binding="{Binding SourceDisplay}" Width="128" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="FACE ID" Binding="{Binding FaceScoreDisplay}" Width="78" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                        <DataGridTextColumn Header="GHI CHÚ ĐỐI SOÁT" Binding="{Binding Notes}" Width="1.6*" ElementStyle="{StaticResource DataGridMutedTextCellStyle}" />
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock x:Name="AttendanceEmptyText" Text="Chưa có dữ liệu chấm công trong mảng và khoảng ngày đã chọn." Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" FontSize="14" />

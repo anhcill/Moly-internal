@@ -134,7 +134,15 @@ public sealed partial class ApiClient
         TimeOnly? CheckOutTime,
         decimal WorkHours,
         string Status,
-        string? ImportBatchId)
+        string? ImportBatchId,
+        string Source = "Manual",
+        int LateMinutes = 0,
+        int EarlyLeaveMinutes = 0,
+        int? ActualDurationMinutes = null,
+        decimal? FaceConfidenceScore = null,
+        string? VerificationProvider = null,
+        int SessionCount = 0,
+        string? Notes = null)
     {
         public string StatusNameVi => Status.ToUpperInvariant() switch
         {
@@ -144,7 +152,34 @@ public sealed partial class ApiClient
             "LEAVE" => "Nghỉ phép",
             _ => Status
         };
+
+        public string SourceDisplay => Source.ToUpperInvariant() switch
+        {
+            "CSCA_FACE_ID" => SessionCount > 0 ? $"FaceID ({SessionCount} buổi)" : "FaceID Course",
+            "IMPORT" => "Import Excel",
+            _ => "Nhập tay"
+        };
+
+        public string LateEarlyDisplay => (LateMinutes, EarlyLeaveMinutes) switch
+        {
+            ( > 0, > 0) => $"Trễ {LateMinutes}p / Sớm {EarlyLeaveMinutes}p",
+            ( > 0, _) => $"Trễ {LateMinutes}p",
+            (_, > 0) => $"Sớm {EarlyLeaveMinutes}p",
+            _ => "—"
+        };
+
+        public string FaceScoreDisplay => FaceConfidenceScore.HasValue
+            ? $"{FaceConfidenceScore.Value:0.#}%"
+            : "—";
     }
+
+    public sealed record SyncCscaFaceAttendanceResultItem(
+        int SnapshotsSynced,
+        int AttendanceDaysUpserted,
+        int AttendanceDaysSkippedManual,
+        int UnmappedTeacherCount,
+        IReadOnlyList<string> UnmappedTeachers,
+        DateTime SyncedAtUtc);
 
     public sealed record RecordAttendanceModel(
         Guid EmployeeId,

@@ -497,7 +497,15 @@ public sealed class HrAdvancedService : IHrAdvancedService
                 a.CheckOutTime,
                 a.WorkHours,
                 a.Status,
-                a.ImportBatchId))
+                a.ImportBatchId,
+                a.Source,
+                a.LateMinutes,
+                a.EarlyLeaveMinutes,
+                a.ActualDurationMinutes,
+                a.FaceConfidenceScore,
+                a.VerificationProvider,
+                a.SessionCount,
+                a.Notes))
             .ToListAsync(ct);
 
         return Result<IReadOnlyList<AttendanceRecordDto>>.Success(records);

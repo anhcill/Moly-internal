@@ -53,9 +53,15 @@ public sealed class CscaTeacherCostSnapshot : BaseEntity, ITenantScoped
     public DateTime? CheckInAt { get; set; }
     public string? CheckInStatus { get; set; }
     public int? LateMinutes { get; set; }
+    public decimal? CheckInLivenessScore { get; set; }
+    public decimal? CheckInFaceSimilarity { get; set; }
+    public string? CheckInProvider { get; set; }
     public DateTime? CheckOutAt { get; set; }
     public string? CheckOutStatus { get; set; }
     public int? EarlyLeaveMinutes { get; set; }
+    public decimal? CheckOutLivenessScore { get; set; }
+    public decimal? CheckOutFaceSimilarity { get; set; }
+    public string? CheckOutProvider { get; set; }
     public bool? PayrollEligible { get; set; }
     public string? AdminOverrideStatus { get; set; }
     public string? AdminOverrideNote { get; set; }

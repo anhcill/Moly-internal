@@ -12,6 +12,8 @@ public sealed class CscaTeacherCostSnapshotConfiguration : IEntityTypeConfigurat
         builder.HasIndex(x => new { x.CompanyId, x.SourceSystem, x.SourceKey }).IsUnique();
         builder.HasIndex(x => new { x.CompanyId, x.StartTime });
         builder.HasIndex(x => new { x.CompanyId, x.IsCurrent, x.StartTime });
+        builder.HasIndex(x => new { x.CompanyId, x.SourceSystem, x.IsCurrent, x.StartTime });
+        builder.HasIndex(x => new { x.CompanyId, x.EmployeeId, x.IsCurrent, x.StartTime });
         builder.HasIndex(x => new { x.CompanyId, x.ClassSourceId, x.StartTime });
         builder.Property(x => x.SourceSystem).HasMaxLength(50).IsRequired();
         builder.Property(x => x.SourceKey).HasMaxLength(220).IsRequired();
@@ -34,7 +36,13 @@ public sealed class CscaTeacherCostSnapshotConfiguration : IEntityTypeConfigurat
         builder.Property(x => x.DeductionAmount).HasPrecision(18, 2);
         builder.Property(x => x.PaymentStatus).HasMaxLength(40).IsRequired();
         builder.Property(x => x.CheckInStatus).HasMaxLength(40);
+        builder.Property(x => x.CheckInLivenessScore).HasPrecision(5, 2);
+        builder.Property(x => x.CheckInFaceSimilarity).HasPrecision(5, 2);
+        builder.Property(x => x.CheckInProvider).HasMaxLength(40);
         builder.Property(x => x.CheckOutStatus).HasMaxLength(40);
+        builder.Property(x => x.CheckOutLivenessScore).HasPrecision(5, 2);
+        builder.Property(x => x.CheckOutFaceSimilarity).HasPrecision(5, 2);
+        builder.Property(x => x.CheckOutProvider).HasMaxLength(40);
         builder.Property(x => x.AdminOverrideStatus).HasMaxLength(40);
         builder.Property(x => x.AdminOverrideNote).HasMaxLength(500);
         builder.Property(x => x.IsPayable).HasDefaultValue(true);

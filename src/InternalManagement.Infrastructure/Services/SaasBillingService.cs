@@ -15,6 +15,9 @@ namespace InternalManagement.Infrastructure.Services;
 
 public sealed partial class SaasBillingService : ISaasBillingService
 {
+    private static readonly SemaphoreSlim PlanSeedGate = new(1, 1);
+    private static readonly SemaphoreSlim SubscriptionSeedGate = new(1, 1);
+
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUserService;
     private readonly ITenantQuotaService _quotaService;
@@ -106,7 +109,6 @@ public sealed partial class SaasBillingService : ISaasBillingService
             CompanyId = companyId.Value,
             SubscriptionId = subscription.Id,
             TargetPlanId = targetPlan.Id,
-            TargetPlan = targetPlan,
             BillingCycle = cycle,
             InvoiceNumber = invoiceNumber,
             Amount = amount,
@@ -124,7 +126,7 @@ public sealed partial class SaasBillingService : ISaasBillingService
         }
 
         await _context.SaveChangesAsync(ct);
-        return Result<TenantInvoiceDto>.Success(MapInvoice(invoice, sePayConfig));
+        return Result<TenantInvoiceDto>.Success(MapInvoice(invoice, sePayConfig, targetPlan));
     }
 
     public async Task<Result<TenantInvoiceDto>> SubmitTransferProofAsync(Guid invoiceId, SubmitTransferProofRequest request, CancellationToken ct = default)
@@ -359,7 +361,6 @@ public sealed partial class SaasBillingService : ISaasBillingService
             var days = request.DurationDays ?? (cycle == "Yearly" ? 365 : 30);
 
             subscription.PlanId = targetPlan.Id;
-            subscription.Plan = targetPlan;
             subscription.BillingCycle = cycle;
             subscription.Status = string.IsNullOrWhiteSpace(request.Status) ? "Active" : request.Status.Trim();
             subscription.CurrentPeriodStart = DateTime.UtcNow;
@@ -370,7 +371,7 @@ public sealed partial class SaasBillingService : ISaasBillingService
             await SyncCompanyModulesFromPlanAsync(companyId, targetPlan, ct);
             await _context.SaveChangesAsync(ct);
 
-            return Result<TenantSubscriptionDto>.Success(MapSubscription(subscription));
+            return Result<TenantSubscriptionDto>.Success(MapSubscription(subscription, targetPlan));
         }
         finally
         {
@@ -495,7 +496,6 @@ public sealed partial class SaasBillingService : ISaasBillingService
             && subscription.CurrentPeriodEnd > DateTime.UtcNow;
 
         subscription.PlanId = targetPlan.Id;
-        subscription.Plan = targetPlan;
         subscription.BillingCycle = billingCycle;
         subscription.Status = "Active";
         subscription.TrialEndsAt = null;
@@ -545,21 +545,40 @@ public sealed partial class SaasBillingService : ISaasBillingService
         var plans = await _context.SaasPlans.OrderBy(p => p.SortOrder).ToListAsync(ct);
         if (plans.Count > 0) return plans;
 
-        var allModulesJson = "[\"EDTECH_CSCA\",\"FASHION_RETAIL\",\"HR_PAYROLL\",\"FINANCE_PRO\",\"CRM\"]";
-        var starterModulesJson = "[\"EDTECH_CSCA\",\"HR_PAYROLL\",\"FINANCE_PRO\"]";
-        var freeModulesJson = "[\"EDTECH_CSCA\",\"HR_PAYROLL\"]";
-
-        var defaults = new List<SaasPlan>
+        await PlanSeedGate.WaitAsync(ct);
+        try
         {
-            new() { Code = "FREE", Name = "Miễn phí (Free)", Description = "Dùng thử cơ bản cho nhóm nhỏ.", MonthlyPrice = 0m, YearlyPrice = 0m, MaxUsers = 3, MaxEmployees = 5, MaxClasses = 5, MaxStorageMb = 256, IncludedModulesJson = freeModulesJson, SortOrder = 1, IsActive = true },
-            new() { Code = "STARTER", Name = "Khởi nghiệp (Starter)", Description = "Trung tâm & đội ngũ tối đa 20 nhân sự.", MonthlyPrice = 490_000m, YearlyPrice = 4_900_000m, MaxUsers = 10, MaxEmployees = 20, MaxClasses = 30, MaxStorageMb = 2048, IncludedModulesJson = starterModulesJson, SortOrder = 2, IsActive = true },
-            new() { Code = "PRO", Name = "Chuyên nghiệp (Pro)", Description = "Đầy đủ 5 phân hệ ERP (150 nhân sự, 200 lớp).", MonthlyPrice = 1_490_000m, YearlyPrice = 14_900_000m, MaxUsers = 50, MaxEmployees = 150, MaxClasses = 200, MaxStorageMb = 10240, IncludedModulesJson = allModulesJson, SortOrder = 3, IsActive = true },
-            new() { Code = "ENTERPRISE", Name = "Doanh nghiệp (Enterprise)", Description = "Quy mô lớn, đa chi nhánh không giới hạn.", MonthlyPrice = 3_990_000m, YearlyPrice = 39_900_000m, MaxUsers = 500, MaxEmployees = 1000, MaxClasses = 2000, MaxStorageMb = 102400, IncludedModulesJson = allModulesJson, SortOrder = 4, IsActive = true }
-        };
+            plans = await _context.SaasPlans.OrderBy(p => p.SortOrder).ToListAsync(ct);
+            if (plans.Count > 0) return plans;
 
-        _context.SaasPlans.AddRange(defaults);
-        await _context.SaveChangesAsync(ct);
-        return defaults;
+            var allModulesJson = "[\"EDTECH_CSCA\",\"FASHION_RETAIL\",\"HR_PAYROLL\",\"FINANCE_PRO\",\"CRM\"]";
+            var starterModulesJson = "[\"EDTECH_CSCA\",\"HR_PAYROLL\",\"FINANCE_PRO\"]";
+            var freeModulesJson = "[\"EDTECH_CSCA\",\"HR_PAYROLL\"]";
+
+            var defaults = new List<SaasPlan>
+            {
+                new() { Code = "FREE", Name = "Miễn phí (Free)", Description = "Dùng thử cơ bản cho nhóm nhỏ.", MonthlyPrice = 0m, YearlyPrice = 0m, MaxUsers = 3, MaxEmployees = 5, MaxClasses = 5, MaxStorageMb = 256, IncludedModulesJson = freeModulesJson, SortOrder = 1, IsActive = true },
+                new() { Code = "STARTER", Name = "Khởi nghiệp (Starter)", Description = "Trung tâm & đội ngũ tối đa 20 nhân sự.", MonthlyPrice = 490_000m, YearlyPrice = 4_900_000m, MaxUsers = 10, MaxEmployees = 20, MaxClasses = 30, MaxStorageMb = 2048, IncludedModulesJson = starterModulesJson, SortOrder = 2, IsActive = true },
+                new() { Code = "PRO", Name = "Chuyên nghiệp (Pro)", Description = "Đầy đủ 5 phân hệ ERP (150 nhân sự, 200 lớp).", MonthlyPrice = 1_490_000m, YearlyPrice = 14_900_000m, MaxUsers = 50, MaxEmployees = 150, MaxClasses = 200, MaxStorageMb = 10240, IncludedModulesJson = allModulesJson, SortOrder = 3, IsActive = true },
+                new() { Code = "ENTERPRISE", Name = "Doanh nghiệp (Enterprise)", Description = "Quy mô lớn, đa chi nhánh không giới hạn.", MonthlyPrice = 3_990_000m, YearlyPrice = 39_900_000m, MaxUsers = 500, MaxEmployees = 1000, MaxClasses = 2000, MaxStorageMb = 102400, IncludedModulesJson = allModulesJson, SortOrder = 4, IsActive = true }
+            };
+
+            _context.SaasPlans.AddRange(defaults);
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+                return defaults;
+            }
+            catch (DbUpdateException)
+            {
+                DetachAddedEntities<SaasPlan>();
+                return await _context.SaasPlans.OrderBy(p => p.SortOrder).ToListAsync(ct);
+            }
+        }
+        finally
+        {
+            PlanSeedGate.Release();
+        }
     }
 
     private async Task<TenantSubscription> EnsureSubscriptionAsync(Guid companyId, List<SaasPlan> plans, CancellationToken ct)
@@ -571,23 +590,69 @@ public sealed partial class SaasBillingService : ISaasBillingService
         if (existing is not null)
             return existing;
 
-        var defaultPlan = plans.FirstOrDefault(p => p.Code == "STARTER") ?? plans[0];
-        var created = new TenantSubscription
+        await SubscriptionSeedGate.WaitAsync(ct);
+        try
         {
-            CompanyId = companyId,
-            PlanId = defaultPlan.Id,
-            Plan = defaultPlan,
-            BillingCycle = "Monthly",
-            Status = "Trialing",
-            TrialEndsAt = DateTime.UtcNow.AddDays(14),
-            CurrentPeriodStart = DateTime.UtcNow,
-            CurrentPeriodEnd = DateTime.UtcNow.AddDays(14),
-            AutoRenew = true,
-            Notes = "Gói dùng thử 14 ngày tự động khởi tạo"
-        };
-        _context.TenantSubscriptions.Add(created);
-        await _context.SaveChangesAsync(ct);
-        return created;
+            existing = await _context.TenantSubscriptions
+                .Include(s => s.Plan)
+                .FirstOrDefaultAsync(s => s.CompanyId == companyId, ct);
+            if (existing is not null)
+                return existing;
+
+            var isPlatformCompany = await _context.Companies.AsNoTracking()
+                .AnyAsync(c => c.Id == companyId && (c.Code == "MOLI" || c.Code == "MOLY"), ct);
+            var defaultPlan = isPlatformCompany
+                ? (plans.FirstOrDefault(p => p.Code == "ENTERPRISE") ?? plans[^1])
+                : (plans.FirstOrDefault(p => p.Code == "STARTER") ?? plans[0]);
+
+            var now = DateTime.UtcNow;
+            var created = new TenantSubscription
+            {
+                CompanyId = companyId,
+                PlanId = defaultPlan.Id,
+                BillingCycle = isPlatformCompany ? "Yearly" : "Monthly",
+                Status = isPlatformCompany ? "Active" : "Trialing",
+                TrialEndsAt = isPlatformCompany ? null : now.AddDays(14),
+                CurrentPeriodStart = now,
+                CurrentPeriodEnd = isPlatformCompany ? now.AddYears(1) : now.AddDays(14),
+                AutoRenew = true,
+                Notes = isPlatformCompany
+                    ? "Gói Enterprise nội bộ MOLY Group"
+                    : "Gói dùng thử 14 ngày tự động khởi tạo"
+            };
+            _context.TenantSubscriptions.Add(created);
+            try
+            {
+                await _context.SaveChangesAsync(ct);
+                return await _context.TenantSubscriptions
+                    .Include(s => s.Plan)
+                    .FirstAsync(s => s.Id == created.Id, ct);
+            }
+            catch (DbUpdateException)
+            {
+                DetachAddedEntities<TenantSubscription>();
+                var loaded = await _context.TenantSubscriptions
+                    .Include(s => s.Plan)
+                    .FirstOrDefaultAsync(s => s.CompanyId == companyId, ct);
+                if (loaded is not null) return loaded;
+                throw;
+            }
+        }
+        finally
+        {
+            SubscriptionSeedGate.Release();
+        }
+    }
+
+    private void DetachAddedEntities<TEntity>() where TEntity : class
+    {
+        if (_context is not DbContext dbContext) return;
+        foreach (var entry in dbContext.ChangeTracker.Entries<TEntity>()
+                     .Where(e => e.State == EntityState.Added)
+                     .ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
     }
 
     private SePayBillingConfigDto BuildSePayConfig()
@@ -617,32 +682,37 @@ public sealed partial class SaasBillingService : ISaasBillingService
         return $"https://qr.sepay.vn/img?acc={Uri.EscapeDataString(cfg.AccountNumber)}&bank={Uri.EscapeDataString(cfg.BankCode)}&amount={amountInt.ToString(CultureInfo.InvariantCulture)}&des={Uri.EscapeDataString(paymentReference)}&template=compact";
     }
 
-    private static TenantInvoiceDto MapInvoice(TenantInvoice i, SePayBillingConfigDto cfg) => new(
-        i.Id,
-        i.InvoiceNumber,
-        i.TargetPlan?.Code ?? "STARTER",
-        i.TargetPlan?.Name ?? "Gói dịch vụ",
-        i.BillingCycle,
-        i.Amount,
-        i.Status,
-        i.PaymentReference,
-        i.PaymentChannel,
-        i.CustomerTransferNote,
-        i.SubmittedProofAt,
-        i.PaidAt,
-        i.SePayTransactionId,
-        i.SePayReferenceCode,
-        i.CreatedAt,
-        BuildVietQrUrl(cfg, i.Amount, i.PaymentReference));
-
-    private static TenantSubscriptionDto MapSubscription(TenantSubscription s)
+    private static TenantInvoiceDto MapInvoice(TenantInvoice i, SePayBillingConfigDto cfg, SaasPlan? targetPlanOverride = null)
     {
+        var plan = targetPlanOverride ?? i.TargetPlan;
+        return new(
+            i.Id,
+            i.InvoiceNumber,
+            plan?.Code ?? "STARTER",
+            plan?.Name ?? "Gói dịch vụ",
+            i.BillingCycle,
+            i.Amount,
+            i.Status,
+            i.PaymentReference,
+            i.PaymentChannel,
+            i.CustomerTransferNote,
+            i.SubmittedProofAt,
+            i.PaidAt,
+            i.SePayTransactionId,
+            i.SePayReferenceCode,
+            i.CreatedAt,
+            BuildVietQrUrl(cfg, i.Amount, i.PaymentReference));
+    }
+
+    private static TenantSubscriptionDto MapSubscription(TenantSubscription s, SaasPlan? planOverride = null)
+    {
+        var plan = planOverride ?? s.Plan;
         var daysRemaining = (int)Math.Ceiling((s.CurrentPeriodEnd - DateTime.UtcNow).TotalDays);
         return new TenantSubscriptionDto(
             s.Id,
             s.PlanId,
-            s.Plan?.Code ?? "STARTER",
-            s.Plan?.Name ?? "Starter",
+            plan?.Code ?? "STARTER",
+            plan?.Name ?? "Starter",
             s.BillingCycle,
             s.Status,
             s.TrialEndsAt,

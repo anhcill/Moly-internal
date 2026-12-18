@@ -29,7 +29,12 @@ public sealed partial class ApiClient : IDisposable
     public event EventHandler? AuthenticationExpired;
 
     public ApiClient(string baseUrl, TimeSpan? timeout = null)
-        : this(new HttpClient(new ApiWakeHandler(new HttpClientHandler(), TimeProvider.System))
+        : this(new HttpClient(new ApiWakeHandler(
+            new HttpClientHandler
+            {
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Brotli | DecompressionMethods.Deflate
+            },
+            TimeProvider.System))
         {
             BaseAddress = new Uri(baseUrl, UriKind.Absolute),
             Timeout = timeout ?? TimeSpan.FromSeconds(30)

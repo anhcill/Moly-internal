@@ -5,6 +5,7 @@ using DocumentFormat.OpenXml.Spreadsheet;
 using Microsoft.EntityFrameworkCore;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
+using InternalManagement.Application.Common.Security;
 using InternalManagement.Application.Features.HrPayroll.Services;
 using InternalManagement.Domain.Entities.HrPayroll;
 using InternalManagement.Domain.Entities.Identity;
@@ -13,12 +14,30 @@ using InternalManagement.Domain.Enums;
 namespace InternalManagement.Infrastructure.Services;
 
 /// <summary>
-/// Generates the payroll workbook in-process. This keeps sensitive salary data
-/// behind the existing RBAC request instead of writing temporary public files.
+/// Generates a comprehensive 4-sheet enterprise payroll Excel workbook in-process:
+/// 1. Bảng lương (full Gross/BHXH/PIT/Deductions/Net with live Excel formulas + bank transfer columns)
+/// 2. Chấm công khuôn mặt (daily HR + CSCA FaceID check-in/check-out records)
+/// 3. Chi tiết buổi dạy LMS (every CSCA Course session with FaceID timestamps & payroll eligibility)
+/// 4. Điều chỉnh & Đầu việc (all PayrollAdjustments & PayrollWorkEntries for the period)
 /// </summary>
-public sealed class PayrollExcelExportService : IPayrollExportService
+public sealed partial class PayrollExcelExportService : IPayrollExportService
 {
     private const string XlsxContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    private const uint TitleStyle = 1;
+    private const uint MetadataStyle = 2;
+    private const uint SummaryLabelStyle = 3;
+    private const uint SummaryCurrencyStyle = 4;
+    private const uint HeaderStyle = 5;
+    private const uint CurrencyStyle = 6;
+    private const uint DecimalStyle = 7;
+    private const uint TotalLabelStyle = 8;
+    private const uint TotalCurrencyStyle = 9;
+    private const uint DateStyle = 10;
+    private const uint TextStyle = 11;
+    private const uint IntCenterStyle = 12;
+    private const uint SignatureTitleStyle = 13;
+    private const uint SignatureNoteStyle = 14;
+
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
 
@@ -37,28 +56,32 @@ public sealed class PayrollExcelExportService : IPayrollExportService
             .Include(item => item.Payslips)
                 .ThenInclude(item => item.Employee)
                     .ThenInclude(item => item.Department)
+            .Include(item => item.Adjustments)
+                .ThenInclude(item => item.Employee)
+            .Include(item => item.WorkEntries)
+                .ThenInclude(item => item.Employee)
             .FirstOrDefaultAsync(item => item.Id == payrollPeriodId && item.CompanyId == companyId, ct);
+
         if (period is null)
-        {
             return Result<PayrollExportFile>.Failure("Không tìm thấy kỳ lương cần xuất.");
-        }
 
         if (period.Status is PayrollStatus.Draft or PayrollStatus.Cancelled)
-        {
             return Result<PayrollExportFile>.Failure("Chỉ có thể xuất Excel cho kỳ lương đã tính và chưa bị hủy.");
-        }
 
-        if (_currentUser.BusinessUnitId.HasValue &&
+        // Company admins (UsersManage) can export any BU's payroll; unit-scoped users are restricted to their BU.
+        if (!_currentUser.HasPermission(Permissions.UsersManage) &&
+            _currentUser.BusinessUnitId.HasValue &&
             period.BusinessUnitId != _currentUser.BusinessUnitId.Value)
         {
-            // Do not reveal a period outside the caller's assigned business unit.
             return Result<PayrollExportFile>.Failure("Bạn không có quyền xuất kỳ lương của mảng này.");
         }
 
-        var companyName = await _db.Companies.AsNoTracking()
-            .Where(company => company.Id == companyId)
-            .Select(company => company.Name)
-            .FirstOrDefaultAsync(ct) ?? "MOLY";
+        var company = await _db.Companies.AsNoTracking()
+            .Include(c => c.TenantSetting)
+            .FirstOrDefaultAsync(c => c.Id == companyId, ct);
+        var companyName = company?.TenantSetting?.BrandName ?? company?.Name ?? "MOLY Group";
+        var companyMetaLine = BuildCompanyHeaderMeta(company);
+
         var businessUnitName = period.BusinessUnitId.HasValue
             ? await _db.BusinessUnits.AsNoTracking()
                 .Where(unit => unit.Id == period.BusinessUnitId.Value && unit.CompanyId == companyId)
@@ -66,26 +89,164 @@ public sealed class PayrollExcelExportService : IPayrollExportService
                 .FirstOrDefaultAsync(ct)
             : "Toàn công ty";
 
-        var rows = period.Payslips
+        var payslipEmployeeIds = period.Payslips.Select(p => p.EmployeeId).Distinct().ToList();
+
+        // Load daily attendance records (including CSCA FaceID synced records) for employees in this period
+        var attendanceRows = payslipEmployeeIds.Count == 0
+            ? new List<AttendanceExportRow>()
+            : await _db.AttendanceRecords.AsNoTracking()
+                .Where(a => a.CompanyId == companyId
+                    && payslipEmployeeIds.Contains(a.EmployeeId)
+                    && a.Date >= period.StartDate
+                    && a.Date <= period.EndDate)
+                .Include(a => a.Employee).ThenInclude(e => e.Department)
+                .OrderBy(a => a.Employee.EmployeeCode)
+                .ThenBy(a => a.Date)
+                .Select(a => new AttendanceExportRow(
+                    a.Employee.EmployeeCode,
+                    a.Employee.FullName,
+                    a.Employee.Department != null ? a.Employee.Department.Name : "Chưa phân phòng ban",
+                    a.Date,
+                    a.CheckInTime,
+                    a.CheckOutTime,
+                    a.WorkHours,
+                    a.LateMinutes,
+                    a.EarlyLeaveMinutes,
+                    a.SessionCount,
+                    a.Status,
+                    a.Source,
+                    a.FaceConfidenceScore,
+                    a.Notes))
+                .ToListAsync(ct);
+
+        // Load CSCA Course LMS teaching session snapshots in period (Vietnam GMT+7 bounds converted to UTC)
+        var periodStartUtc = DateTime.SpecifyKind(period.StartDate.ToDateTime(TimeOnly.MinValue).AddHours(-7), DateTimeKind.Utc);
+        var periodEndUtc = DateTime.SpecifyKind(period.EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue).AddHours(-7), DateTimeKind.Utc);
+
+        var sessionRows = payslipEmployeeIds.Count == 0
+            ? new List<LmsSessionExportRow>()
+            : await _db.CscaTeacherCostSnapshots.AsNoTracking()
+                .Where(s => s.CompanyId == companyId
+                    && s.SourceSystem == "CSCA_COURSE"
+                    && s.IsCurrent
+                    && s.EmployeeId.HasValue
+                    && payslipEmployeeIds.Contains(s.EmployeeId.Value)
+                    && s.StartTime >= periodStartUtc
+                    && s.StartTime < periodEndUtc
+                    && s.Status != "cancelled"
+                    && s.Status != "canceled")
+                .Include(s => s.Employee)
+                .OrderBy(s => s.Employee != null ? s.Employee.EmployeeCode : s.TeacherName)
+                .ThenBy(s => s.StartTime)
+                .Select(s => new LmsSessionExportRow(
+                    s.Employee != null ? s.Employee.EmployeeCode : (s.TeacherSourceId ?? $"LMS#{s.TeacherLmsId}"),
+                    s.Employee != null ? s.Employee.FullName : s.TeacherName,
+                    s.ClassTitle,
+                    s.SessionTitle ?? s.SessionSourceId,
+                    s.StartTime,
+                    s.EndTime,
+                    s.CheckInAt,
+                    s.CheckOutAt,
+                    s.ActualDurationMinutes,
+                    s.DurationHours,
+                    s.EffectiveHourlyRate,
+                    s.AccruedAmount,
+                    s.AttendanceRequired,
+                    s.CheckInStatus,
+                    s.CheckOutStatus,
+                    s.LateMinutes ?? 0,
+                    s.EarlyLeaveMinutes ?? 0,
+                    s.PayrollEligible,
+                    s.AdminOverrideStatus,
+                    s.AdminOverrideNote,
+                    s.CheckInFaceSimilarity,
+                    s.CheckOutFaceSimilarity))
+                .ToListAsync(ct);
+
+        var sessionCountByEmployee = sessionRows
+            .GroupBy(s => s.EmployeeCode, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(x => x.AccruedAmount > 0m || x.PayrollEligible == true), StringComparer.OrdinalIgnoreCase);
+
+        var payrollRows = period.Payslips
             .OrderBy(item => item.Employee.EmployeeCode)
-            .Select(item => new PayrollRow(
-                item.Employee.EmployeeCode,
-                item.Employee.FullName,
-                item.Employee.Department?.Name ?? "Chưa phân phòng ban",
-                item.Employee.Position ?? string.Empty,
-                item.EmploymentType == EmploymentType.PART_TIME ? "Bán thời gian" : "Toàn thời gian",
-                item.BaseSalary,
-                item.StandardWorkDays,
-                item.ActualWorkDays,
-                item.ActualWorkHours,
-                item.TotalIncome != 0 ? item.TotalIncome : item.GrossSalary,
-                item.TotalDeductions != 0 ? item.TotalDeductions : item.Deductions,
-                item.NetSalary,
-                GetStatusLabel(item.Status),
-                item.PublishedAt))
+            .Select(item =>
+            {
+                var gross = item.TotalIncome != 0m ? item.TotalIncome : item.GrossSalary;
+                var totalDeductions = item.TotalDeductions != 0m ? item.TotalDeductions : item.Deductions;
+                var knownAddons = item.WorkEarnings + item.Allowances + item.KpiBonus + item.OvertimePay;
+                var earnedFromTime = Math.Max(0m, gross - knownAddons);
+                var otherDeductions = Math.Max(0m, totalDeductions - item.SocialInsuranceEmployee - item.HealthInsurance - item.PersonalIncomeTax);
+
+                return new PayrollRow(
+                    item.Employee.EmployeeCode,
+                    item.Employee.FullName,
+                    item.Employee.Department?.Name ?? "Chưa phân phòng ban",
+                    item.Employee.Position ?? string.Empty,
+                    item.EmploymentType == EmploymentType.PART_TIME ? "Bán thời gian" : "Toàn thời gian",
+                    item.EmploymentType == EmploymentType.PART_TIME && (item.PartTimeUnitRate ?? 0m) > 0m
+                        ? item.PartTimeUnitRate!.Value
+                        : item.BaseSalary,
+                    item.StandardWorkDays,
+                    item.ActualWorkDays,
+                    item.ActualWorkHours,
+                    sessionCountByEmployee.GetValueOrDefault(item.Employee.EmployeeCode, 0),
+                    earnedFromTime,
+                    item.WorkEarnings,
+                    item.Allowances,
+                    item.KpiBonus,
+                    item.OvertimePay,
+                    gross,
+                    item.SocialInsuranceEmployee,
+                    item.HealthInsurance,
+                    item.PersonalIncomeTax,
+                    otherDeductions,
+                    totalDeductions,
+                    item.NetSalary,
+                    item.Employee.BankName ?? string.Empty,
+                    item.Employee.BankAccountNumber ?? string.Empty,
+                    item.Employee.BankAccountHolder ?? string.Empty,
+                    GetStatusLabel(item.Status),
+                    item.PublishedAt);
+            })
             .ToList();
 
-        var workbook = CreateWorkbook(period, companyName, businessUnitName ?? "Không xác định", rows);
+        var adjustmentRows = period.Adjustments
+            .OrderBy(a => a.Employee.EmployeeCode)
+            .ThenBy(a => a.Type)
+            .Select(a => new AdjustmentExportRow(
+                "Điều chỉnh",
+                a.Employee.EmployeeCode,
+                a.Employee.FullName,
+                a.Type,
+                a.Reason,
+                1m,
+                a.Amount,
+                a.Amount))
+            .Concat(period.WorkEntries
+                .Where(w => !w.IsVoided)
+                .OrderBy(w => w.Employee.EmployeeCode)
+                .ThenBy(w => w.WorkDate)
+                .Select(w => new AdjustmentExportRow(
+                    "Đầu việc / KPI",
+                    w.Employee.EmployeeCode,
+                    w.Employee.FullName,
+                    w.WorkType,
+                    $"{w.Title} ({w.WorkDate:dd/MM/yyyy})",
+                    w.Quantity,
+                    w.UnitRate,
+                    w.Amount)))
+            .ToList();
+
+        var workbook = CreateWorkbook(
+            period,
+            companyName,
+            companyMetaLine,
+            businessUnitName ?? "Toàn công ty",
+            payrollRows,
+            attendanceRows,
+            sessionRows,
+            adjustmentRows);
+
         var now = DateTime.UtcNow;
         _db.AuditLogs.Add(new AuditLog
         {
@@ -95,7 +256,7 @@ public sealed class PayrollExcelExportService : IPayrollExportService
             Action = "Export",
             EntityName = nameof(PayrollPeriod),
             EntityId = period.Id.ToString(),
-            NewValues = $"{{\"Format\":\"xlsx\",\"RecordCount\":{rows.Count},\"ExportedAt\":\"{now:O}\"}}",
+            NewValues = $"{{\"Format\":\"xlsx\",\"Sheets\":4,\"RecordCount\":{payrollRows.Count},\"AttendanceRows\":{attendanceRows.Count},\"SessionRows\":{sessionRows.Count},\"ExportedAt\":\"{now:O}\"}}",
             CreatedAt = now
         });
         await _db.SaveChangesAsync(ct);
@@ -106,12 +267,18 @@ public sealed class PayrollExcelExportService : IPayrollExportService
             $"bang-luong-{SanitizeFileName(period.Name)}-{period.StartDate:yyyyMMdd}-{period.EndDate:yyyyMMdd}.xlsx"));
     }
 
+    private static string BuildCompanyHeaderMeta(Company? company)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(company?.TaxNumber)) parts.Add($"MST: {company.TaxNumber}");
+        if (!string.IsNullOrWhiteSpace(company?.Address)) parts.Add(company.Address);
+        return string.Join(" · ", parts);
+    }
+
     private async Task<Guid> ResolveCompanyIdAsync(CancellationToken ct)
     {
         if (_currentUser.CompanyId.HasValue && _currentUser.CompanyId.Value != Guid.Empty)
-        {
             return _currentUser.CompanyId.Value;
-        }
 
         return await _db.Companies.AsNoTracking()
             .Where(company => company.Code == "MOLI")
@@ -122,8 +289,12 @@ public sealed class PayrollExcelExportService : IPayrollExportService
     private static byte[] CreateWorkbook(
         PayrollPeriod period,
         string companyName,
+        string companyMetaLine,
         string businessUnitName,
-        IReadOnlyList<PayrollRow> rows)
+        IReadOnlyList<PayrollRow> rows,
+        IReadOnlyList<AttendanceExportRow> attendanceRows,
+        IReadOnlyList<LmsSessionExportRow> sessionRows,
+        IReadOnlyList<AdjustmentExportRow> adjustmentRows)
     {
         using var stream = new MemoryStream();
         using (var document = SpreadsheetDocument.Create(stream, SpreadsheetDocumentType.Workbook, true))
@@ -132,16 +303,25 @@ public sealed class PayrollExcelExportService : IPayrollExportService
             workbookPart.Workbook = new Workbook();
             workbookPart.AddNewPart<WorkbookStylesPart>().Stylesheet = CreateStylesheet();
 
-            var worksheetPart = workbookPart.AddNewPart<WorksheetPart>();
-            worksheetPart.Worksheet = CreateWorksheet(period, companyName, businessUnitName, rows);
-
             var sheets = workbookPart.Workbook.AppendChild(new Sheets());
-            sheets.Append(new Sheet
+
+            void AddSheet(uint sheetId, string name, Worksheet ws)
             {
-                Id = workbookPart.GetIdOfPart(worksheetPart),
-                SheetId = 1U,
-                Name = "Bảng lương"
-            });
+                var part = workbookPart.AddNewPart<WorksheetPart>();
+                part.Worksheet = ws;
+                sheets.Append(new Sheet
+                {
+                    Id = workbookPart.GetIdOfPart(part),
+                    SheetId = sheetId,
+                    Name = name
+                });
+            }
+
+            AddSheet(1U, "Bảng lương", CreateSummaryPayrollWorksheet(period, companyName, companyMetaLine, businessUnitName, rows));
+            AddSheet(2U, "Chấm công khuôn mặt", CreateFaceAttendanceWorksheet(period, companyName, attendanceRows));
+            AddSheet(3U, "Chi tiết buổi dạy LMS", CreateLmsSessionsWorksheet(period, companyName, sessionRows));
+            AddSheet(4U, "Điều chỉnh & Đầu việc", CreateAdjustmentsWorksheet(period, companyName, adjustmentRows));
+
             workbookPart.Workbook.CalculationProperties = new CalculationProperties
             {
                 CalculationId = 191029U,
@@ -154,278 +334,82 @@ public sealed class PayrollExcelExportService : IPayrollExportService
         return stream.ToArray();
     }
 
-    private static Worksheet CreateWorksheet(
-        PayrollPeriod period,
-        string companyName,
-        string businessUnitName,
-        IReadOnlyList<PayrollRow> rows)
-    {
-        const uint titleStyle = 1;
-        const uint metadataStyle = 2;
-        const uint summaryLabelStyle = 3;
-        const uint summaryCurrencyStyle = 4;
-        const uint headerStyle = 5;
-        const uint currencyStyle = 6;
-        const uint decimalStyle = 7;
-        const uint totalLabelStyle = 8;
-        const uint totalCurrencyStyle = 9;
-        const uint dateStyle = 10;
-        const uint textStyle = 11;
-        const uint intCenterStyle = 12;
-        const uint signatureTitleStyle = 13;
-        const uint signatureNoteStyle = 14;
-
-        var vnNow = DateTime.UtcNow.AddHours(7);
-        var mainSheetView = new SheetView
-        {
-            WorkbookViewId = 0U,
-            Pane = new Pane
-            {
-                VerticalSplit = 6D,
-                TopLeftCell = "A7",
-                ActivePane = PaneValues.BottomLeft,
-                State = PaneStateValues.Frozen
-            }
-        };
-        mainSheetView.Append(new Selection
-        {
-            Pane = PaneValues.BottomLeft,
-            ActiveCell = "A7",
-            SequenceOfReferences = new ListValue<StringValue> { InnerText = "A7" }
-        });
-        var sheetViews = new SheetViews(mainSheetView);
-        var columns = new Columns(
-            Column(1, 1, 7), Column(2, 2, 15), Column(3, 3, 28), Column(4, 4, 22), Column(5, 5, 20),
-            Column(6, 6, 16), Column(7, 7, 18), Column(8, 10, 14), Column(11, 13, 19), Column(14, 14, 16), Column(15, 15, 18));
-        var sheetData = new SheetData();
-
-        sheetData.Append(
-            Row(1, CellText("BẢNG LƯƠNG THANH TOÁN", titleStyle)),
-            Row(2, CellText(companyName + " · " + businessUnitName, metadataStyle)),
-            Row(3, CellText($"Kỳ lương: {period.Name} · {period.StartDate:dd/MM/yyyy} - {period.EndDate:dd/MM/yyyy} · Xuất lúc: {vnNow:dd/MM/yyyy HH:mm} (GMT+7)", metadataStyle)));
-
-        var firstDataRow = 7;
-        var hasRows = rows.Count > 0;
-        var lastDataRow = hasRows ? firstDataRow + rows.Count - 1 : firstDataRow;
-        var baseColumn = "G";
-        var grossColumn = "K";
-        var deductionColumn = "L";
-        var netColumn = "M";
-        var totalBase = rows.Sum(row => row.BaseSalary);
-        var totalGross = rows.Sum(row => row.Gross);
-        var totalDeductions = rows.Sum(row => row.Deductions);
-        var totalNet = rows.Sum(row => row.Net);
-
-        sheetData.Append(Row(4,
-            CellText("SỐ PHIẾU", summaryLabelStyle), CellNumber(rows.Count, intCenterStyle), CellEmpty(),
-            CellText("TỔNG GROSS", summaryLabelStyle), hasRows ? FormulaCurrency($"SUM({grossColumn}{firstDataRow}:{grossColumn}{lastDataRow})", totalGross, summaryCurrencyStyle) : CellNumber(0, summaryCurrencyStyle), CellEmpty(),
-            CellText("TỔNG KHẤU TRỪ", summaryLabelStyle), hasRows ? FormulaCurrency($"SUM({deductionColumn}{firstDataRow}:{deductionColumn}{lastDataRow})", totalDeductions, summaryCurrencyStyle) : CellNumber(0, summaryCurrencyStyle), CellEmpty(),
-            CellText("TỔNG THỰC LĨNH", summaryLabelStyle), hasRows ? FormulaCurrency($"SUM({netColumn}{firstDataRow}:{netColumn}{lastDataRow})", totalNet, summaryCurrencyStyle) : CellNumber(0, summaryCurrencyStyle)));
-
-        var headers = new[]
-        {
-            "STT", "Mã NV", "Họ và tên", "Phòng ban", "Chức vụ", "Loại HĐ", "Lương cơ bản", "Công chuẩn", "Công thực tế", "Giờ thực tế", "Thu nhập Gross", "Khấu trừ", "Thực lĩnh Net", "Trạng thái", "Phát hành"
-        };
-        sheetData.Append(Row(6, headers.Select(header => CellText(header, headerStyle)).ToArray()));
-
-        for (var index = 0; index < rows.Count; index++)
-        {
-            var item = rows[index];
-            var publishedLocal = item.PublishedAt.HasValue
-                ? (item.PublishedAt.Value.Kind == DateTimeKind.Local ? item.PublishedAt.Value : DateTime.SpecifyKind(item.PublishedAt.Value, DateTimeKind.Utc).AddHours(7))
-                : (DateTime?)null;
-            sheetData.Append(Row((uint)(firstDataRow + index),
-                CellNumber(index + 1, intCenterStyle),
-                CellText(item.EmployeeCode, textStyle),
-                CellText(item.EmployeeName, textStyle),
-                CellText(item.DepartmentName, textStyle),
-                CellText(item.Position, textStyle),
-                CellText(item.EmploymentType, textStyle),
-                CellNumber(item.BaseSalary, currencyStyle),
-                CellNumber(item.StandardWorkDays, decimalStyle),
-                CellNumber(item.ActualWorkDays, decimalStyle),
-                CellNumber(item.ActualWorkHours, decimalStyle),
-                CellNumber(item.Gross, currencyStyle),
-                CellNumber(item.Deductions, currencyStyle),
-                CellNumber(item.Net, currencyStyle),
-                CellText(item.Status, textStyle),
-                publishedLocal.HasValue ? CellDate(publishedLocal.Value, dateStyle) : CellText("Chưa phát hành", textStyle)));
-        }
-
-        var totalRow = hasRows ? lastDataRow + 1 : firstDataRow;
-        sheetData.Append(Row((uint)totalRow,
-            CellText("TỔNG CỘNG", totalLabelStyle), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(),
-            hasRows ? FormulaCurrency($"SUM({baseColumn}{firstDataRow}:{baseColumn}{lastDataRow})", totalBase, totalCurrencyStyle) : CellNumber(0, totalCurrencyStyle),
-            CellEmpty(), CellEmpty(), CellEmpty(),
-            hasRows ? FormulaCurrency($"SUM({grossColumn}{firstDataRow}:{grossColumn}{lastDataRow})", totalGross, totalCurrencyStyle) : CellNumber(0, totalCurrencyStyle),
-            hasRows ? FormulaCurrency($"SUM({deductionColumn}{firstDataRow}:{deductionColumn}{lastDataRow})", totalDeductions, totalCurrencyStyle) : CellNumber(0, totalCurrencyStyle),
-            hasRows ? FormulaCurrency($"SUM({netColumn}{firstDataRow}:{netColumn}{lastDataRow})", totalNet, totalCurrencyStyle) : CellNumber(0, totalCurrencyStyle),
-            CellEmpty(), CellEmpty()));
-
-        var sigDateRow = (uint)(totalRow + 2);
-        var sigTitleRow = sigDateRow + 1;
-        var sigNoteRow = sigTitleRow + 1;
-        sheetData.Append(
-            Row(sigDateRow, CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(),
-                CellText($"Ngày {vnNow:dd} tháng {vnNow:MM} năm {vnNow:yyyy}", signatureNoteStyle), CellEmpty(), CellEmpty(), CellEmpty()),
-            Row(sigTitleRow, CellEmpty(), CellEmpty(), CellText("NGƯỜI LẬP BIỂU", signatureTitleStyle), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(),
-                CellText("KẾ TOÁN TRƯỞNG", signatureTitleStyle), CellEmpty(), CellEmpty(), CellEmpty(),
-                CellText("GIÁM ĐỐC DUYỆT", signatureTitleStyle), CellEmpty(), CellEmpty()),
-            Row(sigNoteRow, CellEmpty(), CellEmpty(), CellText("(Ký, ghi rõ họ tên)", signatureNoteStyle), CellEmpty(), CellEmpty(), CellEmpty(), CellEmpty(),
-                CellText("(Ký, ghi rõ họ tên)", signatureNoteStyle), CellEmpty(), CellEmpty(), CellEmpty(),
-                CellText("(Ký, đóng dấu)", signatureNoteStyle), CellEmpty(), CellEmpty()));
-
-        var sheetProperties = new SheetProperties(new PageSetupProperties { FitToPage = true });
-        var worksheet = new Worksheet(sheetProperties, sheetViews, columns, sheetData);
-        worksheet.Append(new AutoFilter { Reference = $"A6:O{Math.Max(6, hasRows ? lastDataRow : 6)}" });
-        worksheet.Append(new MergeCells(
-            new MergeCell { Reference = "A1:O1" },
-            new MergeCell { Reference = "A2:O2" },
-            new MergeCell { Reference = "A3:O3" },
-            new MergeCell { Reference = $"A{totalRow}:F{totalRow}" },
-            new MergeCell { Reference = $"L{sigDateRow}:O{sigDateRow}" },
-            new MergeCell { Reference = $"C{sigTitleRow}:E{sigTitleRow}" },
-            new MergeCell { Reference = $"H{sigTitleRow}:J{sigTitleRow}" },
-            new MergeCell { Reference = $"M{sigTitleRow}:O{sigTitleRow}" },
-            new MergeCell { Reference = $"C{sigNoteRow}:E{sigNoteRow}" },
-            new MergeCell { Reference = $"H{sigNoteRow}:J{sigNoteRow}" },
-            new MergeCell { Reference = $"M{sigNoteRow}:O{sigNoteRow}" }));
-        worksheet.Append(new PageMargins { Left = 0.3D, Right = 0.3D, Top = 0.45D, Bottom = 0.45D, Header = 0.2D, Footer = 0.2D });
-        worksheet.Append(new PageSetup { Orientation = OrientationValues.Landscape, PaperSize = 9U, FitToWidth = 1U, FitToHeight = 0U });
-        return worksheet;
-    }
-
-    private static Stylesheet CreateStylesheet()
-    {
-        var fonts = new Fonts(
-            new Font(new FontSize { Val = 11D }, new FontName { Val = "Aptos" }),
-            new Font(new Bold(), new FontSize { Val = 16D }, new Color { Rgb = "FFFFFFFF" }, new FontName { Val = "Aptos Display" }),
-            new Font(new FontSize { Val = 10D }, new Color { Rgb = "FF475569" }, new FontName { Val = "Aptos" }),
-            new Font(new Bold(), new FontSize { Val = 10D }, new Color { Rgb = "FF1E3A8A" }, new FontName { Val = "Aptos" }),
-            new Font(new Bold(), new FontSize { Val = 12D }, new Color { Rgb = "FF065F46" }, new FontName { Val = "Aptos" }),
-            new Font(new Bold(), new FontSize { Val = 10D }, new Color { Rgb = "FFFFFFFF" }, new FontName { Val = "Aptos" }),
-            new Font(new Bold(), new FontSize { Val = 10D }, new Color { Rgb = "FF0F172A" }, new FontName { Val = "Aptos" }));
-        var fills = new Fills(
-            new Fill(new PatternFill { PatternType = PatternValues.None }),
-            new Fill(new PatternFill { PatternType = PatternValues.Gray125 }),
-            SolidFill("FF1E3A8A"), SolidFill("FFF1F5F9"), SolidFill("FFEFF6FF"), SolidFill("FFECFDF5"), SolidFill("FFDBEAFE"));
-        var borders = new Borders(
-            new Border(),
-            new Border(
-                new LeftBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FFE2E8F0" } },
-                new RightBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FFE2E8F0" } },
-                new TopBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FFE2E8F0" } },
-                new BottomBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FFE2E8F0" } },
-                new DiagonalBorder()),
-            new Border(
-                new LeftBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FF93C5FD" } },
-                new RightBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FF93C5FD" } },
-                new TopBorder { Style = BorderStyleValues.Thin, Color = new Color { Rgb = "FF93C5FD" } },
-                new BottomBorder { Style = BorderStyleValues.Medium, Color = new Color { Rgb = "FF1D4ED8" } },
-                new DiagonalBorder()));
-        var numberFormats = new NumberingFormats(
-            new NumberingFormat { NumberFormatId = 164U, FormatCode = "#,##0 \"đ\"" },
-            new NumberingFormat { NumberFormatId = 165U, FormatCode = "0.00" },
-            new NumberingFormat { NumberFormatId = 166U, FormatCode = "dd/mm/yyyy hh:mm" },
-            new NumberingFormat { NumberFormatId = 167U, FormatCode = "#,##0" });
-        var cellFormats = new CellFormats(
-            CellFormat(0, 0, 0, HorizontalAlignmentValues.Left),
-            CellFormat(1, 2, 0, HorizontalAlignmentValues.Center),
-            CellFormat(2, 0, 0, HorizontalAlignmentValues.Left),
-            CellFormat(3, 3, 1, HorizontalAlignmentValues.Left),
-            CellFormat(4, 5, 1, HorizontalAlignmentValues.Right, 164U),
-            CellFormat(5, 2, 2, HorizontalAlignmentValues.Center),
-            CellFormat(0, 0, 1, HorizontalAlignmentValues.Right, 164U),
-            CellFormat(0, 0, 1, HorizontalAlignmentValues.Right, 165U),
-            CellFormat(6, 4, 1, HorizontalAlignmentValues.Left),
-            CellFormat(4, 6, 1, HorizontalAlignmentValues.Right, 164U),
-            CellFormat(0, 0, 1, HorizontalAlignmentValues.Center, 166U),
-            CellFormat(0, 0, 1, HorizontalAlignmentValues.Left),
-            CellFormat(0, 0, 1, HorizontalAlignmentValues.Center, 167U),
-            CellFormat(6, 0, 0, HorizontalAlignmentValues.Center),
-            CellFormat(2, 0, 0, HorizontalAlignmentValues.Center));
-        return new Stylesheet(numberFormats, fonts, fills, borders, cellFormats);
-    }
-
-    private static Fill SolidFill(string rgb) => new(new PatternFill(new ForegroundColor { Rgb = rgb }) { PatternType = PatternValues.Solid });
-
-    private static CellFormat CellFormat(uint fontId, uint fillId, uint borderId, HorizontalAlignmentValues alignment, uint? numberFormatId = null) =>
-        new()
-        {
-            FontId = fontId,
-            FillId = fillId,
-            BorderId = borderId,
-            NumberFormatId = numberFormatId ?? 0U,
-            ApplyNumberFormat = numberFormatId.HasValue,
-            ApplyAlignment = true,
-            Alignment = new Alignment { Horizontal = alignment, Vertical = VerticalAlignmentValues.Center, WrapText = true }
-        };
-
-    private static Column Column(uint min, uint max, double width) => new() { Min = min, Max = max, Width = width, CustomWidth = true };
-
-    private static Row Row(uint rowIndex, params Cell[] cells) => new(cells) { RowIndex = rowIndex, CustomHeight = true, Height = rowIndex == 6 ? 30D : 22D };
-
-    private static Cell CellText(string? value, uint styleIndex) => new()
-    {
-        StyleIndex = styleIndex,
-        DataType = CellValues.InlineString,
-        InlineString = new InlineString(new Text(value ?? string.Empty) { Space = SpaceProcessingModeValues.Preserve })
-    };
-
-    private static Cell CellNumber(decimal value, uint styleIndex) => new()
-    {
-        StyleIndex = styleIndex,
-        DataType = CellValues.Number,
-        CellValue = new CellValue(value.ToString(CultureInfo.InvariantCulture))
-    };
-
-    private static Cell FormulaCurrency(string formula, decimal value, uint styleIndex) => new()
-    {
-        StyleIndex = styleIndex,
-        CellFormula = new CellFormula(formula),
-        CellValue = new CellValue(value.ToString(CultureInfo.InvariantCulture))
-    };
-
-    private static Cell CellDate(DateTime value, uint styleIndex) => new()
-    {
-        StyleIndex = styleIndex,
-        DataType = CellValues.Number,
-        CellValue = new CellValue(value.ToOADate().ToString(CultureInfo.InvariantCulture))
-    };
-
-    private static Cell CellEmpty() => new();
-
-    private static string GetStatusLabel(PayrollStatus status) => status switch
-    {
-        PayrollStatus.Calculated => "Đã tính",
-        PayrollStatus.Reviewing => "Chờ duyệt",
-        PayrollStatus.Approved => "Đã duyệt",
-        PayrollStatus.Paid => "Đã chi",
-        PayrollStatus.Published => "Đã phát hành",
-        PayrollStatus.Cancelled => "Đã hủy",
-        _ => "Bản nháp"
-    };
-
-    private static string SanitizeFileName(string name)
-    {
-        var invalid = Path.GetInvalidFileNameChars();
-        var value = new string(name.Select(character => invalid.Contains(character) ? '-' : character).ToArray()).Trim();
-        return string.IsNullOrWhiteSpace(value) ? "ky-luong" : value;
-    }
-
     private sealed record PayrollRow(
         string EmployeeCode,
         string EmployeeName,
         string DepartmentName,
         string Position,
         string EmploymentType,
-        decimal BaseSalary,
+        decimal BaseSalaryOrRate,
         decimal StandardWorkDays,
         decimal ActualWorkDays,
         decimal ActualWorkHours,
+        int TeachingSessions,
+        decimal EarnedBaseSalary,
+        decimal WorkEarnings,
+        decimal Allowances,
+        decimal KpiBonus,
+        decimal OvertimePay,
         decimal Gross,
-        decimal Deductions,
+        decimal SocialInsuranceEmployee,
+        decimal HealthInsurance,
+        decimal PersonalIncomeTax,
+        decimal OtherDeductions,
+        decimal TotalDeductions,
         decimal Net,
+        string BankName,
+        string BankAccountNumber,
+        string BankAccountHolder,
         string Status,
         DateTime? PublishedAt);
+
+    private sealed record AttendanceExportRow(
+        string EmployeeCode,
+        string EmployeeName,
+        string DepartmentName,
+        DateOnly Date,
+        TimeOnly? CheckInTime,
+        TimeOnly? CheckOutTime,
+        decimal WorkHours,
+        int LateMinutes,
+        int EarlyLeaveMinutes,
+        int SessionCount,
+        string Status,
+        string Source,
+        decimal? FaceConfidenceScore,
+        string? Notes);
+
+    private sealed record LmsSessionExportRow(
+        string EmployeeCode,
+        string TeacherName,
+        string ClassTitle,
+        string SessionTitle,
+        DateTime StartTime,
+        DateTime EndTime,
+        DateTime? CheckInAt,
+        DateTime? CheckOutAt,
+        int? ActualDurationMinutes,
+        decimal DurationHours,
+        decimal EffectiveHourlyRate,
+        decimal AccruedAmount,
+        bool? AttendanceRequired,
+        string? CheckInStatus,
+        string? CheckOutStatus,
+        int LateMinutes,
+        int EarlyLeaveMinutes,
+        bool? PayrollEligible,
+        string? AdminOverrideStatus,
+        string? AdminOverrideNote,
+        decimal? CheckInFaceSimilarity,
+        decimal? CheckOutFaceSimilarity);
+
+    private sealed record AdjustmentExportRow(
+        string Category,
+        string EmployeeCode,
+        string EmployeeName,
+        string TypeCode,
+        string Description,
+        decimal Quantity,
+        decimal UnitRate,
+        decimal Amount);
 }

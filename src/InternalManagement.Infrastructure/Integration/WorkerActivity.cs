@@ -81,6 +81,8 @@ public sealed class WorkerActivity
     public static string ConnectionString(string value, IConfiguration config)
     {
         if (!config.GetValue<bool>("PowerSaving:Enabled")) return value;
+        // Release idle connections after 5 minutes (well under Railway's 10-minute App Sleeping idle window)
+        // so active users do not incur ~1.5s TLS + auth reconnect handshakes every 30 seconds.
         var builder = new NpgsqlConnectionStringBuilder(value)
         {
             MinPoolSize = 0,
@@ -88,8 +90,10 @@ public sealed class WorkerActivity
             TcpKeepAliveTime = 0,
             TcpKeepAliveInterval = 0,
             TcpKeepAlive = false,
-            ConnectionIdleLifetime = 30,
-            ConnectionPruningInterval = 5
+            ConnectionIdleLifetime = 300,
+            ConnectionPruningInterval = 30,
+            MaxAutoPrepare = 64,
+            AutoPrepareMinUsages = 2
         };
         return builder.ConnectionString;
     }

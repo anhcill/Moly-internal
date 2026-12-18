@@ -63,6 +63,7 @@ public sealed class WorkerActivityTests
         Assert.Equal(0,pool.MinPoolSize);
         Assert.Equal(0,pool.KeepAlive);
         Assert.Equal(50,pool.MaxPoolSize);
-        Assert.Equal(30,pool.ConnectionIdleLifetime);
+        Assert.Equal(300,pool.ConnectionIdleLifetime);
+        Assert.Equal(64,pool.MaxAutoPrepare);
     }
 }

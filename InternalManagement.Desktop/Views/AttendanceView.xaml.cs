@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using InternalManagement.Desktop.Services;
@@ -16,6 +17,8 @@ public partial class AttendanceView : UserControl
     public event RoutedEventHandler? DownloadTemplateRequested;
     public event RoutedEventHandler? ImportRequested;
     public event RoutedEventHandler? RecordRequested;
+    public event RoutedEventHandler? SyncFaceAttendanceRequested;
+    public event RoutedEventHandler? ExportExcelRequested;
 
     public DateOnly? FromDate => AttendanceFromDatePicker.SelectedDate is { } date
         ? DateOnly.FromDateTime(date) : null;
@@ -32,9 +35,9 @@ public partial class AttendanceView : UserControl
 
     public void SetSummary(ApiClient.AttendanceSummaryItem summary)
     {
-        MetricAttendanceTotal.Text = summary.TotalRecords.ToString();
-        MetricAttendancePresent.Text = summary.PresentCount.ToString();
-        MetricAttendanceLate.Text = summary.LateCount.ToString();
+        MetricAttendanceTotal.Text = summary.TotalRecords.ToString(CultureInfo.InvariantCulture);
+        MetricAttendancePresent.Text = summary.PresentCount.ToString(CultureInfo.InvariantCulture);
+        MetricAttendanceLate.Text = summary.LateCount.ToString(CultureInfo.InvariantCulture);
         MetricAttendanceWorkHours.Text = $"{summary.TotalWorkHours:0.##} h";
     }
 
@@ -43,4 +46,6 @@ public partial class AttendanceView : UserControl
     private void DownloadAttendanceTemplate_Click(object sender, RoutedEventArgs e) => DownloadTemplateRequested?.Invoke(sender, e);
     private void ImportAttendance_Click(object sender, RoutedEventArgs e) => ImportRequested?.Invoke(sender, e);
     private void RecordAttendance_Click(object sender, RoutedEventArgs e) => RecordRequested?.Invoke(sender, e);
+    private void SyncFaceAttendance_Click(object sender, RoutedEventArgs e) => SyncFaceAttendanceRequested?.Invoke(sender, e);
+    private void ExportAttendanceExcel_Click(object sender, RoutedEventArgs e) => ExportExcelRequested?.Invoke(sender, e);
 }

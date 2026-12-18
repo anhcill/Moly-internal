@@ -21,4 +21,19 @@ public interface IAttendanceService
         Guid? businessUnitId = null, string? businessSegment = null);
 
     Task<AttendanceImportTemplateFile> CreateImportTemplateAsync(CancellationToken ct);
+
+    Task<Result<SyncCscaFaceAttendanceResultDto>> SyncFromCscaFaceAsync(
+        DateOnly? fromDate,
+        DateOnly? toDate,
+        CancellationToken ct);
+
+    Task<Result<AttendanceImportTemplateFile>> ExportAttendanceXlsxAsync(
+        DateOnly? fromDate,
+        DateOnly? toDate,
+        Guid? employeeId,
+        Guid? departmentId,
+        string? status,
+        CancellationToken ct,
+        Guid? businessUnitId = null,
+        string? businessSegment = null);
 }

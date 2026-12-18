@@ -14,19 +14,25 @@ using InternalManagement.Domain.Entities.HrPayroll;
 
 namespace InternalManagement.Infrastructure.Services;
 
-public sealed class AttendanceService : IAttendanceService
+public sealed partial class AttendanceService : IAttendanceService
 {
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "dd/MM/yyyy", "dd-MM-yyyy", "d/M/yyyy", "yyyy/MM/dd"];
     private static readonly string[] TimeFormats = ["HH:mm", "HH:mm:ss", "H:mm", "h:mm tt", "hh:mm tt"];
     private readonly IApplicationDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly ILogger<AttendanceService> _logger;
+    private readonly ICscaTeacherCostSnapshotService? _teacherCostSyncService;
 
-    public AttendanceService(IApplicationDbContext db, ICurrentUserService currentUser, ILogger<AttendanceService> logger)
+    public AttendanceService(
+        IApplicationDbContext db,
+        ICurrentUserService currentUser,
+        ILogger<AttendanceService> logger,
+        ICscaTeacherCostSnapshotService? teacherCostSyncService = null)
     {
         _db = db;
         _currentUser = currentUser;
         _logger = logger;
+        _teacherCostSyncService = teacherCostSyncService;
     }
 
     private async Task<Guid> GetCompanyIdAsync(CancellationToken ct)
@@ -57,9 +63,13 @@ public sealed class AttendanceService : IAttendanceService
         var total = await query.CountAsync(ct);
         var items = await query.OrderByDescending(a => a.Date).ThenBy(a => a.Employee.EmployeeCode)
             .Skip((pageIndex - 1) * pageSize).Take(pageSize)
-            .Select(a => new AttendanceRecordDto(a.Id, a.EmployeeId, a.Employee.EmployeeCode, a.Employee.FullName,
-                a.Employee.Department != null ? a.Employee.Department.Name : null, a.Date, a.CheckInTime, a.CheckOutTime,
-                a.WorkHours, a.Status, a.ImportBatchId))
+            .Select(a => new AttendanceRecordDto(
+                a.Id, a.EmployeeId, a.Employee.EmployeeCode, a.Employee.FullName,
+                a.Employee.Department != null ? a.Employee.Department.Name : null,
+                a.Date, a.CheckInTime, a.CheckOutTime,
+                a.WorkHours, a.Status, a.ImportBatchId,
+                a.Source, a.LateMinutes, a.EarlyLeaveMinutes, a.ActualDurationMinutes,
+                a.FaceConfidenceScore, a.VerificationProvider, a.SessionCount, a.Notes))
             .ToListAsync(ct);
         return new PaginatedResult<AttendanceRecordDto>(items, total, pageIndex, pageSize);
     }
@@ -117,7 +127,8 @@ public sealed class AttendanceService : IAttendanceService
             record = new AttendanceRecord
             {
                 CompanyId = companyId, BusinessUnitId = employee.BusinessUnitId, EmployeeId = employee.Id, Date = request.Date,
-                CheckInTime = request.CheckInTime, CheckOutTime = request.CheckOutTime, WorkHours = request.WorkHours, Status = status
+                CheckInTime = request.CheckInTime, CheckOutTime = request.CheckOutTime, WorkHours = request.WorkHours, Status = status,
+                Source = "Manual"
             };
             _db.AttendanceRecords.Add(record);
         }
@@ -127,12 +138,16 @@ public sealed class AttendanceService : IAttendanceService
             record.CheckOutTime = request.CheckOutTime;
             record.WorkHours = request.WorkHours;
             record.Status = status;
+            record.Source = "Manual";
         }
 
         await _db.SaveChangesAsync(ct);
-        return Result<AttendanceRecordDto>.Success(new AttendanceRecordDto(record.Id, employee.Id, employee.EmployeeCode,
+        return Result<AttendanceRecordDto>.Success(new AttendanceRecordDto(
+            record.Id, employee.Id, employee.EmployeeCode,
             employee.FullName, employee.Department?.Name, record.Date, record.CheckInTime, record.CheckOutTime,
-            record.WorkHours, record.Status, record.ImportBatchId));
+            record.WorkHours, record.Status, record.ImportBatchId,
+            record.Source, record.LateMinutes, record.EarlyLeaveMinutes, record.ActualDurationMinutes,
+            record.FaceConfidenceScore, record.VerificationProvider, record.SessionCount, record.Notes));
     }
 
     public async Task<Result<AttendanceImportResultDto>> ImportAttendanceAsync(
@@ -231,7 +246,8 @@ public sealed class AttendanceService : IAttendanceService
             recordsToSave.Add(new AttendanceRecord
             {
                 CompanyId = companyId, BusinessUnitId = employee.BusinessUnitId, EmployeeId = employee.Id, Date = date,
-                CheckInTime = checkIn, CheckOutTime = checkOut, WorkHours = workHours, Status = status, ImportBatchId = batchId
+                CheckInTime = checkIn, CheckOutTime = checkOut, WorkHours = workHours, Status = status,
+                ImportBatchId = batchId, Source = "Import"
             });
         }
 
@@ -253,6 +269,7 @@ public sealed class AttendanceService : IAttendanceService
                     current.WorkHours = record.WorkHours;
                     current.Status = record.Status;
                     current.ImportBatchId = record.ImportBatchId;
+                    current.Source = "Import";
                 }
                 else _db.AttendanceRecords.Add(record);
             }

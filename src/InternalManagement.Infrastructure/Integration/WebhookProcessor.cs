@@ -17,9 +17,10 @@ namespace InternalManagement.Infrastructure.Integration;
 /// projected immediately into Management read models; other webhook types remain
 /// inbox-based.
 /// </summary>
-public sealed class WebhookProcessor : IWebhookProcessor
+public sealed partial class WebhookProcessor : IWebhookProcessor
 {
     private const string CscaLmsAttendanceEvent = "lms.attendance.recorded";
+    private const string CscaLmsTeacherAttendanceEvent = "lms.teacher_attendance.recorded";
     private const string CscaLmsScheduleUpsertedEvent = "lms.schedule.upserted";
     private const string CscaLmsScheduleArchivedEvent = "lms.schedule.archived";
     private const string CscaLmsSessionUpsertedEvent = "lms.session.upserted";
@@ -151,7 +152,8 @@ public sealed class WebhookProcessor : IWebhookProcessor
                  item.EventType == CscaLmsScheduleArchivedEvent ||
                  item.EventType == CscaLmsSessionUpsertedEvent ||
                  item.EventType == CscaLmsSessionCancelledEvent ||
-                 item.EventType == CscaLmsAttendanceEvent))
+                 item.EventType == CscaLmsAttendanceEvent ||
+                 item.EventType == CscaLmsTeacherAttendanceEvent))
             .OrderBy(item => item.EventType == CscaLmsScheduleUpsertedEvent ||
                              item.EventType == CscaLmsScheduleArchivedEvent ? 0 :
                              item.EventType == CscaLmsSessionUpsertedEvent ||
@@ -229,9 +231,11 @@ public sealed class WebhookProcessor : IWebhookProcessor
     }
 
     private Task<(bool Accepted, string Message)> ProjectCscaLmsProjectionAsync(IntegrationInbox inbox, CancellationToken ct) =>
-        IsCscaLmsAttendance(inbox.SourceSystem, inbox.EventType)
-            ? ProjectCscaAttendanceAsync(inbox, ct)
-            : ProjectCscaCalendarAsync(inbox, ct);
+        IsCscaLmsTeacherAttendance(inbox.SourceSystem, inbox.EventType)
+            ? ProjectCscaTeacherFaceAttendanceAsync(inbox, ct)
+            : IsCscaLmsAttendance(inbox.SourceSystem, inbox.EventType)
+                ? ProjectCscaAttendanceAsync(inbox, ct)
+                : ProjectCscaCalendarAsync(inbox, ct);
 
     private async Task<(bool Accepted, string Message)> ProjectCscaCalendarAsync(IntegrationInbox inbox, CancellationToken ct)
     {
@@ -733,8 +737,13 @@ public sealed class WebhookProcessor : IWebhookProcessor
         (string.Equals(eventType, CscaLmsSessionUpsertedEvent, StringComparison.OrdinalIgnoreCase) ||
          string.Equals(eventType, CscaLmsSessionCancelledEvent, StringComparison.OrdinalIgnoreCase));
 
+    private static bool IsCscaLmsTeacherAttendance(string sourceSystem, string eventType) =>
+        string.Equals(sourceSystem, LmsIntegrationSourceSystems.CscaCourseLms, StringComparison.Ordinal) &&
+        string.Equals(eventType, CscaLmsTeacherAttendanceEvent, StringComparison.OrdinalIgnoreCase);
+
     private static bool IsCscaLmsProjection(string sourceSystem, string eventType) =>
         IsCscaLmsAttendance(sourceSystem, eventType) ||
+        IsCscaLmsTeacherAttendance(sourceSystem, eventType) ||
         IsCscaLmsScheduleUpserted(sourceSystem, eventType) ||
         IsCscaLmsScheduleArchived(sourceSystem, eventType) ||
         IsCscaLmsSessionEvent(sourceSystem, eventType);

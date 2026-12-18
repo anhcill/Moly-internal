@@ -101,6 +101,63 @@ public partial class MainWindow
     private void FilterAttendance_Click(object sender, RoutedEventArgs e) => _ = RunWithBusyAsync("Đang lọc dữ liệu chấm công...", () => LoadAttendanceAsync());
     private void RefreshAttendance_Click(object sender, RoutedEventArgs e) => _ = RunWithBusyAsync("Đang tải dữ liệu chấm công...", () => LoadAttendanceAsync());
 
+    private async void SyncFaceAttendance_Click(object sender, RoutedEventArgs e)
+    {
+        await RunWithBusyAsync("Đang đồng bộ chấm công FaceID từ CSCA Course...", async () =>
+        {
+            var fromDate = ViewAttendanceContainer.FromDate;
+            var toDate = ViewAttendanceContainer.ToDate;
+            var result = await _apiClient.SyncCscaFaceAttendanceAsync(fromDate, toDate);
+            if (result is null)
+            {
+                ShowToast("Không đồng bộ được chấm công FaceID. Vui lòng kiểm tra cấu hình LMS và quyền nhân sự.", true);
+                return;
+            }
+
+            var detail = $"Đã đồng bộ {result.SnapshotsSynced} buổi LMS → cập nhật {result.AttendanceDaysUpserted} ngày công FaceID";
+            if (result.AttendanceDaysSkippedManual > 0)
+            {
+                detail += $" (giữ nguyên {result.AttendanceDaysSkippedManual} bản ghi nhập tay)";
+            }
+
+            if (result.UnmappedTeacherCount > 0)
+            {
+                detail += $". Lưu ý: {result.UnmappedTeacherCount} GV chưa khớp hồ sơ ({string.Join(", ", result.UnmappedTeachers.Take(3))}).";
+            }
+
+            ShowToast(detail, isError: result.UnmappedTeacherCount > 0 && result.AttendanceDaysUpserted == 0);
+            await LoadAttendanceAsync();
+        });
+    }
+
+    private async void ExportAttendanceExcel_Click(object sender, RoutedEventArgs e)
+    {
+        await RunWithBusyAsync("Đang xuất file Excel chấm công...", async () =>
+        {
+            var file = await _apiClient.ExportAttendanceExcelAsync(
+                ViewAttendanceContainer.FromDate,
+                ViewAttendanceContainer.ToDate,
+                businessSegment: _activeSegment);
+            if (file is null)
+            {
+                ShowToast("Không xuất được file Excel chấm công. Vui lòng thử lại.", true);
+                return;
+            }
+
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Lưu bảng chấm công chi tiết (Excel)",
+                FileName = file.FileName,
+                Filter = "Excel Workbook (*.xlsx)|*.xlsx"
+            };
+            if (dialog.ShowDialog() == true)
+            {
+                await File.WriteAllBytesAsync(dialog.FileName, file.Content);
+                ShowToast($"Đã xuất bảng chấm công: {Path.GetFileName(dialog.FileName)}");
+            }
+        });
+    }
+
     private async void DownloadAttendanceTemplate_Click(object sender, RoutedEventArgs e)
     {
         try

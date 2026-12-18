@@ -220,6 +220,8 @@ public class IntegrationConfigurations :
     {
         builder.HasKey(i => i.Id);
         builder.HasIndex(i => new { i.SourceSystem, i.EventId }).IsUnique();
+        builder.HasIndex(i => new { i.SourceSystem, i.Status, i.EventType, i.ReceivedAt });
+        builder.HasIndex(i => new { i.Status, i.ReceivedAt });
         builder.Property(i => i.SourceSystem).HasMaxLength(100).IsRequired();
         builder.Property(i => i.EventId).HasMaxLength(200).IsRequired();
         builder.Property(i => i.EventType).HasMaxLength(100).IsRequired();

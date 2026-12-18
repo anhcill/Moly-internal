@@ -93,7 +93,12 @@ public sealed partial class PayrollService
         }
 
         var lmsSnapshots = (await snapshotQuery.ToListAsync(ct))
-            .Where(x => !IsCancelledStatus(x.Status))
+            .Where(x => !IsCancelledStatus(x.Status)
+                && x.IsPayable
+                && !string.Equals(x.AdminOverrideStatus, "rejected", StringComparison.OrdinalIgnoreCase)
+                && (!x.AttendanceRequired.GetValueOrDefault()
+                    || x.PayrollEligible == true
+                    || string.Equals(x.AdminOverrideStatus, "approved", StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
         var lmsBackedClassIds = new HashSet<Guid>();

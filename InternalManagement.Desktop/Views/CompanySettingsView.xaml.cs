@@ -100,6 +100,15 @@ public partial class CompanySettingsView : UserControl
         BindControlPlaneTab();
         UpdateKpis();
 
+        if (_billing is null)
+        {
+            var err = _apiClient.LastManagementOperationError ?? _apiClient.TakeLastApiError();
+            BackendNoticeText.Text = string.IsNullOrWhiteSpace(err)
+                ? "Không tải được thông tin gói dịch vụ & hạn mức SaaS. Bấm Thử lại để tải lại."
+                : $"Không tải được thông tin gói dịch vụ SaaS: {err}";
+            BackendNoticeBanner.Visibility = Visibility.Visible;
+        }
+
         SetStatus($"Đã tải cấu hình doanh nghiệp · {_branches.Count.ToString(CultureInfo.InvariantCulture)} chi nhánh");
     }
 

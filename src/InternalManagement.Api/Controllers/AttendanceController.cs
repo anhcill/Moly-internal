@@ -105,4 +105,44 @@ public class AttendanceController : BaseApiController
         var file = await _attendanceService.CreateImportTemplateAsync(ct);
         return File(file.Content, file.ContentType, file.FileName);
     }
+
+    [HttpPost("sync-csca-face")]
+    [HasPermission(Permissions.EmployeesManage)]
+    [ProducesResponseType(typeof(ApiResponse<SyncCscaFaceAttendanceResultDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<SyncCscaFaceAttendanceResultDto>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SyncFromCscaFace(
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        CancellationToken ct = default)
+    {
+        var result = await _attendanceService.SyncFromCscaFaceAsync(fromDate, toDate, ct);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<SyncCscaFaceAttendanceResultDto>.Fail(result.Errors.FirstOrDefault() ?? "Đồng bộ chấm công FaceID thất bại."));
+        return Ok(ApiResponse<SyncCscaFaceAttendanceResultDto>.Ok(
+            result.Value!,
+            $"Đã đồng bộ chấm công khuôn mặt từ Course ({result.Value!.AttendanceDaysUpserted} ngày công)."));
+    }
+
+    [HttpGet("export")]
+    [HasPermission(Permissions.EmployeesView)]
+    [Produces("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")]
+    public async Task<IActionResult> ExportAttendanceXlsx(
+        [FromQuery] DateOnly? fromDate,
+        [FromQuery] DateOnly? toDate,
+        [FromQuery] Guid? employeeId,
+        [FromQuery] Guid? departmentId,
+        [FromQuery] string? status,
+        [FromQuery] Guid? businessUnitId,
+        [FromQuery] string? businessSegment,
+        [FromQuery] string? segment,
+        CancellationToken ct = default)
+    {
+        var result = await _attendanceService.ExportAttendanceXlsxAsync(
+            fromDate, toDate, employeeId, departmentId, status, ct,
+            businessUnitId, businessSegment ?? segment);
+        if (!result.Succeeded)
+            return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Xuất Excel chấm công thất bại."));
+        var file = result.Value!;
+        return File(file.Content, file.ContentType, file.FileName);
+    }
 }

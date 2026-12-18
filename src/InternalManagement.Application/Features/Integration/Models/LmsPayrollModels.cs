@@ -38,6 +38,8 @@ public sealed record LmsTeacherCostItem(
 {
     public int? ActualDurationMinutes { get; init; }
     public LmsTeacherAttendanceDetail? Attendance { get; init; }
+    public string? TeacherCode { get; init; }
+    public string? TeacherEmail { get; init; }
     public decimal? TeacherHourlyRate { get; init; }
     public decimal? ClassHourlyRateOverride { get; init; }
     public bool? SalaryVisibleToTeacher { get; init; }
@@ -57,7 +59,14 @@ public sealed record LmsTeacherAttendanceDetail(
     int? EarlyLeaveMinutes,
     bool PayrollEligible,
     string? AdminOverrideStatus = null,
-    string? AdminOverrideNote = null);
+    string? AdminOverrideNote = null,
+    decimal? CheckInLivenessScore = null,
+    decimal? CheckInFaceSimilarity = null,
+    string? CheckInProvider = null,
+    decimal? CheckOutLivenessScore = null,
+    decimal? CheckOutFaceSimilarity = null,
+    string? CheckOutProvider = null,
+    string? FaceEnrollmentStatus = null);
 
 public sealed record LmsTeacherCostReport(
     string SourceSystem,
