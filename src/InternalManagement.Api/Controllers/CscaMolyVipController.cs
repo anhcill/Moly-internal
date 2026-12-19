@@ -83,7 +83,7 @@ public sealed class CscaMolyVipController : BaseApiController
     }
 
     [HttpPost("grant")]
-    [HasPermission(Permissions.CscaStudentsManage)]
+    [HasPermission(Permissions.CscaClassesManage)]
     [ProducesResponseType(typeof(ApiResponse<GrantMolyVipResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<GrantMolyVipResponseDto>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GrantVip([FromBody] GrantMolyVipRequest request, CancellationToken ct = default)
@@ -99,7 +99,7 @@ public sealed class CscaMolyVipController : BaseApiController
     }
 
     [HttpPost("revoke")]
-    [HasPermission(Permissions.CscaStudentsManage)]
+    [HasPermission(Permissions.CscaClassesManage)]
     [ProducesResponseType(typeof(ApiResponse<RevokeMolyVipResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<RevokeMolyVipResponseDto>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> RevokeVip([FromBody] RevokeMolyVipRequest request, CancellationToken ct = default)

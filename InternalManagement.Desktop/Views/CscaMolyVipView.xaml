@@ -97,18 +97,21 @@
                                 <ComboBoxItem Content="Tiếng Trung XH" Tag="CHINESE_SOC" />
                                 <ComboBoxItem Content="Tiếng Trung TN" Tag="CHINESE_SCI" />
                             </ComboBox>
-                            <ComboBox x:Name="StatusFilterCombo" Width="165" Height="32" Margin="0,2,8,2" SelectionChanged="FilterControl_Changed" ToolTip="Lọc theo trạng thái VIP">
+                            <ComboBox x:Name="StatusFilterCombo" Width="175" Height="32" Margin="0,2,8,2" SelectionChanged="FilterControl_Changed" ToolTip="Lọc theo trạng thái VIP">
                                 <ComboBoxItem Content="Tất cả trạng thái" Tag="ALL" IsSelected="True" />
                                 <ComboBoxItem Content="Cần duyệt cấp / Thiếu môn" Tag="NeedsAction" />
+                                <ComboBoxItem Content="Chưa có VIP (Có TK Moly)" Tag="NeedsGrant" />
                                 <ComboBoxItem Content="Thiếu môn" Tag="MissingSubjects" />
                                 <ComboBoxItem Content="Chưa có TK (Sẽ Pending)" Tag="NeedsPending" />
                                 <ComboBoxItem Content="Đang chờ HV vào web" Tag="PendingCreated" />
                                 <ComboBoxItem Content="Đã đủ VIP" Tag="Covered" />
                                 <ComboBoxItem Content="VIP hết hạn" Tag="Expired" />
+                                <ComboBoxItem Content="Lớp chưa gán môn" Tag="UnmappedSubject" />
                             </ComboBox>
-                            <ComboBox x:Name="PaymentFilterCombo" Width="145" Height="32" Margin="0,2,8,2" SelectionChanged="FilterControl_Changed" ToolTip="Lọc theo trạng thái học phí">
+                            <ComboBox x:Name="PaymentFilterCombo" Width="155" Height="32" Margin="0,2,8,2" SelectionChanged="FilterControl_Changed" ToolTip="Lọc theo trạng thái học phí">
                                 <ComboBoxItem Content="Đã đóng / 1 phần" Tag="PaidOrPartial" IsSelected="True" />
                                 <ComboBoxItem Content="Chỉ đã đóng đủ" Tag="PaidOnly" />
+                                <ComboBoxItem Content="Đã hủy / Hoàn tiền" Tag="CancelledOrRefunded" />
                                 <ComboBoxItem Content="Tất cả học phí" Tag="All" />
                             </ComboBox>
                             <ComboBox x:Name="ClassTypeFilterCombo" Width="120" Height="32" Margin="0,2,8,2" SelectionChanged="FilterControl_Changed" ToolTip="Lọc loại lớp">
@@ -246,7 +249,7 @@
 
                     <Border Grid.Row="0" Background="{DynamicResource CardBgBrush}" CornerRadius="10" Padding="10,8" Margin="0,0,0,8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <StackPanel Orientation="Horizontal">
-                            <TextBox x:Name="HistorySearchBox" Width="260" Height="32" Margin="0,0,8,0" Padding="8,0" VerticalContentAlignment="Center" Style="{StaticResource ModernTextBox}" ToolTip="Tìm theo email, tên, mã lớp, lý do..." />
+                            <TextBox x:Name="HistorySearchBox" Width="260" Height="32" Margin="0,0,8,0" Padding="8,0" VerticalContentAlignment="Center" Style="{StaticResource ModernTextBox}" ToolTip="Tìm theo email, tên, mã lớp, lý do..." KeyDown="HistorySearchBox_KeyDown" />
                             <Button Click="LoadHistory_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0">
                                 <TextBlock Text="Tìm / Tải lại" VerticalAlignment="Center" />
                             </Button>
@@ -256,15 +259,17 @@
                     <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" CornerRadius="10" Padding="6" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <DataGrid x:Name="HistoryDataGrid" AutoGenerateColumns="False" IsReadOnly="True" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="42">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding CreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="130" />
+                                <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding CreatedAtLocalDisplay}" Width="125" />
                                 <DataGridTextColumn Header="HỌC VIÊN" Binding="{Binding StudentName}" Width="1.1*" FontWeight="SemiBold" />
-                                <DataGridTextColumn Header="EMAIL" Binding="{Binding StudentEmail}" Width="1.3*" />
-                                <DataGridTextColumn Header="MÔN ĐÃ CẤP" Binding="{Binding SubjectsDisplay}" Width="1.1*" FontWeight="Bold" />
-                                <DataGridTextColumn Header="NGÀY" Binding="{Binding DurationDays}" Width="65" />
-                                <DataGridTextColumn Header="KẾT QUẢ" Binding="{Binding ModeDisplay}" Width="125" FontWeight="SemiBold" />
-                                <DataGridTextColumn Header="LỚP NGUỒN" Binding="{Binding SourceClassCodes}" Width="120" />
-                                <DataGridTextColumn Header="LÝ DO" Binding="{Binding Reason}" Width="1.5*" />
-                                <DataGridTextColumn Header="NGƯỜI DUYỆT" Binding="{Binding PerformedBy}" Width="110" />
+                                <DataGridTextColumn Header="EMAIL" Binding="{Binding StudentEmail}" Width="1.2*" />
+                                <DataGridTextColumn Header="HẠNG" Binding="{Binding TierDisplay}" Width="74" FontWeight="SemiBold" />
+                                <DataGridTextColumn Header="MÔN ĐÃ CẤP" Binding="{Binding SubjectsDisplay}" Width="1.0*" FontWeight="Bold" />
+                                <DataGridTextColumn Header="HẠN VIP" Binding="{Binding MolyExpiresDisplay}" Width="88" />
+                                <DataGridTextColumn Header="KẾT QUẢ" Binding="{Binding ModeDisplay}" Width="120" FontWeight="SemiBold" />
+                                <DataGridTextColumn Header="LỚP NGUỒN" Binding="{Binding SourceClassCodes}" Width="105" />
+                                <DataGridTextColumn Header="LÝ DO" Binding="{Binding Reason}" Width="1.2*" />
+                                <DataGridTextColumn Header="CHI TIẾT LỖI" Binding="{Binding ErrorMessage}" Width="1.1*" />
+                                <DataGridTextColumn Header="NGƯỜI DUYỆT" Binding="{Binding PerformedBy}" Width="100" />
                             </DataGrid.Columns>
                         </DataGrid>
                     </Border>

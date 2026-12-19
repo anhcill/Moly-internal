@@ -60,9 +60,7 @@ public static class MolySubjectClassifier
     /// </summary>
     public static string? InferSubjectCode(string? className, string? courseTitle = null, string? classCode = null)
     {
-        var primary = NormalizeForMatch(className);
-        var fallback = NormalizeForMatch($"{courseTitle} {classCode}");
-        return InferFromNormalized(primary) ?? InferFromNormalized(fallback);
+        return InferFromText(className) ?? InferFromText($"{courseTitle} {classCode}");
     }
 
     public static bool IsTrialEffective(CscaClass cls)
@@ -72,25 +70,29 @@ public static class MolySubjectClassifier
     {
         if (isTrialFlag || tuitionFee <= 0m) return true;
         var norm = NormalizeForMatch(className);
-        return norm.Contains("hoc thu", StringComparison.Ordinal)
-               || norm.Contains("trial", StringComparison.Ordinal)
-               || norm.Contains("mien phi", StringComparison.Ordinal);
+        return ContainsWord(norm, "hoc thu")
+               || ContainsWord(norm, "trial");
     }
 
     public static (string LifecycleStatus, int? DaysRemaining) EvaluateClassLifecycle(
         string? classStatus, DateTime? endDate, DateTime utcNow)
     {
+        var vnToday = DateTime.SpecifyKind(utcNow, DateTimeKind.Utc).AddHours(7).Date;
+        var endVnDate = endDate.HasValue
+            ? DateTime.SpecifyKind(endDate.Value, DateTimeKind.Utc).AddHours(7).Date
+            : (DateTime?)null;
+
         if (string.Equals(classStatus, "Completed", StringComparison.OrdinalIgnoreCase)
             || string.Equals(classStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
         {
-            var days = endDate.HasValue ? (int)Math.Ceiling((endDate.Value.Date - utcNow.Date).TotalDays) : (int?)null;
+            var days = endVnDate.HasValue ? (int)(endVnDate.Value - vnToday).TotalDays : (int?)null;
             return ("Ended", days);
         }
 
-        if (!endDate.HasValue)
+        if (!endVnDate.HasValue)
             return ("NoEndDate", null);
 
-        var remaining = (int)Math.Ceiling((endDate.Value.Date - utcNow.Date).TotalDays);
+        var remaining = (int)(endVnDate.Value - vnToday).TotalDays;
         if (remaining < 0)
             return ("Ended", remaining);
         if (remaining <= EndingSoonThresholdDays)
@@ -98,46 +100,76 @@ public static class MolySubjectClassifier
         return ("Active", remaining);
     }
 
-    private static string? InferFromNormalized(string text)
+    private static string? InferFromText(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var accented = raw.Trim().ToLowerInvariant();
+        var norm = NormalizeForMatch(raw);
 
-        // Tiếng Trung Xã hội / Tự nhiên
-        if (text.Contains("ttxh", StringComparison.Ordinal)
-            || text.Contains("chinese_soc", StringComparison.Ordinal)
-            || text.Contains("xa hoi", StringComparison.Ordinal)
-            || text.Contains("tieng trung xh", StringComparison.Ordinal))
+        var matches = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // 1. Tiếng Trung Xã hội / Tự nhiên (must check explicitly before generic words)
+        if (ContainsWord(norm, "ttxh")
+            || ContainsWord(norm, "chinese_soc")
+            || ContainsWord(norm, "tieng trung xa hoi")
+            || ContainsWord(norm, "tieng trung xh")
+            || (ContainsWord(norm, "xa hoi") && !ContainsWord(norm, "toan") && !ContainsWord(norm, "vat ly")))
         {
-            return "CHINESE_SOC";
+            matches.Add("CHINESE_SOC");
         }
 
-        if (text.Contains("tttn", StringComparison.Ordinal)
-            || text.Contains("chinese_sci", StringComparison.Ordinal)
-            || text.Contains("tu nhien", StringComparison.Ordinal)
-            || text.Contains("tieng trung tn", StringComparison.Ordinal))
+        if (ContainsWord(norm, "tttn")
+            || ContainsWord(norm, "chinese_sci")
+            || ContainsWord(norm, "tieng trung tu nhien")
+            || ContainsWord(norm, "tieng trung tn")
+            || (ContainsWord(norm, "tu nhien") && !ContainsWord(norm, "toan") && !ContainsWord(norm, "vat ly")))
         {
-            return "CHINESE_SCI";
+            matches.Add("CHINESE_SCI");
         }
 
-        if (ContainsWord(text, "toan") || ContainsWord(text, "math"))
-            return "MATH";
-
-        if (ContainsWord(text, "vat ly")
-            || ContainsWord(text, "vat li")
-            || ContainsWord(text, "physics")
-            || ContainsWord(text, "ly"))
+        // 2. Toán (avoid false positive on "toàn diện", "an toàn", "thầy Toàn")
+        var hasAccentedNonMathToan = accented.Contains("toàn", StringComparison.Ordinal)
+            || accented.Contains("toản", StringComparison.Ordinal)
+            || accented.Contains("toạn", StringComparison.Ordinal);
+        if (ContainsWord(accented, "toán")
+            || ContainsWord(norm, "math")
+            || (ContainsWord(norm, "toan") && !hasAccentedNonMathToan))
         {
-            return "PHYSICS";
+            matches.Add("MATH");
         }
 
-        if (ContainsWord(text, "hoa hoc")
-            || ContainsWord(text, "chemistry")
-            || ContainsWord(text, "hoa"))
+        // 3. Vật lý (avoid false positive on "quản lý", "xử lý", "lý thuyết", "thầy Lý")
+        var hasNonPhysicsLy = ContainsWord(norm, "quan ly")
+            || ContainsWord(norm, "xu ly")
+            || ContainsWord(norm, "ly thuyet")
+            || ContainsWord(norm, "thay ly")
+            || ContainsWord(norm, "co ly");
+        if (ContainsWord(norm, "vat ly")
+            || ContainsWord(norm, "vat li")
+            || ContainsWord(norm, "physics")
+            || (ContainsWord(norm, "ly") && !hasNonPhysicsLy))
         {
-            return "CHEMISTRY";
+            matches.Add("PHYSICS");
         }
 
-        return null;
+        // 4. Hóa học (avoid false positive on "văn hóa", "tiếng Hoa", "hòa", "cô Hoa")
+        var hasNonChemHoa = ContainsWord(norm, "van hoa")
+            || ContainsWord(norm, "tieng hoa")
+            || ContainsWord(norm, "co hoa")
+            || ContainsWord(norm, "thay hoa")
+            || accented.Contains("hòa", StringComparison.Ordinal)
+            || accented.Contains("hoà", StringComparison.Ordinal);
+        if (ContainsWord(accented, "hóa học")
+            || ContainsWord(accented, "hoá học")
+            || ContainsWord(norm, "hoa hoc")
+            || ContainsWord(norm, "chemistry")
+            || ((ContainsWord(accented, "hóa") || ContainsWord(accented, "hoá") || ContainsWord(norm, "hoa")) && !hasNonChemHoa))
+        {
+            matches.Add("CHEMISTRY");
+        }
+
+        // Multi-subject combo class (e.g. "Combo Toán - Lý - Hóa"): return null so Admin maps explicitly (or ALL)
+        return matches.Count == 1 ? matches.First() : null;
     }
 
     private static bool ContainsWord(string text, string word)

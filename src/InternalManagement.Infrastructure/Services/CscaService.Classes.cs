@@ -379,6 +379,7 @@ public sealed partial class CscaService
             return Result<CscaClassDto>.Failure("Không tìm thấy lớp học CSCA cần cập nhật.");
         var cls = await _db.CscaClasses
             .AsSplitQuery()
+            .Include(c => c.Course)
             .Include(c => c.Students)
             .Include(c => c.Staff)
             .Include(c => c.Schedules)

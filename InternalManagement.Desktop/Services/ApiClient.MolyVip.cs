@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Json;
 
 namespace InternalManagement.Desktop.Services;
@@ -44,7 +45,9 @@ public sealed partial class ApiClient
             _ => DaysRemaining.HasValue ? $"Đang học (còn {DaysRemaining.Value}n)" : "Đang học"
         };
 
-        public string EndDateDisplay => EndDate.HasValue ? EndDate.Value.ToString("dd/MM/yyyy") : "—";
+        public string EndDateDisplay => EndDate.HasValue
+            ? EndDate.Value.ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+            : "—";
     }
 
     public sealed record MolyVipStudentEnrollmentItem(
@@ -142,7 +145,10 @@ public sealed partial class ApiClient
         bool AllowPending = true,
         bool SendEmail = true,
         string? Reason = null,
-        string PaymentFilter = "PaidOrPartial");
+        string PaymentFilter = "PaidOrPartial",
+        string ClassTypeFilter = "LIVE",
+        bool IncludeTrial = false,
+        bool IncludeEndedClasses = true);
 
     public sealed record GrantMolyVipItemResult(
         string Email,
@@ -183,6 +189,14 @@ public sealed partial class ApiClient
         DateTime CreatedAt)
     {
         public string SubjectsDisplay => FormatMolySubjectList(GrantedSubjects);
+        public string TierDisplay => string.Equals(Tier, "premium", StringComparison.OrdinalIgnoreCase)
+            ? "Premium"
+            : string.Equals(Tier, "vip", StringComparison.OrdinalIgnoreCase) ? "VIP" : Tier;
+        public string CreatedAtLocalDisplay => DateTime.SpecifyKind(CreatedAt, DateTimeKind.Utc)
+            .ToLocalTime().ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+        public string MolyExpiresDisplay => MolyExpiresAt.HasValue
+            ? DateTime.SpecifyKind(MolyExpiresAt.Value, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+            : "—";
         public string ModeDisplay => Mode switch
         {
             "GrantedImmediate" => "Đã cấp ngay",
@@ -284,10 +298,10 @@ public sealed partial class ApiClient
     }
 
     public async Task<RevokeMolyVipResponseItem?> RevokeMolyVipAsync(
-        string email, bool cancelPending = true, string? reason = null, CancellationToken ct = default)
+        string email, bool cancelPending = true, string? reason = null, bool revokeAllSources = false, CancellationToken ct = default)
     {
         using var response = await SendWithRefreshAsync(
-            () => _httpClient.PostAsJsonAsync("api/v1/csca/moly-vip/revoke", new { Email = email, CancelPending = cancelPending, Reason = reason }, _jsonOptions, ct),
+            () => _httpClient.PostAsJsonAsync("api/v1/csca/moly-vip/revoke", new { Email = email, CancelPending = cancelPending, Reason = reason, RevokeAllSources = revokeAllSources }, _jsonOptions, ct),
             ct);
         await EnsureCscaSuccessAsync(response, "Thu hồi VIP Moly thất bại", ct);
         var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<RevokeMolyVipResponseItem>>(_jsonOptions, ct);

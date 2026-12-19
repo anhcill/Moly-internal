@@ -13,7 +13,13 @@ public interface IMolyStudioVipClient
     Task<MolyStudioCatalogResult> GetCatalogAsync(CancellationToken ct = default);
     Task<IReadOnlyList<MolyStudioLookupUser>> LookupEmailsAsync(IReadOnlyList<string> emails, CancellationToken ct = default);
     Task<MolyStudioBatchGrantResult> GrantBatchAsync(string actorName, IReadOnlyList<MolyStudioGrantRequestItem> items, CancellationToken ct = default);
-    Task<RevokeMolyVipResponseDto> RevokeAsync(string email, bool cancelPending, string actorName, CancellationToken ct = default);
+    Task<RevokeMolyVipResponseDto> RevokeAsync(
+        string email,
+        bool cancelPending,
+        string actorName,
+        string? reason = null,
+        bool revokeAllSources = false,
+        CancellationToken ct = default);
 }
 
 public sealed record MolyStudioCatalogResult(
@@ -100,9 +106,18 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
             throw new InvalidOperationException("Invalid Integrations:CscaMoliStudio:BaseUrl.");
 
         _httpClient.BaseAddress = uri;
-        _httpClient.Timeout = TimeSpan.FromSeconds(30);
-        _integrationKey = FirstNonEmpty(section["IntegrationKey"], configuration["CSCA_MOLI_STUDIO_INTEGRATION_KEY"]);
-        _bearerToken = FirstNonEmpty(section["BearerToken"], configuration["CSCA_MOLI_STUDIO_BEARER_TOKEN"]);
+        var timeoutSeconds = int.TryParse(section["TimeoutSeconds"], out var configuredTimeout) && configuredTimeout is >= 10 and <= 300
+            ? configuredTimeout
+            : 60;
+        _httpClient.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
+        _integrationKey = FirstNonEmpty(
+            section["IntegrationKey"],
+            configuration["CSCA_MOLI_STUDIO_INTEGRATION_KEY"],
+            configuration["CSCAMOLISTUDIO_INTEGRATION_KEY"]);
+        _bearerToken = FirstNonEmpty(
+            section["BearerToken"],
+            configuration["CSCA_MOLI_STUDIO_BEARER_TOKEN"],
+            configuration["CSCAMOLISTUDIO_BEARER_TOKEN"]);
     }
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(_integrationKey);
@@ -128,11 +143,15 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
             }
 
             var payload = await response.Content.ReadFromJsonAsync<CatalogEnvelope>(JsonOptions, ct);
-            var subjects = payload?.Data?.Subjects ?? [];
-            var packages = payload?.Data?.Packages ?? [];
+            if (payload is null || !payload.Success)
+            {
+                return new MolyStudioCatalogResult(false, "CSCA-MOLI.STUDIO trả về kết quả catalog không hợp lệ.", [], []);
+            }
+            var subjects = payload.Data?.Subjects ?? [];
+            var packages = payload.Data?.Packages ?? [];
             return new MolyStudioCatalogResult(true, "Đã kết nối CSCA-MOLI.STUDIO.", subjects, packages);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
             _logger.LogWarning(ex, "Không thể lấy VIP catalog từ CSCA-MOLI.STUDIO");
             return new MolyStudioCatalogResult(false, $"Lỗi kết nối CSCA-MOLI.STUDIO: {ex.Message}", [], []);
@@ -155,7 +174,11 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
                 throw new HttpRequestException($"Moly Studio VIP lookup returned HTTP {(int)response.StatusCode}.");
             }
             var envelope = await response.Content.ReadFromJsonAsync<LookupEnvelope>(JsonOptions, ct);
-            if (envelope?.Data is not null)
+            if (envelope is null || !envelope.Success)
+            {
+                throw new HttpRequestException("Moly Studio VIP lookup returned unsuccessful response.");
+            }
+            if (envelope.Data is not null)
                 results.AddRange(envelope.Data);
         }
         return results;
@@ -181,15 +204,23 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
                 throw new HttpRequestException($"Moly Studio VIP grant returned HTTP {(int)response.StatusCode}: {body}");
             }
             var envelope = JsonSerializer.Deserialize<GrantEnvelope>(body, JsonOptions);
-            if (envelope?.Results is not null)
-                allResults.AddRange(envelope.Results);
+            if (envelope is null || !envelope.Success || envelope.Results is null)
+            {
+                throw new HttpRequestException($"Moly Studio VIP grant returned unexpected payload: {body}");
+            }
+            allResults.AddRange(envelope.Results);
         }
 
         return new MolyStudioBatchGrantResult(true, allResults);
     }
 
     public async Task<RevokeMolyVipResponseDto> RevokeAsync(
-        string email, bool cancelPending, string actorName, CancellationToken ct = default)
+        string email,
+        bool cancelPending,
+        string actorName,
+        string? reason = null,
+        bool revokeAllSources = false,
+        CancellationToken ct = default)
     {
         if (!IsConfigured)
             throw new InvalidOperationException("Chưa cấu hình Integrations:CscaMoliStudio:IntegrationKey.");
@@ -200,7 +231,10 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
             email,
             cancelPending,
             killSessions = true,
-            actorName
+            actorName,
+            reason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(),
+            source = revokeAllSources ? null : "internal_live_sync",
+            revokeAllSources
         }, options: JsonOptions);
 
         using var response = await _httpClient.SendAsync(request, ct);
@@ -212,8 +246,8 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
 
         var envelope = JsonSerializer.Deserialize<RevokeEnvelope>(body, JsonOptions);
         return new RevokeMolyVipResponseDto(
-            envelope?.Success ?? true,
-            envelope?.Message ?? "Đã thu hồi VIP.",
+            envelope?.Success ?? false,
+            envelope?.Message ?? (envelope?.Success == true ? "Đã thu hồi VIP." : "Thu hồi VIP thất bại."),
             envelope?.Data?.RevokedUserId,
             envelope?.Data?.CancelledPendingCount ?? 0);
     }
@@ -226,9 +260,12 @@ public sealed class MolyStudioVipClient : IMolyStudioVipClient
         if (!string.IsNullOrWhiteSpace(_bearerToken))
         {
             var token = _bearerToken.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-                ? _bearerToken[7..]
-                : _bearerToken;
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                ? _bearerToken[7..].Trim()
+                : _bearerToken.Trim();
+            if (!string.IsNullOrWhiteSpace(token) && !token.Any(char.IsWhiteSpace))
+            {
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
         }
         return req;
     }

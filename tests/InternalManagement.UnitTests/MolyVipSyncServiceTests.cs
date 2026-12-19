@@ -25,6 +25,9 @@ public sealed class MolyVipSyncServiceTests
     [InlineData("Tiếng trung tự nhiên K01", "Khóa học csca tháng 10", "CSCA-2026-14", "CHINESE_SCI")]
     [InlineData("Hóa học cấp tốc", "Khóa học csca tháng 10", "CSCA-2026-15", "CHEMISTRY")]
     [InlineData("Khóa record tiếng trung xã hội", "Khóa học record TTXH", "CSCA-2026-09", "CHINESE_SOC")]
+    [InlineData("Lớp Vật lý thầy Toàn", "Khóa học CSCA", "CSCA-2026-16", "PHYSICS")]
+    [InlineData("Văn hóa Trung Quốc", "Khóa bổ trợ", "CSCA-2026-17", null)]
+    [InlineData("Combo Toán - Lý - Hóa", "Khóa học tổng hợp", "CSCA-2026-18", null)]
     [InlineData("01", "Khóa học csca tháng 10", "01", null)]
     public void InferSubjectCode_MatchesProductionClassNames(string className, string courseTitle, string code, string? expected)
     {
@@ -175,6 +178,53 @@ public sealed class MolyVipSyncServiceTests
         capturedKeys[1].Should().Be("test-ascii-key-123");
     }
 
+    [Fact]
+    public async Task ExpiredPremiumUser_IsMarkedExpired_AndExternalEmailGrantOrRevokeIsRejected()
+    {
+        await using var db = CreateDb();
+        var companyId = SeedClassesAndStudents(db, out _, out _, out _);
+
+        var fakeClient = new FakeMolyStudioVipClient
+        {
+            LookupData =
+            [
+                new MolyStudioLookupUser(
+                    "multi@student.vn", "multi@student.vn", true, 10, "Nguyễn Đa Môn",
+                    IsActiveVip: false, IsExpiredVip: true, SubscriptionTier: "premium",
+                    VipExpiresAt: DateTime.UtcNow.AddDays(-5),
+                    AllowedSubjects: ["*"],
+                    PendingGrants: [])
+            ]
+        };
+
+        var service = new MolyVipSyncService(db, new StubCurrentUser(companyId), fakeClient, NullLogger<MolyVipSyncService>.Instance);
+        var workspace = await service.GetLiveStudentsWorkspaceAsync(new MolyVipLiveStudentsQuery());
+
+        var expiredPrem = workspace.Students.Single(s => s.Email == "multi@student.vn");
+        expiredPrem.SyncStatus.Should().Be("Expired");
+        expiredPrem.MissingSubjects.Should().BeEquivalentTo(["MATH", "PHYSICS"]);
+
+        // External email NOT belonging to company must be rejected on Grant and Revoke
+        var grantExternal = await service.GrantVipAsync(new GrantMolyVipRequest
+        {
+            Targets = [new GrantMolyVipTargetRequest("outsider@stranger.com", "Stranger")],
+            Tier = "premium",
+            DurationDays = 365
+        });
+        grantExternal.Succeeded.Should().BeTrue();
+        grantExternal.Value!.FailedCount.Should().Be(1);
+        grantExternal.Value!.GrantedCount.Should().Be(0);
+        fakeClient.LastGrantBatch.Should().BeEmpty();
+
+        var revokeExternal = await service.RevokeVipAsync(new RevokeMolyVipRequest("outsider@stranger.com"));
+        revokeExternal.Succeeded.Should().BeFalse();
+
+        // Legitimate company student revoke passes revokeAllSources = false (preserves direct web purchases)
+        var revokeOwn = await service.RevokeVipAsync(new RevokeMolyVipRequest("multi@student.vn", CancelPending: true, Reason: "Hoàn học phí"));
+        revokeOwn.Succeeded.Should().BeTrue();
+        fakeClient.LastRevokeAllSources.Should().BeFalse();
+    }
+
     private sealed class CaptureHeaderHandler(List<string> capturedKeys) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -318,7 +368,18 @@ public sealed class MolyVipSyncServiceTests
             return Task.FromResult(new MolyStudioBatchGrantResult(true, results));
         }
 
-        public Task<RevokeMolyVipResponseDto> RevokeAsync(string email, bool cancelPending, string actorName, CancellationToken ct = default)
-            => Task.FromResult(new RevokeMolyVipResponseDto(true, "Revoked", 10, 0));
+        public bool LastRevokeAllSources { get; private set; } = true;
+
+        public Task<RevokeMolyVipResponseDto> RevokeAsync(
+            string email,
+            bool cancelPending,
+            string actorName,
+            string? reason = null,
+            bool revokeAllSources = false,
+            CancellationToken ct = default)
+        {
+            LastRevokeAllSources = revokeAllSources;
+            return Task.FromResult(new RevokeMolyVipResponseDto(true, "Revoked", 10, 0));
+        }
     }
 }

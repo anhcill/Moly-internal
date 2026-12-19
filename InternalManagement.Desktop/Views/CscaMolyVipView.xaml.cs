@@ -18,7 +18,10 @@ public partial class CscaMolyVipView : UserControl
     private ApiClient? _apiClient;
     private Action<string, bool>? _statusCallback;
     private bool _isLoading;
+    private bool _reloadQueued;
     private bool _isModalOpen;
+    private bool _isBusyAction;
+    private bool _isConnected;
     private bool _suppressFilterEvents;
     private bool _hasLoadedOnce;
     private DateTime _lastSyncedAtUtc = DateTime.MinValue;
@@ -82,7 +85,7 @@ public partial class CscaMolyVipView : UserControl
 
     private async void AutoSyncTimer_Tick(object? sender, EventArgs e)
     {
-        if (!IsVisible || _apiClient is null || _isLoading || _isModalOpen) return;
+        if (!IsVisible || _apiClient is null || _isLoading || _isModalOpen || _isBusyAction) return;
         if (Window.GetWindow(this) is not MainWindow { CanPollWorkspace: true }) return;
         await LoadWorkspaceAsync(silent: true);
         if (InnerTabControl.SelectedItem == InnerTabHistory)
@@ -93,7 +96,12 @@ public partial class CscaMolyVipView : UserControl
 
     private async Task LoadWorkspaceAsync(bool silent)
     {
-        if (_apiClient is null || _isLoading) return;
+        if (_apiClient is null) return;
+        if (_isLoading)
+        {
+            if (!silent) _reloadQueued = true;
+            return;
+        }
         _isLoading = true;
         try
         {
@@ -123,6 +131,7 @@ public partial class CscaMolyVipView : UserControl
 
             if (data is null) return;
             _hasLoadedOnce = true;
+            _isConnected = data.Connected;
             _lastSyncedAtUtc = DateTime.UtcNow;
 
             var syncedTime = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
@@ -146,17 +155,18 @@ public partial class CscaMolyVipView : UserControl
                     $"Danh sách học viên & trạng thái VIP tự động đồng bộ mỗi 45 giây — duyệt cấp vẫn bấm tay. Có {data.Summary.UnmappedClassCount} lớp chưa gán môn.";
             }
 
-            KpiTotalStudents.Text = data.Summary.TotalStudents.ToString();
-            KpiNeedsApproval.Text = data.Summary.NeedsApprovalCount.ToString();
-            KpiMissingSubjects.Text = data.Summary.MissingSubjectsCount.ToString();
-            KpiPendingWaiting.Text = data.Summary.PendingWaitingCount.ToString();
-            KpiCovered.Text = data.Summary.CoveredCount.ToString();
+            KpiTotalStudents.Text = data.Summary.TotalStudents.ToString(CultureInfo.InvariantCulture);
+            KpiNeedsApproval.Text = data.Summary.NeedsApprovalCount.ToString(CultureInfo.InvariantCulture);
+            KpiMissingSubjects.Text = data.Summary.MissingSubjectsCount.ToString(CultureInfo.InvariantCulture);
+            KpiPendingWaiting.Text = data.Summary.PendingWaitingCount.ToString(CultureInfo.InvariantCulture);
+            KpiCovered.Text = data.Summary.CoveredCount.ToString(CultureInfo.InvariantCulture);
             KpiClassLifecycle.Text = $"{data.Summary.EndingSoonClassCount} / {data.Summary.EndedClassCount}";
             MissingEmailNoticeText.Text = data.Summary.StudentsMissingEmailCount > 0
                 ? $"⚠ {data.Summary.StudentsMissingEmailCount} lượt ghi danh chưa có email (không thể cấp VIP)."
                 : string.Empty;
 
-            PopulateClassFilter(data.Classes, selectedClassId);
+            if (!ClassFilterCombo.IsDropDownOpen)
+                PopulateClassFilter(data.Classes, selectedClassId);
 
             _students.Clear();
             foreach (var s in data.Students)
@@ -185,6 +195,11 @@ public partial class CscaMolyVipView : UserControl
         finally
         {
             _isLoading = false;
+            if (_reloadQueued)
+            {
+                _reloadQueued = false;
+                _ = LoadWorkspaceAsync(silent: false);
+            }
         }
     }
 
@@ -289,6 +304,9 @@ public partial class CscaMolyVipView : UserControl
         }
         catch (Exception ex)
         {
+            _suppressFilterEvents = true;
+            combo.SelectedValue = row.Source.MolySubjectCode ?? string.Empty;
+            _suppressFilterEvents = false;
             _statusCallback?.Invoke($"Lỗi cập nhật môn lớp {row.Code}: {ex.Message}", true);
         }
     }
@@ -304,6 +322,11 @@ public partial class CscaMolyVipView : UserControl
     private void StudentSearchBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter) _ = LoadWorkspaceAsync();
+    }
+
+    private void HistorySearchBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) _ = LoadHistoryAsync();
     }
 
     private void SelectAllNeedsGrant_Click(object sender, RoutedEventArgs e)
@@ -340,46 +363,53 @@ public partial class CscaMolyVipView : UserControl
 
     private async Task ApproveStudentsAsync(List<StudentRowVm> targets)
     {
-        if (_apiClient is null) return;
-        var hasEnded = targets.Any(t => t.Source.HasEndedClassOnly);
-        var hasEndingSoon = targets.Any(t => t.Source.HasEndingSoonClass);
-        string? warning = null;
-        if (hasEnded)
-            warning = "⚠ Lưu ý: Có học viên chỉ thuộc lớp ĐÃ KẾT THÚC. Hãy kiểm tra lại trước khi xác nhận duyệt cấp.";
-        else if (hasEndingSoon)
-            warning = "ℹ Gợi ý: Có học viên thuộc lớp SẮP KẾT THÚC (≤ 14 ngày). Bạn có thể tích 'Dùng ngày kết thúc lớp' hoặc chọn số ngày phù hợp.";
-
-        var preview = targets.Select(t =>
-        {
-            var subjects = t.Source.MissingSubjects.Count > 0 ? t.Source.MissingSubjects : t.Source.RequiredSubjects;
-            var hint = t.Source.MolyExists ? "Cấp trực tiếp" : "Tạo Pending + Gửi mail mời";
-            return (t.StudentName, t.Email, ApiClient.FormatMolySubjectList(subjects), hint);
-        }).ToList();
-
+        if (_apiClient is null || _isBusyAction) return;
         var owner = Window.GetWindow(this);
-        _isModalOpen = true;
-        MolyVipGrantDialogResult options;
-        try
+        if (!_isConnected)
         {
-            if (!MolyVipGrantDialog.TryShow(
-                owner,
-                "Duyệt tay cấp VIP CSCA-MOLI.STUDIO",
-                $"Xác nhận cấp VIP cho {targets.Count} học viên theo đúng môn học đã đăng ký:",
-                preview,
-                warning,
-                "Học viên lớp Live",
-                out options))
-            {
-                return;
-            }
-        }
-        finally
-        {
-            _isModalOpen = false;
+            MessageBox.Show(owner, "Chưa kết nối được CSCA-MOLI.STUDIO. Hãy bấm 'Đồng bộ Moly & Làm mới' trước khi duyệt cấp VIP.", "Mất kết nối Moly Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
+        _isBusyAction = true;
         try
         {
+            var hasEnded = targets.Any(t => t.Source.HasEndedClassOnly);
+            var hasEndingSoon = targets.Any(t => t.Source.HasEndingSoonClass);
+            string? warning = null;
+            if (hasEnded)
+                warning = "⚠ Lưu ý: Có học viên chỉ thuộc lớp ĐÃ KẾT THÚC. Hãy kiểm tra lại trước khi xác nhận duyệt cấp.";
+            else if (hasEndingSoon)
+                warning = "ℹ Gợi ý: Có học viên thuộc lớp SẮP KẾT THÚC (≤ 14 ngày). Bạn có thể tích 'Dùng ngày kết thúc lớp' hoặc chọn số ngày phù hợp.";
+
+            var preview = targets.Select(t =>
+            {
+                var subjects = t.Source.MissingSubjects.Count > 0 ? t.Source.MissingSubjects : t.Source.RequiredSubjects;
+                var hint = t.Source.MolyExists ? "Cấp trực tiếp" : "Tạo Pending (nếu bật)";
+                return (t.StudentName, t.Email, ApiClient.FormatMolySubjectList(subjects), hint);
+            }).ToList();
+
+            _isModalOpen = true;
+            MolyVipGrantDialogResult options;
+            try
+            {
+                if (!MolyVipGrantDialog.TryShow(
+                    owner,
+                    "Duyệt tay cấp VIP CSCA-MOLI.STUDIO",
+                    $"Xác nhận cấp VIP cho {targets.Count} học viên theo đúng môn học đã đăng ký:",
+                    preview,
+                    warning,
+                    "Học viên lớp Live",
+                    out options))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                _isModalOpen = false;
+            }
+
             var payload = new ApiClient.GrantMolyVipPayload(
                 Targets: targets.Select(t => new ApiClient.GrantMolyVipTargetPayload(
                     t.Email,
@@ -393,30 +423,38 @@ public partial class CscaMolyVipView : UserControl
                 AllowPending: options.AllowPending,
                 SendEmail: options.SendEmail,
                 Reason: options.Reason,
-                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"));
+                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"),
+                ClassTypeFilter: GetComboTag(ClassTypeFilterCombo, "LIVE"),
+                IncludeTrial: ExcludeTrialCheckBox.IsChecked != true,
+                IncludeEndedClasses: true);
 
             var res = await _apiClient.GrantMolyVipAsync(payload);
             await LoadWorkspaceAsync();
             if (res is not null)
             {
-                MessageBox.Show(
-                    owner,
-                    $"Hoàn tất duyệt cấp VIP:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (chờ HV vào web + đã gửi mail): {res.PendingCount}\n• Bỏ qua (đã đủ môn): {res.SkippedCount}\n• Lỗi: {res.FailedCount}",
-                    "Kết quả duyệt cấp VIP Moly",
-                    MessageBoxButton.OK,
-                    res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                ShowGrantSummaryDialog(owner, "Kết quả duyệt cấp VIP Moly", res, options.SendEmail);
             }
         }
         catch (Exception ex)
         {
             MessageBox.Show(owner, ex.Message, "Lỗi duyệt cấp VIP", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            _isBusyAction = false;
+        }
     }
 
     private async void ApproveEntireClass_Click(object sender, RoutedEventArgs e)
     {
-        if (_apiClient is null || sender is not Button btn || btn.Tag is not ClassRowVm cls) return;
+        if (_apiClient is null || _isBusyAction || sender is not Button btn || btn.Tag is not ClassRowVm cls) return;
         var owner = Window.GetWindow(this);
+
+        if (!_isConnected)
+        {
+            MessageBox.Show(owner, "Chưa kết nối được CSCA-MOLI.STUDIO. Hãy bấm 'Đồng bộ Moly & Làm mới' trước.", "Mất kết nối Moly Studio", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
 
         if (string.IsNullOrWhiteSpace(cls.SelectedSubjectCode))
         {
@@ -424,59 +462,60 @@ public partial class CscaMolyVipView : UserControl
             return;
         }
 
-        string? warning = cls.LifecycleStatus switch
-        {
-            "Ended" => $"⚠ CẢNH BÁO: Lớp {cls.Code} ({cls.Name}) ĐÃ KẾT THÚC ({cls.EndDateDisplay}). Chỉ tiếp tục nếu bạn thực sự muốn cấp VIP cho lớp đã kết thúc.",
-            "EndingSoon" => $"ℹ GỢI Ý: Lớp {cls.Code} sắp kết thúc vào {cls.EndDateDisplay} (còn {cls.Source.DaysRemaining} ngày).",
-            _ => null
-        };
-
-        var classStudents = await _apiClient.GetMolyVipLiveStudentsAsync(
-            classId: cls.ClassId,
-            classType: "ALL",
-            paymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"),
-            includeTrial: true,
-            includeEndedClasses: true);
-
-        var eligible = (classStudents?.Students ?? [])
-            .Where(s => s.MissingSubjects.Count > 0)
-            .ToList();
-
-        if (eligible.Count == 0)
-        {
-            MessageBox.Show(owner, $"Tất cả học viên đủ điều kiện trong lớp {cls.Code} đã có đủ VIP (hoặc chưa có email).", "Không có học viên cần cấp", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var preview = eligible.Select(s => (
-            s.StudentName,
-            s.Email,
-            ApiClient.FormatMolySubjectList(s.MissingSubjects),
-            s.MolyExists ? "Cấp trực tiếp" : "Tạo Pending + Gửi mail mời")).ToList();
-
-        _isModalOpen = true;
-        MolyVipGrantDialogResult options;
+        _isBusyAction = true;
         try
         {
-            if (!MolyVipGrantDialog.TryShow(
-                owner,
-                $"Duyệt cấp VIP cho cả lớp {cls.Code}",
-                $"Lớp {cls.Name} ({cls.Source.SubjectDisplay}) — {eligible.Count} học viên đang chờ duyệt:",
-                preview,
-                warning,
-                $"Học viên lớp {cls.Code} ({cls.Name})",
-                out options))
+            string? warning = cls.LifecycleStatus switch
             {
+                "Ended" => $"⚠ CẢNH BÁO: Lớp {cls.Code} ({cls.Name}) ĐÃ KẾT THÚC ({cls.EndDateDisplay}). Chỉ tiếp tục nếu bạn thực sự muốn cấp VIP cho lớp đã kết thúc.",
+                "EndingSoon" => $"ℹ GỢI Ý: Lớp {cls.Code} sắp kết thúc vào {cls.EndDateDisplay} (còn {cls.Source.DaysRemaining} ngày).",
+                _ => null
+            };
+
+            var classStudents = await _apiClient.GetMolyVipLiveStudentsAsync(
+                classId: cls.ClassId,
+                classType: "ALL",
+                paymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"),
+                includeTrial: true,
+                includeEndedClasses: true);
+
+            var eligible = (classStudents?.Students ?? [])
+                .Where(s => s.MissingSubjects.Count > 0)
+                .ToList();
+
+            if (eligible.Count == 0)
+            {
+                MessageBox.Show(owner, $"Tất cả học viên đủ điều kiện trong lớp {cls.Code} đã có đủ VIP (hoặc chưa có email).", "Không có học viên cần cấp", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
-        }
-        finally
-        {
-            _isModalOpen = false;
-        }
 
-        try
-        {
+            var preview = eligible.Select(s => (
+                s.StudentName,
+                s.Email,
+                ApiClient.FormatMolySubjectList(s.MissingSubjects),
+                s.MolyExists ? "Cấp trực tiếp" : "Tạo Pending (nếu bật)")).ToList();
+
+            _isModalOpen = true;
+            MolyVipGrantDialogResult options;
+            try
+            {
+                if (!MolyVipGrantDialog.TryShow(
+                    owner,
+                    $"Duyệt cấp VIP cho cả lớp {cls.Code}",
+                    $"Lớp {cls.Name} ({cls.Source.SubjectDisplay}) — {eligible.Count} học viên đang chờ duyệt:",
+                    preview,
+                    warning,
+                    $"Học viên lớp {cls.Code} ({cls.Name})",
+                    out options))
+                {
+                    return;
+                }
+            }
+            finally
+            {
+                _isModalOpen = false;
+            }
+
             var payload = new ApiClient.GrantMolyVipPayload(
                 Targets: [],
                 ApproveClassId: cls.ClassId,
@@ -487,24 +526,41 @@ public partial class CscaMolyVipView : UserControl
                 AllowPending: options.AllowPending,
                 SendEmail: options.SendEmail,
                 Reason: options.Reason,
-                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"));
+                PaymentFilter: GetComboTag(PaymentFilterCombo, "PaidOrPartial"),
+                ClassTypeFilter: "ALL",
+                IncludeTrial: true,
+                IncludeEndedClasses: true);
 
             var res = await _apiClient.GrantMolyVipAsync(payload);
             await LoadWorkspaceAsync();
             if (res is not null)
             {
-                MessageBox.Show(
-                    owner,
-                    $"Hoàn tất duyệt lớp {cls.Code}:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (đã gửi mail mời): {res.PendingCount}\n• Bỏ qua: {res.SkippedCount}\n• Lỗi: {res.FailedCount}",
-                    "Kết quả duyệt lớp",
-                    MessageBoxButton.OK,
-                    res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+                ShowGrantSummaryDialog(owner, $"Kết quả duyệt lớp {cls.Code}", res, options.SendEmail);
             }
         }
         catch (Exception ex)
         {
             MessageBox.Show(owner, ex.Message, "Lỗi duyệt lớp", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+        finally
+        {
+            _isBusyAction = false;
+        }
+    }
+
+    private static void ShowGrantSummaryDialog(
+        Window? owner, string title, ApiClient.GrantMolyVipResponseItem res, bool sendEmail)
+    {
+        var mailNote = sendEmail ? " · có gửi email" : " · không gửi email";
+        var msg = $"Hoàn tất duyệt cấp VIP:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (chờ HV vào web{mailNote}): {res.PendingCount}\n• Bỏ qua (đã đủ môn): {res.SkippedCount}\n• Lỗi: {res.FailedCount}";
+        var failures = res.Results.Where(r => !r.Success).Take(6).ToList();
+        if (failures.Count > 0)
+        {
+            msg += "\n\nChi tiết lỗi:\n" + string.Join("\n", failures.Select(f => $"• {f.Email}: {f.Message}"));
+            if (res.FailedCount > failures.Count)
+                msg += $"\n... và {res.FailedCount - failures.Count} học viên khác (xem tab Lịch sử).";
+        }
+        MessageBox.Show(owner, msg, title, MessageBoxButton.OK, res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
     }
 
     private void FilterByClassRow_Click(object sender, RoutedEventArgs e)
@@ -526,39 +582,75 @@ public partial class CscaMolyVipView : UserControl
 
     private async void RevokeSelected_Click(object sender, RoutedEventArgs e)
     {
-        if (_apiClient is null) return;
-        var row = StudentsDataGrid.SelectedItem as StudentRowVm ?? _students.FirstOrDefault(s => s.IsSelected);
-        if (row is null)
+        if (_apiClient is null || _isBusyAction) return;
+        var owner = Window.GetWindow(this);
+        var checkedRows = _students.Where(s => s.IsSelected).ToList();
+        var targets = checkedRows.Count > 0
+            ? checkedRows
+            : (StudentsDataGrid.SelectedItem is StudentRowVm selectedRow ? [selectedRow] : new List<StudentRowVm>());
+
+        if (targets.Count == 0)
         {
-            MessageBox.Show(Window.GetWindow(this), "Hãy chọn học viên cần thu hồi VIP.", "Chưa chọn học viên", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(owner, "Hãy chọn hoặc tích ít nhất 1 học viên cần thu hồi VIP.", "Chưa chọn học viên", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        _isModalOpen = true;
-        MessageBoxResult confirm;
+
+        _isBusyAction = true;
         try
         {
-            confirm = MessageBox.Show(
-                Window.GetWindow(this),
-                $"Chắc chắn thu hồi toàn bộ VIP & hủy Pending VIP trên Moly Studio của {row.StudentName} ({row.Email})?",
-                "Xác nhận thu hồi VIP",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+            _isModalOpen = true;
+            MessageBoxResult confirm;
+            try
+            {
+                var summaryList = string.Join("\n", targets.Take(5).Select(t => $"• {t.StudentName} ({t.Email})"));
+                if (targets.Count > 5) summaryList += $"\n... và {targets.Count - 5} học viên khác";
+                confirm = MessageBox.Show(
+                    owner,
+                    $"Chắc chắn thu hồi VIP lớp Live & hủy Pending VIP trên Moly Studio của {targets.Count} học viên sau?\n(Các gói VIP học viên tự mua riêng trên web vẫn được giữ nguyên.)\n\n{summaryList}",
+                    "Xác nhận thu hồi VIP lớp Live",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+            }
+            finally
+            {
+                _isModalOpen = false;
+            }
+            if (confirm != MessageBoxResult.Yes) return;
+
+            var okCount = 0;
+            var errs = new List<string>();
+            foreach (var row in targets)
+            {
+                try
+                {
+                    var res = await _apiClient.RevokeMolyVipAsync(row.Email, cancelPending: true, revokeAllSources: false);
+                    if (res?.Success == true) okCount++;
+                    else errs.Add($"{row.Email}: {res?.Message ?? "Thất bại"}");
+                }
+                catch (Exception ex)
+                {
+                    errs.Add($"{row.Email}: {ex.Message}");
+                }
+            }
+
+            await LoadWorkspaceAsync();
+            if (errs.Count == 0)
+            {
+                _statusCallback?.Invoke($"Đã thu hồi VIP lớp Live cho {okCount} học viên.", false);
+            }
+            else
+            {
+                MessageBox.Show(
+                    owner,
+                    $"Thu hồi thành công: {okCount}/{targets.Count}\nLỗi:\n" + string.Join("\n", errs.Take(6)),
+                    "Kết quả thu hồi VIP",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
         finally
         {
-            _isModalOpen = false;
-        }
-        if (confirm != MessageBoxResult.Yes) return;
-
-        try
-        {
-            var res = await _apiClient.RevokeMolyVipAsync(row.Email, cancelPending: true);
-            await LoadWorkspaceAsync();
-            _statusCallback?.Invoke(res?.Message ?? "Đã thu hồi VIP.", false);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(Window.GetWindow(this), ex.Message, "Lỗi thu hồi VIP", MessageBoxButton.OK, MessageBoxImage.Error);
+            _isBusyAction = false;
         }
     }
 
@@ -608,15 +700,32 @@ public partial class CscaMolyVipView : UserControl
         public string Email => Source.Email;
         public string ClassesSummary => string.Join(", ", Source.Enrollments.Select(e => $"{e.ClassCode} ({e.ClassName})"));
         public string RequiredSubjectsDisplay => ApiClient.FormatMolySubjectList(Source.RequiredSubjects);
-        public string CurrentVipDisplay => Source.MolyIsActiveVip
-            ? $"{(Source.MolyTier == "premium" ? "Pre" : "VIP")}: {ApiClient.FormatMolySubjectList(Source.MolyCurrentSubjects)}"
-            : Source.MolyPendingSubjects.Count > 0
-                ? $"Pending: {ApiClient.FormatMolySubjectList(Source.MolyPendingSubjects)}"
-                : "Chưa có";
+        public string CurrentVipDisplay
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (Source.MolyIsActiveVip)
+                {
+                    var label = string.Equals(Source.MolyTier, "premium", StringComparison.OrdinalIgnoreCase) ? "Pre" : "VIP";
+                    var subjects = Source.MolyCurrentSubjects.Count > 0
+                        ? ApiClient.FormatMolySubjectList(Source.MolyCurrentSubjects)
+                        : (label == "Pre" ? "Tất cả môn" : "—");
+                    parts.Add($"{label}: {subjects}");
+                }
+                if (Source.MolyPendingSubjects.Count > 0)
+                {
+                    parts.Add($"Pending: {ApiClient.FormatMolySubjectList(Source.MolyPendingSubjects)}");
+                }
+                return parts.Count > 0 ? string.Join(" + ", parts) : "Chưa có";
+            }
+        }
         public string MissingSubjectsDisplay => Source.MissingSubjects.Count > 0
             ? ApiClient.FormatMolySubjectList(Source.MissingSubjects)
             : "Đủ môn";
-        public string ExpiresDisplay => Source.MolyExpiresAt.HasValue ? Source.MolyExpiresAt.Value.ToString("dd/MM/yyyy") : "—";
+        public string ExpiresDisplay => Source.MolyExpiresAt.HasValue
+            ? DateTime.SpecifyKind(Source.MolyExpiresAt.Value, DateTimeKind.Utc).ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+            : "—";
         public string StatusWithLifecycleHint => Source.HasEndedClassOnly
             ? $"{Source.SyncStatusLabel} · [Lớp đã KT]"
             : Source.HasEndingSoonClass

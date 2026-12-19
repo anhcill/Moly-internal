@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -11,8 +13,11 @@ using InternalManagement.Domain.Enums;
 
 namespace InternalManagement.Infrastructure.Services;
 
-public sealed class MolyVipSyncService : IMolyVipSyncService
+public sealed partial class MolyVipSyncService : IMolyVipSyncService
 {
+    private const int MaxGrantTargetsPerRequest = 500;
+    private static readonly SemaphoreSlim SubjectSyncGate = new(1, 1);
+
     private readonly ICscaDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IMolyStudioVipClient _molyClient;
@@ -66,17 +71,15 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         var catalog = await catalogTask;
 
         var subjects = catalog.Subjects.Count > 0 ? catalog.Subjects : BuildFallbackSubjects();
-        if (catalog.Connected && catalog.Subjects.Count > 0)
-        {
-            await SyncSubjectsToLocalDbAsync(companyId, businessUnitId, catalog.Subjects, ct);
-        }
         var now = DateTime.UtcNow;
 
-        // Filter classes by ClassType & Trial & Lifecycle
-        var matchingClasses = classes.Where(c =>
+        // Scope classes for Tab 2 overview (before ClassId/Batch filter so Tab 2 counts remain accurate)
+        var scopedClassesForOverview = classes.Where(c =>
+            MatchesClassType(c, query.ClassTypeFilter)
+            && (query.IncludeTrial || !MolySubjectClassifier.IsTrialEffective(c))).ToList();
+
+        var matchingClasses = scopedClassesForOverview.Where(c =>
         {
-            if (!MatchesClassType(c, query.ClassTypeFilter)) return false;
-            if (!query.IncludeTrial && MolySubjectClassifier.IsTrialEffective(c)) return false;
             var (lifecycle, _) = MolySubjectClassifier.EvaluateClassLifecycle(c.Status, c.EndDate, now);
             if (!query.IncludeEndedClasses && lifecycle == "Ended") return false;
             if (!string.Equals(query.ClassLifecycleFilter, "ALL", StringComparison.OrdinalIgnoreCase)
@@ -120,22 +123,35 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
             }
         }
 
-        // Lookup real-time VIP status on CSCA-MOLI.STUDIO
+        // Collect extra emails from overview classes (when ClassId filter is set) so lookup covers Tab 2 accurately too
+        var allLookupEmails = new HashSet<string>(emailGroups.Keys, StringComparer.OrdinalIgnoreCase);
+        foreach (var cls in scopedClassesForOverview)
+        {
+            foreach (var s in cls.Students)
+            {
+                if (!MatchesPaymentFilter(s.PaymentStatus, query.PaymentFilter)) continue;
+                var norm = NormalizeEmail(s.Email);
+                if (norm is not null) allLookupEmails.Add(norm);
+            }
+        }
+
         var lookupMap = new Dictionary<string, MolyStudioLookupUser>(StringComparer.OrdinalIgnoreCase);
         var connected = catalog.Connected;
         var connectionMessage = catalog.Message;
 
-        if (connected && emailGroups.Count > 0)
+        if (connected && allLookupEmails.Count > 0)
         {
             try
             {
-                var lookupResults = await _molyClient.LookupEmailsAsync(emailGroups.Keys.ToList(), ct);
+                var lookupResults = await _molyClient.LookupEmailsAsync(allLookupEmails.ToList(), ct);
                 foreach (var item in lookupResults)
                 {
-                    lookupMap[item.EmailNormalized] = item;
+                    var key = NormalizeEmail(item.EmailNormalized) ?? NormalizeEmail(item.Email);
+                    if (key is not null)
+                        lookupMap[key] = item;
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
             {
                 _logger.LogWarning(ex, "Lookup VIP status on CSCA-MOLI.STUDIO failed");
                 connected = false;
@@ -147,21 +163,17 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         foreach (var (emailNorm, rows) in emailGroups)
         {
             lookupMap.TryGetValue(emailNorm, out var moly);
-            var dto = BuildLiveStudentDto(emailNorm, rows, moly, now);
+            var dto = BuildLiveStudentDto(emailNorm, rows, moly, connected, now);
             allStudents.Add(dto);
         }
 
-        // Class overviews enriched with pending-approval & covered counts
-        var studentByEmail = allStudents.ToDictionary(s => s.Email.ToLowerInvariant(), s => s);
-        var classOverviews = classes
-            .Where(c => MatchesClassType(c, query.ClassTypeFilter) && (query.IncludeTrial || !MolySubjectClassifier.IsTrialEffective(c)))
-            .Select(c => BuildClassOverview(c, now, studentByEmail))
+        var classOverviews = scopedClassesForOverview
+            .Select(c => BuildClassOverview(c, now, connected ? lookupMap : null, query.PaymentFilter))
             .OrderBy(c => c.LifecycleStatus switch { "EndingSoon" => 0, "Active" => 1, "NoEndDate" => 2, _ => 3 })
             .ThenByDescending(c => c.EligiblePendingApprovalCount)
             .ThenBy(c => c.Code)
             .ToList();
 
-        // Compute KPI summary BEFORE search / sync-status / subject sub-filtering
         var summary = new MolyVipWorkspaceSummaryDto
         {
             TotalStudents = allStudents.Count,
@@ -176,12 +188,14 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
             StudentsMissingEmailCount = missingEmailCount
         };
 
-        // Apply final filters (Search, SubjectCode, SyncStatus)
         IEnumerable<MolyVipLiveStudentDto> filtered = allStudents;
         if (!string.IsNullOrWhiteSpace(query.SubjectCode) && !string.Equals(query.SubjectCode, "ALL", StringComparison.OrdinalIgnoreCase))
         {
             var targetSubject = query.SubjectCode.Trim().ToUpperInvariant();
-            filtered = filtered.Where(s => s.RequiredSubjects.Contains(targetSubject, StringComparer.OrdinalIgnoreCase));
+            filtered = filtered.Where(s =>
+                s.RequiredSubjects.Contains(targetSubject, StringComparer.OrdinalIgnoreCase)
+                || s.RequiredSubjects.Contains("*", StringComparer.OrdinalIgnoreCase)
+                || s.RequiredSubjects.Contains("ALL", StringComparer.OrdinalIgnoreCase));
         }
 
         if (!string.IsNullOrWhiteSpace(query.SyncStatus) && !string.Equals(query.SyncStatus, "ALL", StringComparison.OrdinalIgnoreCase))
@@ -215,7 +229,8 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
                 "Expired" => 3,
                 "UnmappedSubject" => 4,
                 "PendingCreated" => 5,
-                _ => 6
+                "Disconnected" => 6,
+                _ => 7
             })
             .ThenBy(s => s.StudentName, StringComparer.OrdinalIgnoreCase)
             .ToList();
@@ -305,27 +320,34 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         var actorName = _currentUser.Username ?? "InternalAdmin";
         var tier = string.Equals(request.Tier, "premium", StringComparison.OrdinalIgnoreCase) ? "premium" : "vip";
         var durationDays = Math.Clamp(request.DurationDays <= 0 ? 90 : request.DurationDays, 1, 3650);
+        var rawTargets = request.Targets ?? [];
 
-        // Load workspace so we always have authoritative class subjects + live Moly status
+        if (!request.ApproveClassId.HasValue && rawTargets.Count > MaxGrantTargetsPerRequest)
+            return Result<GrantMolyVipResponseDto>.Failure($"Mỗi lần duyệt tối đa {MaxGrantTargetsPerRequest} học viên.");
+
+        // Respect the exact active scope filters (never silently over-grant hidden Trial/Recording/Ended classes).
+        // When approving a specific class explicitly, load that class regardless of ClassType/Trial filter.
         var workspace = await GetLiveStudentsWorkspaceAsync(new MolyVipLiveStudentsQuery(
             ClassId: request.ApproveClassId,
-            ClassTypeFilter: request.ApproveClassId.HasValue ? "ALL" : "ALL",
+            ClassTypeFilter: request.ApproveClassId.HasValue ? "ALL" : (string.IsNullOrWhiteSpace(request.ClassTypeFilter) ? "LIVE" : request.ClassTypeFilter),
             PaymentFilter: request.PaymentFilter,
-            IncludeTrial: true,
-            IncludeEndedClasses: true), ct);
+            IncludeTrial: request.ApproveClassId.HasValue || request.IncludeTrial,
+            IncludeEndedClasses: request.ApproveClassId.HasValue || request.IncludeEndedClasses), ct);
 
         if (!workspace.Connected)
             return Result<GrantMolyVipResponseDto>.Failure(workspace.ConnectionMessage ?? "Không thể kết nối CSCA-MOLI.STUDIO.");
 
         var studentMap = workspace.Students.ToDictionary(s => s.Email.ToLowerInvariant(), s => s);
-        var resolvedTargets = new List<(MolyVipLiveStudentDto? Student, GrantMolyVipTargetRequest Target)>();
+        var resolvedTargets = new List<(MolyVipLiveStudentDto Student, GrantMolyVipTargetRequest Target)>();
+        var skippedResults = new List<GrantMolyVipItemResultDto>();
 
         if (request.ApproveClassId.HasValue)
         {
-            // Duyệt cả 1 lớp học (chỉ các học viên chưa đủ VIP cho môn lớp đó hoặc theo SubjectMode)
             foreach (var student in workspace.Students)
             {
-                if (request.SubjectMode == "MissingOnly" && student.MissingSubjects.Count == 0)
+                var needsPremiumUpgrade = tier == "premium"
+                    && (!student.MolyIsActiveVip || !string.Equals(student.MolyTier, "premium", StringComparison.OrdinalIgnoreCase));
+                if (request.SubjectMode == "MissingOnly" && student.MissingSubjects.Count == 0 && !needsPremiumUpgrade)
                     continue;
                 resolvedTargets.Add((student, new GrantMolyVipTargetRequest(
                     student.Email,
@@ -337,28 +359,40 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         }
         else
         {
-            foreach (var target in request.Targets)
+            var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in rawTargets)
             {
                 var norm = NormalizeEmail(target.Email);
-                if (norm is null) continue;
-                studentMap.TryGetValue(norm, out var found);
+                if (norm is null || !seenEmails.Add(norm)) continue;
+                if (!studentMap.TryGetValue(norm, out var found))
+                {
+                    skippedResults.Add(new GrantMolyVipItemResultDto(
+                        norm,
+                        target.StudentName ?? norm,
+                        false,
+                        "rejected",
+                        "Email không thuộc học viên đủ điều kiện trong phạm vi lớp học của doanh nghiệp.",
+                        [],
+                        null));
+                    continue;
+                }
                 resolvedTargets.Add((found, target));
             }
         }
 
-        if (resolvedTargets.Count == 0)
+        if (resolvedTargets.Count == 0 && skippedResults.Count == 0)
             return Result<GrantMolyVipResponseDto>.Failure("Không có học viên nào cần cấp VIP theo lựa chọn hiện tại.");
 
+        var utcNow = DateTime.UtcNow;
         var batchItems = new List<MolyStudioGrantRequestItem>();
-        var itemContext = new List<(string Email, string Name, IReadOnlyList<string> Subjects, string ClassCodes, string Reason, DateTime? FixedExp)>();
-        var skippedResults = new List<GrantMolyVipItemResultDto>();
+        var itemContext = new Dictionary<string, GrantItemContext>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var (student, target) in resolvedTargets)
         {
-            var email = student?.Email ?? target.Email.Trim();
-            var name = student?.StudentName ?? target.StudentName ?? email;
+            var email = student.Email.Trim().ToLowerInvariant();
+            var name = student.StudentName;
             var classCodes = target.SourceClassCodes
-                ?? (student is not null ? string.Join(", ", student.Enrollments.Select(e => e.ClassCode).Distinct()) : string.Empty);
+                ?? string.Join(", ", student.Enrollments.Select(e => e.ClassCode).Distinct());
 
             IReadOnlyList<string> subjectsToGrant;
             if (tier == "premium")
@@ -367,52 +401,42 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
             }
             else if (request.SubjectMode == "CustomOverride" && target.OverrideSubjects is { Count: > 0 })
             {
-                subjectsToGrant = target.OverrideSubjects
-                    .Select(MolySubjectClassifier.NormalizeSubjectCode)
-                    .Where(s => s is not null)
-                    .Select(s => s == "ALL" ? "*" : s!)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                subjectsToGrant = NormalizeOutboundSubjects(target.OverrideSubjects);
             }
-            else if (request.SubjectMode == "AllEnrolledSubjects" && student is not null && student.RequiredSubjects.Count > 0)
+            else if (request.SubjectMode == "AllEnrolledSubjects" && student.RequiredSubjects.Count > 0)
             {
-                subjectsToGrant = student.RequiredSubjects.Select(s => s == "ALL" ? "*" : s).ToList();
+                subjectsToGrant = NormalizeOutboundSubjects(student.RequiredSubjects);
             }
-            else if (student is not null && student.MissingSubjects.Count > 0)
+            else if (student.MissingSubjects.Count > 0)
             {
-                subjectsToGrant = student.MissingSubjects.Select(s => s == "ALL" ? "*" : s).ToList();
-            }
-            else if (target.OverrideSubjects is { Count: > 0 })
-            {
-                subjectsToGrant = target.OverrideSubjects.ToList();
+                subjectsToGrant = NormalizeOutboundSubjects(student.MissingSubjects);
             }
             else
             {
                 skippedResults.Add(new GrantMolyVipItemResultDto(
-                    email, name, true, "skipped", "Học viên đã đủ toàn bộ môn đang học hoặc lớp chưa gán môn.", [], student?.MolyExpiresAt));
+                    email, name, true, "skipped", "Học viên đã đủ toàn bộ môn đang học hoặc lớp chưa gán môn.", [], student.MolyExpiresAt));
                 continue;
             }
 
             if (subjectsToGrant.Count == 0)
             {
                 skippedResults.Add(new GrantMolyVipItemResultDto(
-                    email, name, false, "skipped", "Chưa xác định được môn học cần cấp (hãy gán môn cho lớp trước).", [], null));
+                    email, name, false, "failed", "Chưa xác định được môn học hợp lệ cần cấp (hãy gán môn cho lớp trước).", [], null));
                 continue;
             }
 
-            var fixedExp = target.FixedExpiresAt
-                ?? (request.UseClassEndDate ? student?.SuggestedEndDate : request.FixedExpiresAt);
-            if (fixedExp.HasValue && fixedExp.Value <= DateTime.UtcNow)
+            var rawFixedExp = target.FixedExpiresAt
+                ?? (request.UseClassEndDate ? student.SuggestedEndDate : request.FixedExpiresAt);
+            var fixedExp = NormalizeFixedExpiryUtc(rawFixedExp, request.UseClassEndDate);
+            if (fixedExp.HasValue && fixedExp.Value <= utcNow)
                 fixedExp = null;
 
-            var classNames = student is not null
-                ? string.Join(", ", student.Enrollments.Select(e => e.ClassName).Distinct())
-                : classCodes;
+            var classNames = string.Join(", ", student.Enrollments.Select(e => e.ClassName).Distinct());
             var reason = string.IsNullOrWhiteSpace(request.Reason)
                 ? $"Duyệt tay lớp Live ({classNames})"
                 : $"{request.Reason.Trim()}{(string.IsNullOrWhiteSpace(classCodes) ? "" : $" [{classCodes}]")}";
 
-            var extRef = $"im:{DateTime.UtcNow:yyyyMMddHHmmss}:{email.ToLowerInvariant()}:{string.Join("-", subjectsToGrant)}";
+            var extRef = BuildDeterministicExternalRef(utcNow, email, tier, subjectsToGrant, classCodes);
 
             batchItems.Add(new MolyStudioGrantRequestItem(
                 email,
@@ -424,65 +448,115 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
                 reason,
                 request.AllowPending,
                 request.SendEmail,
-                extRef.Length <= 120 ? extRef : extRef[..120]));
+                extRef));
 
-            itemContext.Add((email, name, subjectsToGrant, classCodes, reason, fixedExp));
+            itemContext[email] = new GrantItemContext(email, name, subjectsToGrant, classCodes, reason, fixedExp);
         }
 
         var finalResults = new List<GrantMolyVipItemResultDto>(skippedResults);
 
-        if (batchItems.Count > 0)
+        // Execute in chunks of 100 and persist audit logs after EACH chunk so partial failures never lose earlier logs
+        foreach (var chunk in batchItems.Chunk(100))
         {
-            var batchRes = await _molyClient.GrantBatchAsync(actorName, batchItems, ct);
-            var ctxByEmail = itemContext.ToDictionary(c => c.Email.ToLowerInvariant(), c => c);
+            MolyStudioBatchGrantResult batchRes;
+            try
+            {
+                batchRes = await _molyClient.GrantBatchAsync(actorName, chunk, ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+            {
+                _logger.LogError(ex, "Moly Studio VIP grant batch failed for {Count} students", chunk.Length);
+                foreach (var failedItem in chunk)
+                {
+                    itemContext.TryGetValue(failedItem.Email, out var ctx);
+                    var errMsg = Truncate($"Lỗi kết nối CSCA-MOLI.STUDIO: {ex.Message}", 1000);
+                    _db.MolyVipGrantLogs.Add(new MolyVipGrantLog
+                    {
+                        CompanyId = companyId,
+                        BusinessUnitId = businessUnitId,
+                        StudentEmail = Truncate(failedItem.Email, 255)!,
+                        StudentName = Truncate(ctx?.Name ?? failedItem.Email, 200)!,
+                        GrantedSubjectsJson = JsonSerializer.Serialize(ctx?.Subjects ?? failedItem.AllowedSubjects),
+                        Tier = tier,
+                        DurationDays = durationDays,
+                        FixedExpiresAt = EnsureUtc(ctx?.FixedExp),
+                        Mode = "Failed",
+                        SourceClassCodes = Truncate(ctx?.ClassCodes, 500),
+                        Reason = Truncate(ctx?.Reason, 1000),
+                        PerformedBy = Truncate(actorName, 200)!,
+                        ErrorMessage = errMsg,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    finalResults.Add(new GrantMolyVipItemResultDto(
+                        failedItem.Email,
+                        ctx?.Name ?? failedItem.Email,
+                        false,
+                        "failed",
+                        errMsg ?? "Lỗi kết nối CSCA-MOLI.STUDIO.",
+                        ctx?.Subjects ?? failedItem.AllowedSubjects,
+                        null));
+                }
+                await _db.SaveChangesAsync(ct);
+                continue;
+            }
 
             foreach (var r in batchRes.Results)
             {
-                ctxByEmail.TryGetValue(r.Email.ToLowerInvariant(), out var ctx);
+                var rEmail = NormalizeEmail(r.Email) ?? r.Email?.Trim() ?? string.Empty;
+                itemContext.TryGetValue(rEmail, out var ctx);
                 var mode = !r.Success ? "Failed"
                     : string.Equals(r.Status, "pending_created", StringComparison.OrdinalIgnoreCase) ? "PendingCreated"
                     : "GrantedImmediate";
+
+                var pendingIdsJson = r.PendingGrantIds is { Count: > 0 }
+                    ? Truncate(JsonSerializer.Serialize(r.PendingGrantIds), 500)
+                    : null;
 
                 _db.MolyVipGrantLogs.Add(new MolyVipGrantLog
                 {
                     CompanyId = companyId,
                     BusinessUnitId = businessUnitId,
-                    StudentEmail = r.Email,
-                    StudentName = ctx.Name ?? r.Email,
-                    GrantedSubjectsJson = JsonSerializer.Serialize(r.AllowedSubjects ?? ctx.Subjects ?? []),
+                    StudentEmail = Truncate(rEmail, 255)!,
+                    StudentName = Truncate(ctx?.Name ?? rEmail, 200)!,
+                    GrantedSubjectsJson = JsonSerializer.Serialize(r.AllowedSubjects ?? ctx?.Subjects ?? []),
                     Tier = tier,
                     DurationDays = durationDays,
-                    FixedExpiresAt = ctx.FixedExp,
+                    FixedExpiresAt = EnsureUtc(ctx?.FixedExp),
                     Mode = mode,
-                    SourceClassCodes = ctx.ClassCodes,
-                    Reason = ctx.Reason,
+                    SourceClassCodes = Truncate(ctx?.ClassCodes, 500),
+                    Reason = Truncate(ctx?.Reason, 1000),
                     MolyUserId = r.UserId,
-                    MolyPendingGrantIdsJson = r.PendingGrantIds is { Count: > 0 } ? JsonSerializer.Serialize(r.PendingGrantIds) : null,
-                    MolyExpiresAt = r.VipExpiresAt,
-                    PerformedBy = actorName,
-                    ErrorMessage = r.Success ? null : r.Message,
+                    MolyPendingGrantIdsJson = pendingIdsJson,
+                    MolyExpiresAt = EnsureUtc(r.VipExpiresAt),
+                    PerformedBy = Truncate(actorName, 200)!,
+                    ErrorMessage = r.Success ? null : Truncate(r.Message, 1000),
                     CreatedAt = DateTime.UtcNow
                 });
 
                 finalResults.Add(new GrantMolyVipItemResultDto(
-                    r.Email,
-                    ctx.Name ?? r.Email,
+                    rEmail,
+                    ctx?.Name ?? rEmail,
                     r.Success,
-                    r.Status,
+                    r.Status ?? (r.Success ? "granted" : "failed"),
                     r.Message ?? (r.Success ? "Thành công" : "Thất bại"),
-                    r.AllowedSubjects ?? ctx.Subjects ?? [],
-                    r.VipExpiresAt));
+                    r.AllowedSubjects ?? ctx?.Subjects ?? [],
+                    EnsureUtc(r.VipExpiresAt)));
             }
 
             await _db.SaveChangesAsync(ct);
         }
 
+        var grantedCount = finalResults.Count(x => x.Success && !string.Equals(x.Status, "pending_created", StringComparison.OrdinalIgnoreCase) && !string.Equals(x.Status, "skipped", StringComparison.OrdinalIgnoreCase));
+        var pendingCount = finalResults.Count(x => x.Success && string.Equals(x.Status, "pending_created", StringComparison.OrdinalIgnoreCase));
+        var skippedCount = finalResults.Count(x => x.Success && string.Equals(x.Status, "skipped", StringComparison.OrdinalIgnoreCase));
+        var failedCount = finalResults.Count(x => !x.Success);
+
         return Result<GrantMolyVipResponseDto>.Success(new GrantMolyVipResponseDto(
             finalResults.Count,
-            finalResults.Count(x => x.Success && x.Status == "granted"),
-            finalResults.Count(x => x.Success && x.Status == "pending_created"),
-            finalResults.Count(x => x.Status == "skipped"),
-            finalResults.Count(x => !x.Success),
+            grantedCount,
+            pendingCount,
+            skippedCount,
+            failedCount,
             finalResults));
     }
 
@@ -491,31 +565,89 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
     {
         if (!_molyClient.IsConfigured)
             return Result<RevokeMolyVipResponseDto>.Failure("Chưa cấu hình Integrations:CscaMoliStudio:IntegrationKey.");
-        if (string.IsNullOrWhiteSpace(request.Email))
-            return Result<RevokeMolyVipResponseDto>.Failure("Email không được trống.");
+        var normalizedEmail = NormalizeEmail(request.Email);
+        if (normalizedEmail is null)
+            return Result<RevokeMolyVipResponseDto>.Failure("Email không hợp lệ hoặc đang để trống.");
 
         var (companyId, businessUnitId) = await GetContextAsync(ct);
+
+        // Security: verify email belongs to a student or historical VIP grant of this company
+        var isCompanyStudent = await _db.CscaClassStudents
+            .AsNoTracking()
+            .AnyAsync(s => s.Class.CompanyId == companyId && s.Email != null && s.Email.Trim().ToLower() == normalizedEmail, ct)
+            || await _db.MolyVipGrantLogs
+            .AsNoTracking()
+            .AnyAsync(l => l.CompanyId == companyId && l.StudentEmail.ToLower() == normalizedEmail, ct);
+
+        if (!isCompanyStudent)
+            return Result<RevokeMolyVipResponseDto>.Failure("Email này không thuộc học viên hoặc lịch sử cấp VIP của doanh nghiệp.");
+
+        var studentName = await _db.CscaClassStudents
+            .AsNoTracking()
+            .Where(s => s.Class.CompanyId == companyId && s.Email != null && s.Email.Trim().ToLower() == normalizedEmail)
+            .OrderByDescending(s => s.JoinedAt)
+            .Select(s => s.StudentName)
+            .FirstOrDefaultAsync(ct) ?? normalizedEmail;
+
         var actorName = _currentUser.Username ?? "InternalAdmin";
-        var outcome = await _molyClient.RevokeAsync(request.Email.Trim(), request.CancelPending, actorName, ct);
+        var reasonText = string.IsNullOrWhiteSpace(request.Reason)
+            ? (request.RevokeAllSources ? "Thu hồi toàn bộ VIP từ InternalManagement" : "Thu hồi VIP lớp Live từ InternalManagement")
+            : request.Reason.Trim();
+
+        RevokeMolyVipResponseDto outcome;
+        try
+        {
+            outcome = await _molyClient.RevokeAsync(
+                normalizedEmail,
+                request.CancelPending,
+                actorName,
+                reasonText,
+                request.RevokeAllSources,
+                ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            _logger.LogError(ex, "Revoke VIP failed on CSCA-MOLI.STUDIO for {Email}", normalizedEmail);
+            _db.MolyVipGrantLogs.Add(new MolyVipGrantLog
+            {
+                CompanyId = companyId,
+                BusinessUnitId = businessUnitId,
+                StudentEmail = Truncate(normalizedEmail, 255)!,
+                StudentName = Truncate(studentName, 200)!,
+                GrantedSubjectsJson = "[]",
+                Tier = "basic",
+                DurationDays = 0,
+                Mode = "Failed",
+                Reason = Truncate(reasonText, 1000),
+                PerformedBy = Truncate(actorName, 200)!,
+                ErrorMessage = Truncate($"Lỗi thu hồi VIP trên CSCA-MOLI.STUDIO: {ex.Message}", 1000),
+                CreatedAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync(ct);
+            return Result<RevokeMolyVipResponseDto>.Failure($"Không thể thu hồi VIP trên CSCA-MOLI.STUDIO: {ex.Message}");
+        }
 
         _db.MolyVipGrantLogs.Add(new MolyVipGrantLog
         {
             CompanyId = companyId,
             BusinessUnitId = businessUnitId,
-            StudentEmail = request.Email.Trim(),
-            StudentName = request.Email.Trim(),
+            StudentEmail = Truncate(normalizedEmail, 255)!,
+            StudentName = Truncate(studentName, 200)!,
             GrantedSubjectsJson = "[]",
             Tier = "basic",
             DurationDays = 0,
-            Mode = "Revoked",
-            Reason = request.Reason ?? "Thu hồi VIP từ InternalManagement",
+            Mode = outcome.Success ? "Revoked" : "Failed",
+            Reason = Truncate(reasonText, 1000),
             MolyUserId = outcome.RevokedUserId,
-            PerformedBy = actorName,
+            PerformedBy = Truncate(actorName, 200)!,
+            ErrorMessage = outcome.Success ? null : Truncate(outcome.Message, 1000),
             CreatedAt = DateTime.UtcNow
         });
         await _db.SaveChangesAsync(ct);
 
-        return Result<RevokeMolyVipResponseDto>.Success(outcome);
+        return outcome.Success
+            ? Result<RevokeMolyVipResponseDto>.Success(outcome)
+            : Result<RevokeMolyVipResponseDto>.Failure(outcome.Message);
     }
 
     public async Task<IReadOnlyList<MolyVipGrantLogDto>> GetGrantHistoryAsync(
@@ -561,311 +693,11 @@ public sealed class MolyVipSyncService : IMolyVipSyncService
         }).ToList();
     }
 
-    private async Task<List<CscaClass>> LoadScopedClassesAsync(
-        Guid companyId, Guid? businessUnitId, CancellationToken ct)
-    {
-        // Match CscaService.GetClassesAsync: CSCA classes are scoped by CompanyId
-        // so HQ/SuperAdmin users whose JWT bu_id is HQ or EDTECH still see all CSCA Academy classes.
-        _ = businessUnitId;
-        return await _db.CscaClasses
-            .AsNoTracking()
-            .AsSplitQuery()
-            .Include(c => c.Course)
-            .Include(c => c.Students)
-            .Where(c => !c.IsDeleted && c.CompanyId == companyId)
-            .OrderBy(c => c.Code)
-            .ToListAsync(ct);
-    }
-
-    private async Task<int> SyncSubjectsToLocalDbAsync(
-        Guid companyId, Guid? businessUnitId, IReadOnlyList<MolySubjectDto> remoteSubjects, CancellationToken ct)
-    {
-        var existing = await _db.Subjects
-            .Where(s => s.CompanyId == companyId)
-            .ToListAsync(ct);
-
-        var count = 0;
-        foreach (var remote in remoteSubjects)
-        {
-            var code = remote.Code.Trim().ToUpperInvariant();
-            var match = existing.FirstOrDefault(e => string.Equals(e.Code, code, StringComparison.OrdinalIgnoreCase));
-            if (match is null)
-            {
-                _db.Subjects.Add(new Subject
-                {
-                    CompanyId = companyId,
-                    BusinessUnitId = businessUnitId,
-                    Code = code,
-                    Name = remote.Name
-                });
-                count++;
-            }
-            else if (!string.Equals(match.Name, remote.Name, StringComparison.Ordinal))
-            {
-                match.Name = remote.Name;
-                count++;
-            }
-        }
-
-        if (count > 0)
-            await _db.SaveChangesAsync(ct);
-        return count;
-    }
-
-    private static MolyVipClassOverviewDto BuildClassOverview(
-        CscaClass cls, DateTime utcNow, Dictionary<string, MolyVipLiveStudentDto>? studentMap)
-    {
-        var (lifecycle, daysRemaining) = MolySubjectClassifier.EvaluateClassLifecycle(cls.Status, cls.EndDate, utcNow);
-        var suggested = cls.MolySubjectCode ?? MolySubjectClassifier.InferSubjectCode(cls.Name, cls.Course?.Title, cls.Code);
-        var withEmail = cls.Students.Count(s => !string.IsNullOrWhiteSpace(s.Email));
-
-        var eligiblePending = 0;
-        var covered = 0;
-        if (studentMap is not null)
-        {
-            foreach (var s in cls.Students)
-            {
-                var norm = NormalizeEmail(s.Email);
-                if (norm is null || !studentMap.TryGetValue(norm, out var dto)) continue;
-                if (dto.SyncStatus == "Covered") covered++;
-                else if (dto.SyncStatus is "NeedsGrant" or "MissingSubjects" or "NeedsPending" or "Expired") eligiblePending++;
-            }
-        }
-
-        return new MolyVipClassOverviewDto
-        {
-            ClassId = cls.Id,
-            Code = cls.Code,
-            Name = cls.Name,
-            Batch = cls.Batch,
-            CourseTitle = cls.Course?.Title ?? string.Empty,
-            ClassType = cls.ClassType,
-            Status = cls.Status,
-            IsTrialEffective = MolySubjectClassifier.IsTrialEffective(cls),
-            StartDate = cls.StartDate,
-            EndDate = cls.EndDate,
-            LifecycleStatus = lifecycle,
-            DaysRemaining = daysRemaining,
-            MolySubjectCode = cls.MolySubjectCode,
-            SuggestedSubjectCode = suggested,
-            SubjectDisplay = !string.IsNullOrWhiteSpace(cls.MolySubjectCode)
-                ? MolySubjectClassifier.GetSubjectLabel(cls.MolySubjectCode)
-                : (suggested is not null ? $"Gợi ý: {MolySubjectClassifier.GetSubjectLabel(suggested)}" : "Chưa gán môn"),
-            TotalStudents = cls.Students.Count,
-            StudentsWithEmail = withEmail,
-            EligiblePendingApprovalCount = eligiblePending,
-            CoveredVipCount = covered
-        };
-    }
-
-    private static MolyVipLiveStudentDto BuildLiveStudentDto(
-        string emailNorm,
-        List<(CscaClass Class, CscaClassStudent Student)> rows,
-        MolyStudioLookupUser? moly,
-        DateTime utcNow)
-    {
-        var primary = rows.OrderByDescending(r => r.Student.JoinedAt).First().Student;
-        var enrollments = rows.Select(r =>
-        {
-            var (lifecycle, daysRem) = MolySubjectClassifier.EvaluateClassLifecycle(r.Class.Status, r.Class.EndDate, utcNow);
-            var suggested = r.Class.MolySubjectCode ?? MolySubjectClassifier.InferSubjectCode(r.Class.Name, r.Class.Course?.Title, r.Class.Code);
-            var payable = MolySubjectClassifier.IsTrialEffective(r.Class) ? 0m : Math.Max(0m, r.Class.TuitionFee - r.Student.DiscountAmount);
-            return new MolyVipStudentEnrollmentDto
-            {
-                ClassId = r.Class.Id,
-                StudentRecordId = r.Student.Id,
-                ClassCode = r.Class.Code,
-                ClassName = r.Class.Name,
-                Batch = r.Class.Batch,
-                ClassType = r.Class.ClassType,
-                ClassStatus = r.Class.Status,
-                IsTrialEffective = MolySubjectClassifier.IsTrialEffective(r.Class),
-                EndDate = r.Class.EndDate,
-                LifecycleStatus = lifecycle,
-                DaysRemaining = daysRem,
-                MolySubjectCode = r.Class.MolySubjectCode,
-                SuggestedSubjectCode = suggested,
-                PaymentStatus = r.Student.PaymentStatus,
-                PaidAmount = r.Student.PaidAmount,
-                PayableAmount = payable
-            };
-        }).ToList();
-
-        var effectiveSubjects = enrollments
-            .Select(e => e.MolySubjectCode ?? e.SuggestedSubjectCode)
-            .Where(s => !string.IsNullOrWhiteSpace(s))
-            .Select(s => s!.Trim().ToUpperInvariant())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        var requiredSubjects = effectiveSubjects.Contains("ALL") || effectiveSubjects.Contains("*")
-            ? new List<string> { "*" }
-            : effectiveSubjects;
-
-        var hasUnmapped = enrollments.Any(e => string.IsNullOrWhiteSpace(e.MolySubjectCode) && string.IsNullOrWhiteSpace(e.SuggestedSubjectCode));
-        var hasEndedOnly = enrollments.Count > 0 && enrollments.All(e => e.LifecycleStatus == "Ended");
-        var hasEndingSoon = enrollments.Any(e => e.LifecycleStatus == "EndingSoon");
-        var suggestedEndDate = enrollments.Where(e => e.EndDate.HasValue && e.EndDate.Value > utcNow)
-            .Select(e => e.EndDate!.Value)
-            .OrderByDescending(d => d)
-            .Cast<DateTime?>()
-            .FirstOrDefault();
-
-        var currentSubjects = moly?.IsActiveVip == true
-            ? (moly.AllowedSubjects ?? []).Select(s => s.Trim().ToUpperInvariant()).Distinct().ToList()
-            : new List<string>();
-        var pendingSubjects = (moly?.PendingGrants ?? [])
-            .SelectMany(p => p.AllowedSubjects ?? [])
-            .Select(s => s.Trim().ToUpperInvariant())
-            .Distinct()
-            .ToList();
-
-        var coveredByCurrent = currentSubjects.Contains("*") || currentSubjects.Contains("ALL") || moly?.SubscriptionTier == "premium";
-        var coveredByPending = pendingSubjects.Contains("*") || pendingSubjects.Contains("ALL");
-
-        var missingSubjects = (coveredByCurrent || coveredByPending)
-            ? new List<string>()
-            : requiredSubjects.Where(req =>
-                !currentSubjects.Contains(req, StringComparer.OrdinalIgnoreCase)
-                && !pendingSubjects.Contains(req, StringComparer.OrdinalIgnoreCase)).ToList();
-
-        string syncStatus;
-        string syncStatusLabel;
-        if (requiredSubjects.Count == 0 && hasUnmapped)
-        {
-            syncStatus = "UnmappedSubject";
-            syncStatusLabel = "Lớp chưa gán môn";
-        }
-        else if (missingSubjects.Count == 0)
-        {
-            if (moly?.IsActiveVip == true)
-            {
-                syncStatus = "Covered";
-                syncStatusLabel = "Đã đủ môn VIP";
-            }
-            else if ((moly?.PendingGrants?.Count ?? 0) > 0)
-            {
-                syncStatus = "PendingCreated";
-                syncStatusLabel = "Đã cấp Pending (Chờ HV vào web)";
-            }
-            else
-            {
-                syncStatus = "Covered";
-                syncStatusLabel = "Đã khớp";
-            }
-        }
-        else if (moly?.ExistsInMoly == true)
-        {
-            if (moly.IsActiveVip)
-            {
-                syncStatus = "MissingSubjects";
-                syncStatusLabel = $"Thiếu môn ({MolySubjectClassifier.FormatSubjectList(missingSubjects)})";
-            }
-            else if (moly.IsExpiredVip)
-            {
-                syncStatus = "Expired";
-                syncStatusLabel = "VIP đã hết hạn";
-            }
-            else
-            {
-                syncStatus = "NeedsGrant";
-                syncStatusLabel = "Chưa có VIP (Có TK Moly)";
-            }
-        }
-        else
-        {
-            syncStatus = "NeedsPending";
-            syncStatusLabel = "Chưa có TK Moly (Sẽ tạo Pending)";
-        }
-
-        return new MolyVipLiveStudentDto
-        {
-            Email = primary.Email?.Trim() ?? emailNorm,
-            StudentName = primary.StudentName,
-            PhoneNumber = primary.PhoneNumber,
-            StudentCode = primary.StudentCode,
-            Enrollments = enrollments,
-            RequiredSubjects = requiredSubjects,
-            MolyCurrentSubjects = currentSubjects,
-            MolyPendingSubjects = pendingSubjects,
-            MissingSubjects = missingSubjects,
-            MolyExists = moly?.ExistsInMoly ?? false,
-            MolyUserId = moly?.UserId,
-            MolyIsActiveVip = moly?.IsActiveVip ?? false,
-            MolyIsExpiredVip = moly?.IsExpiredVip ?? false,
-            MolyTier = moly?.SubscriptionTier ?? "basic",
-            MolyExpiresAt = moly?.VipExpiresAt,
-            PendingGrantCount = moly?.PendingGrants?.Count ?? 0,
-            SyncStatus = syncStatus,
-            SyncStatusLabel = syncStatusLabel,
-            HasUnmappedClass = hasUnmapped,
-            HasEndedClassOnly = hasEndedOnly,
-            HasEndingSoonClass = hasEndingSoon,
-            SuggestedEndDate = suggestedEndDate
-        };
-    }
-
-    private static bool MatchesClassType(CscaClass cls, string? filter)
-    {
-        if (string.IsNullOrWhiteSpace(filter) || string.Equals(filter, "ALL", StringComparison.OrdinalIgnoreCase))
-            return true;
-        return string.Equals(cls.ClassType, filter, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool MatchesPaymentFilter(PaymentStatus status, string? filter)
-    {
-        if (status is PaymentStatus.Cancelled or PaymentStatus.Refunded)
-            return false;
-        return filter switch
-        {
-            "PaidOnly" => status == PaymentStatus.Paid,
-            "All" => true,
-            _ => status is PaymentStatus.Paid or PaymentStatus.Partial
-        };
-    }
-
-    private static string? NormalizeEmail(string? email)
-    {
-        if (string.IsNullOrWhiteSpace(email)) return null;
-        var trimmed = email.Trim().ToLowerInvariant();
-        return trimmed.Contains('@') ? trimmed : null;
-    }
-
-    private static IReadOnlyList<string> DeserializeStringList(string? json)
-    {
-        if (string.IsNullOrWhiteSpace(json)) return [];
-        try
-        {
-            return JsonSerializer.Deserialize<List<string>>(json) ?? [];
-        }
-        catch
-        {
-            return [];
-        }
-    }
-
-    private static IReadOnlyList<MolySubjectDto> BuildFallbackSubjects() =>
-    [
-        new(1, "MATH", "Toán", "toan"),
-        new(2, "PHYSICS", "Vật lý", "vat-ly"),
-        new(3, "CHEMISTRY", "Hóa học", "hoa"),
-        new(4, "CHINESE_SOC", "Tiếng Trung Xã hội", "tiengtrung-xahoi"),
-        new(5, "CHINESE_SCI", "Tiếng Trung Tự nhiên", "tiengtrung-tunhien"),
-    ];
-
-    private async Task<(Guid CompanyId, Guid? BusinessUnitId)> GetContextAsync(CancellationToken ct)
-    {
-        var companyId = _currentUser.CompanyId;
-        if (!companyId.HasValue || companyId.Value == Guid.Empty)
-        {
-            companyId = await _db.Companies.AsNoTracking().Select(c => c.Id).FirstOrDefaultAsync(ct);
-        }
-        var resolvedCompanyId = companyId ?? Guid.Empty;
-        var cscaBusinessUnitId = await _db.BusinessUnits
-            .AsNoTracking()
-            .Where(bu => bu.CompanyId == resolvedCompanyId && bu.Code == "CSCA")
-            .Select(bu => (Guid?)bu.Id)
-            .FirstOrDefaultAsync(ct);
-        return (resolvedCompanyId, cscaBusinessUnitId ?? _currentUser.BusinessUnitId);
-    }
+    private sealed record GrantItemContext(
+        string Email,
+        string Name,
+        IReadOnlyList<string> Subjects,
+        string ClassCodes,
+        string Reason,
+        DateTime? FixedExp);
 }

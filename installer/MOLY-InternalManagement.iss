@@ -2,7 +2,7 @@
 ; Build with Inno Setup 6: ISCC.exe installer\MOLY-InternalManagement.iss
 
 #define MyAppName "MOLY Internal Management"
-#define MyAppVersion "3.0.3"
+#define MyAppVersion "3.0.4"
 #define MyAppPublisher "MOLY Studio"
 #define MyAppExeName "InternalManagement.Desktop.exe"
 

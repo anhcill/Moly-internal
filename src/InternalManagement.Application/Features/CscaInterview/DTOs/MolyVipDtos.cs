@@ -157,8 +157,12 @@ public sealed record GrantMolyVipRequest
     public bool AllowPending { get; init; } = true;
     public bool SendEmail { get; init; } = true;
     public string? Reason { get; init; }
-    /// <summary>Bộ lọc học phí khi duyệt theo lớp: PaidOrPartial | PaidOnly | All.</summary>
+    /// <summary>Bộ lọc học phí khi duyệt theo lớp: PaidOrPartial | PaidOnly | All | CancelledOrRefunded.</summary>
     public string PaymentFilter { get; init; } = "PaidOrPartial";
+    /// <summary>Phạm vi loại lớp áp dụng khi duyệt chọn học viên: LIVE | RECORDING | ALL.</summary>
+    public string ClassTypeFilter { get; init; } = "LIVE";
+    public bool IncludeTrial { get; init; } = false;
+    public bool IncludeEndedClasses { get; init; } = true;
 }
 
 public sealed record GrantMolyVipItemResultDto(
@@ -178,7 +182,11 @@ public sealed record GrantMolyVipResponseDto(
     int FailedCount,
     IReadOnlyList<GrantMolyVipItemResultDto> Results);
 
-public sealed record RevokeMolyVipRequest(string Email, bool CancelPending = true, string? Reason = null);
+public sealed record RevokeMolyVipRequest(
+    string Email,
+    bool CancelPending = true,
+    string? Reason = null,
+    bool RevokeAllSources = false);
 
 public sealed record RevokeMolyVipResponseDto(bool Success, string Message, int? RevokedUserId, int CancelledPendingCount);
 
