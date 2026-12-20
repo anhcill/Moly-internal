@@ -318,6 +318,11 @@ public partial class MainWindow
 
     private async Task DebounceSearchAsync(string key, string message, Func<Task> loader)
     {
+        if (!_isUiReady || _currentUser is null || AppShellContainer.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
         if (_searchDebouncers.TryGetValue(key, out var previous))
         {
             previous.Cancel();
@@ -329,6 +334,10 @@ public partial class MainWindow
         try
         {
             await Task.Delay(280, cts.Token);
+            if (_currentUser is null || AppShellContainer.Visibility != Visibility.Visible)
+            {
+                return;
+            }
             await RunWithBusyAsync(message, loader);
         }
         catch (TaskCanceledException)
@@ -391,11 +400,17 @@ public partial class MainWindow
         }
     }
 
-    private void GlobalToastClose_Click(object sender, RoutedEventArgs e)
+    private void DismissToast()
     {
         Interlocked.Increment(ref _toastSequence);
-        GlobalToastBanner.Visibility = Visibility.Collapsed;
+        if (GlobalToastBanner != null)
+        {
+            GlobalToastBanner.Visibility = Visibility.Collapsed;
+        }
     }
+
+    private void GlobalToastClose_Click(object sender, RoutedEventArgs e)
+        => DismissToast();
 
     private void SegmentSelector_Checked(object sender, RoutedEventArgs e)
     {

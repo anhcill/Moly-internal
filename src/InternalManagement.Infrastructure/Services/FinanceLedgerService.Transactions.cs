@@ -61,9 +61,7 @@ public sealed partial class FinanceLedgerService
             .Take(pageSize)
             .ToListAsync(ct);
 
-        var items = new List<FinanceTransactionDto>(transactions.Count);
-        foreach (var transaction in transactions)
-            items.Add(await ToTransactionDtoAsync(transaction, ct));
+        var items = await ToTransactionDtosAsync(transactions, companyId.Value, ct);
 
         return Result<PaginatedResult<FinanceTransactionDto>>.Success(
             new PaginatedResult<FinanceTransactionDto>(items, totalCount, pageIndex, pageSize));

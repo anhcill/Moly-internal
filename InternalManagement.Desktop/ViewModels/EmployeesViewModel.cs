@@ -90,17 +90,27 @@ public sealed class EmployeesViewModel : ObservableViewModel
     public bool IsResignedEmpty => _hasLoaded && Resigned.Count == 0;
     public bool IsBlacklistedEmpty => _hasLoaded && Blacklisted.Count == 0;
 
+    public bool IsRefreshingDepartments { get; private set; }
+
     public async Task<bool> LoadDepartmentsAsync(CancellationToken ct = default)
     {
         var departments = await _apiClient.GetDepartmentsAsync(ct);
         if (departments is null) return false;
 
-        Departments = departments;
-        DepartmentOptions = [new(null, "-- Tất Cả Phòng Ban --"),
-            .. departments.Select(d => new DepartmentOption(d.Id, $"{d.Code} - {d.Name}"))];
-        if (SelectedDepartmentId.HasValue && departments.All(d => d.Id != SelectedDepartmentId.Value))
-            SelectedDepartmentId = null;
-        return true;
+        IsRefreshingDepartments = true;
+        try
+        {
+            Departments = departments;
+            DepartmentOptions = [new(null, "-- Tất Cả Phòng Ban --"),
+                .. departments.Select(d => new DepartmentOption(d.Id, $"{d.Code} - {d.Name}"))];
+            if (SelectedDepartmentId.HasValue && departments.All(d => d.Id != SelectedDepartmentId.Value))
+                SelectedDepartmentId = null;
+            return true;
+        }
+        finally
+        {
+            IsRefreshingDepartments = false;
+        }
     }
 
     public async Task<bool> LoadAsync(string businessSegment, CancellationToken ct = default)

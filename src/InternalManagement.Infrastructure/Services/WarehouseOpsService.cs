@@ -34,6 +34,7 @@ public sealed partial class WarehouseOpsService : IWarehouseOpsService
 
         var query = _db.PurchaseOrders
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(po => po.Supplier)
             .Include(po => po.Warehouse)
             .Include(po => po.Items)

@@ -405,14 +405,24 @@ public sealed partial class CscaService
         }
 
         var exactSourceIds = sourceIds.ToList();
-        var rows = await _integrationDb.CscaTeacherCostSnapshots.AsNoTracking()
+        var query = _integrationDb.CscaTeacherCostSnapshots.AsNoTracking()
             .Where(x => x.CompanyId == cls.CompanyId && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent &&
-                        exactSourceIds.Contains(x.ClassSourceId))
+                        exactSourceIds.Contains(x.ClassSourceId));
+        if (from.HasValue) query = query.Where(x => x.StartTime >= from.Value);
+        if (to.HasValue) query = query.Where(x => x.StartTime < to.Value);
+
+        var grouped = await query
+            .GroupBy(x => x.ClassSourceId)
+            .Select(g => new
+            {
+                Accrued = g.Sum(x => x.AccruedAmount),
+                Projected = g.Sum(x => x.ProjectedAmount ?? 0m),
+                LastSyncedAt = g.Max(x => (DateTime?)x.SyncedAt)
+            })
             .ToListAsync(ct);
-        if (from.HasValue) rows = rows.Where(x => x.StartTime >= from.Value).ToList();
-        if (to.HasValue) rows = rows.Where(x => x.StartTime < to.Value).ToList();
-        return (rows.Sum(x => x.AccruedAmount), rows.Sum(x => x.ProjectedAmount ?? 0),
-            rows.Count == 0 ? null : rows.Max(x => x.SyncedAt));
+
+        return (grouped.Sum(x => x.Accrued), grouped.Sum(x => x.Projected),
+            grouped.Count == 0 ? null : grouped.Max(x => x.LastSyncedAt));
     }
 
     private async Task<Dictionary<Guid, (decimal AccruedAmount, decimal ProjectedAmount, DateTime? LastSyncedAt)>>
@@ -438,13 +448,29 @@ public sealed partial class CscaService
             sourceToClass[map.ExternalClassId.Trim()] = map.CscaClassId;
 
         var sourceKeys = sourceToClass.Keys.ToList();
-        var rows = await _integrationDb.CscaTeacherCostSnapshots.AsNoTracking()
+        var grouped = await _integrationDb.CscaTeacherCostSnapshots.AsNoTracking()
             .Where(x => x.CompanyId == companyId && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent &&
                         sourceKeys.Contains(x.ClassSourceId))
+            .GroupBy(x => x.ClassSourceId)
+            .Select(g => new
+            {
+                ClassSourceId = g.Key,
+                Accrued = g.Sum(x => x.AccruedAmount),
+                Projected = g.Sum(x => x.ProjectedAmount ?? 0m),
+                LastSyncedAt = g.Max(x => (DateTime?)x.SyncedAt)
+            })
             .ToListAsync(ct);
-        foreach (var group in rows.Where(x => sourceToClass.ContainsKey(x.ClassSourceId)).GroupBy(x => sourceToClass[x.ClassSourceId]))
-            result[group.Key] = (group.Sum(x => x.AccruedAmount), group.Sum(x => x.ProjectedAmount ?? 0),
-                group.Max(x => (DateTime?)x.SyncedAt));
+
+        foreach (var group in grouped
+                     .Where(x => sourceToClass.ContainsKey(x.ClassSourceId))
+                     .GroupBy(x => sourceToClass[x.ClassSourceId]))
+        {
+            result[group.Key] = (
+                group.Sum(x => x.Accrued),
+                group.Sum(x => x.Projected),
+                group.Max(x => x.LastSyncedAt));
+        }
+
         return result;
     }
 }

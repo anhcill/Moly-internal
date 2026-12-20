@@ -17,6 +17,7 @@ public sealed partial class CscaService
         var (companyId, businessUnitId) = await GetContextAsync(ct);
         var cls = await _db.CscaClasses
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(x => x.Students)
             .Include(x => x.Staff)
                 .ThenInclude(s => s.Employee)

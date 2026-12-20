@@ -247,6 +247,52 @@ public sealed class MolyVipSyncServiceTests
         }
     }
 
+    [Fact]
+    public async Task GrantVipAsync_PropagatesEmailSentAndEmailWarningToResultAndAuditLog()
+    {
+        using var db = CreateDb();
+        var companyId = SeedClassesAndStudents(db, out _, out _, out _);
+
+        var fakeClient = new FakeMolyStudioVipClient
+        {
+            LookupData =
+            [
+                new("multi@student.vn", "multi@student.vn", true, 10, "Nguyễn Đa Môn", false, false, "basic", null, [], [])
+            ],
+            EmailWarningsByEmail = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["new@student.vn"] = "Email bị bỏ qua do địa chỉ nằm trong danh sách chặn (hard bounce / spam complaint)."
+            }
+        };
+        var sut = new MolyVipSyncService(db, new StubCurrentUser(companyId), fakeClient, NullLogger<MolyVipSyncService>.Instance);
+
+        var res = await sut.GrantVipAsync(new GrantMolyVipRequest
+        {
+            Targets = [new("multi@student.vn"), new("new@student.vn")],
+            AllowPending = true,
+            SendEmail = true
+        });
+
+        Assert.True(res.Succeeded);
+        Assert.NotNull(res.Value);
+        Assert.Equal(1, res.Value!.GrantedCount);
+        Assert.Equal(1, res.Value.PendingCount);
+        Assert.Equal(1, res.Value.EmailSentCount);
+        Assert.Equal(1, res.Value.EmailFailedCount);
+
+        var okItem = Assert.Single(res.Value.Results, r => r.Email == "multi@student.vn");
+        Assert.True(okItem.EmailSent);
+        Assert.Null(okItem.EmailWarning);
+
+        var warnItem = Assert.Single(res.Value.Results, r => r.Email == "new@student.vn");
+        Assert.False(warnItem.EmailSent);
+        Assert.Contains("danh sách chặn", warnItem.EmailWarning);
+
+        var history = await sut.GetGrantHistoryAsync(null);
+        var warnLog = Assert.Single(history, h => h.StudentEmail == "new@student.vn");
+        Assert.StartsWith("[Cảnh báo email]", warnLog.ErrorMessage);
+    }
+
     private static ApplicationDbContext CreateDb()
     {
         var opts = new DbContextOptionsBuilder<ApplicationDbContext>()
@@ -337,6 +383,7 @@ public sealed class MolyVipSyncServiceTests
     {
         public bool IsConfigured => true;
         public List<MolyStudioLookupUser> LookupData { get; init; } = [];
+        public Dictionary<string, string> EmailWarningsByEmail { get; init; } = new(StringComparer.OrdinalIgnoreCase);
         public List<MolyStudioGrantRequestItem> LastGrantBatch { get; private set; } = [];
 
         public Task<MolyStudioCatalogResult> GetCatalogAsync(CancellationToken ct = default)
@@ -355,6 +402,7 @@ public sealed class MolyVipSyncServiceTests
             var results = items.Select(i =>
             {
                 var exists = LookupData.Any(u => u.EmailNormalized == i.Email.ToLowerInvariant() && u.ExistsInMoly);
+                var hasWarning = EmailWarningsByEmail.TryGetValue(i.Email, out var warning);
                 return new MolyStudioGrantResultItem(
                     i.Email,
                     true,
@@ -363,7 +411,9 @@ public sealed class MolyVipSyncServiceTests
                     exists ? 10 : null,
                     DateTime.UtcNow.AddDays(i.DurationDays),
                     i.AllowedSubjects,
-                    exists ? null : [501]);
+                    exists ? null : [501],
+                    EmailSent: i.SendEmail && !hasWarning,
+                    EmailWarning: hasWarning ? warning : null);
             }).ToList();
             return Task.FromResult(new MolyStudioBatchGrantResult(true, results));
         }

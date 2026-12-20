@@ -15,6 +15,7 @@ public partial class ProviderCostsView : UserControl
     }
 
     private readonly ProviderCosts _reader = new();
+    private readonly ServerCenterCacheStore _cache = new();
     private readonly Dictionary<CostSource, Entry> _entries = [];
     private ProviderSettings _settings = new();
     private CancellationTokenSource? _load;
@@ -113,6 +114,17 @@ public partial class ProviderCostsView : UserControl
             (CostSource.R2, _settings.CloudToken != ""), (CostSource.Bunny, _settings.BunnyKey != ""),
             (CostSource.Vercel, _settings.VercelToken != ""), (CostSource.Ai, true) })
             _entries[source] = new(new(source, configured ? "Chưa tải" : "Chưa cấu hình"), "—");
+
+        var cached = _cache.LoadProviderCosts(_actor, _month);
+        if (cached?.Entries is { Length: > 0 })
+        {
+            foreach (var item in cached.Entries)
+            {
+                if (item.Report is not null)
+                    _entries[item.Report.Source] = new(item.Report, item.Time);
+            }
+            Feedback.Text = $"Đang hiển thị bản lưu cục bộ (lúc {cached.SavedAt:HH:mm dd/MM/yyyy}). Nhấn tải để đồng bộ mới.";
+        }
         Render(CostSource.R2);
     }
 
@@ -148,6 +160,14 @@ public partial class ProviderCostsView : UserControl
                 _entries[source] = new(report, report.Lines == null ? "—" : now.ToString("dd/MM HH:mm"));
                 Render((Sources.SelectedItem as Entry)?.Report.Source ?? sources[0]);
             }));
+            if (_load == load && !load.IsCancellationRequested)
+            {
+                _cache.SaveProviderCosts(
+                    _actor,
+                    _month,
+                    _entries.Values.Select(e => new CachedProviderCostEntry(e.Report, e.Time)).ToList());
+                Feedback.Text = $"Đã đồng bộ và lưu cục bộ lúc {DateTime.Now:HH:mm:ss dd/MM/yyyy}.";
+            }
         }
         finally
         {

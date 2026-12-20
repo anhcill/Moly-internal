@@ -23,6 +23,7 @@ using InternalManagement.Application.Features.Saas.Services;
 using InternalManagement.Application.Features.Tenants.Services;
 using InternalManagement.Application.Features.Notifications.Services;
 using InternalManagement.Application.Features.Crm.Services;
+using InternalManagement.Application.Features.Dashboard.Services;
 using InternalManagement.Application.Features.MasterData.Services;
 using InternalManagement.Infrastructure.Integration;
 using InternalManagement.Infrastructure.Integration.Connectors;
@@ -195,6 +196,7 @@ public static class DependencyInjection
         services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ICrmLeadService, CrmLeadService>();
+        services.AddScoped<IDashboardSummaryService, DashboardSummaryService>();
         services.Configure<CloudinarySettings>(configuration.GetSection("Cloudinary"));
         services.AddHttpClient<IFileStorageService, CloudinaryFileStorageService>();
 

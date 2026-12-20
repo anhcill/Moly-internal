@@ -30,17 +30,26 @@ public sealed partial class FinanceWorkspaceService
         var transactions = await db.FinanceTransactions.AsNoTracking()
             .Where(x => x.CompanyId == company.Value && (!unit.HasValue || x.BusinessUnitId == unit)
                 && x.TransactionDate >= start && x.TransactionDate < queryEnd)
+            .Select(x => new
+            {
+                x.Id,
+                x.TransactionDate,
+                x.TransactionType,
+                x.Amount,
+                x.Description,
+                x.ReferenceType,
+                x.ReferenceId
+            })
             .ToListAsync(ct);
         var plans = await db.PlannedCashMovements.AsNoTracking()
             .Where(x => x.CompanyId == company.Value && (!unit.HasValue || x.BusinessUnitId == unit)
                 && x.PlannedDate < end)
             .OrderBy(x => x.PlannedDate).ToListAsync(ct);
         var students = await GetReceivablesForCompany(company.Value, ct);
-        var teachers = await GetTeacherCostsForCompany(company.Value, ct, start, start.AddMonths(1));
-        var snapshots = await db.CscaTeacherCostSnapshots.AsNoTracking()
-            .Where(x => x.CompanyId == company.Value && (!unit.HasValue || x.BusinessUnitId == unit || x.BusinessUnitId == null)
-                && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent)
-            .ToListAsync(ct);
+        // Load snapshots, advances, payments, allocations, and employees ONCE instead of repeating 5 full-table queries.
+        var teacherDataset = await LoadTeacherWorkspaceDatasetAsync(company.Value, includeUnmappedSnapshots: true, ct);
+        var teachers = BuildTeacherCostsFromDataset(teacherDataset, start, start.AddMonths(1));
+        var snapshots = teacherDataset.AllSnapshots;
         var warnings = new List<string>
         {
             "Số dư được tính từ tiền đầu kỳ bạn nhập và sổ thu chi; chưa phải số dư ngân hàng đã đối soát.",
@@ -130,10 +139,7 @@ public sealed partial class FinanceWorkspaceService
             warnings.Add("Có tháng thiếu tiền theo kịch bản. Kiểm tra lịch thu nợ, lịch trả giáo viên và kế hoạch chi.");
         var unmappedPayable = snapshots.Where(x => !x.EmployeeId.HasValue && !IsSettledLmsSession(x.PaymentStatus)
             && !IsCancelledSession(x.Status)).Sum(x => x.AccruedAmount);
-        var snapshotAllocations = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company.Value)
-            .GroupBy(a => a.TeacherCostSnapshotId)
-            .Select(g => new { SnapshotId = g.Key, Amount = g.Sum(a => a.Amount) })
-            .ToDictionaryAsync(x => x.SnapshotId, x => x.Amount, ct);
+        var snapshotAllocations = teacherDataset.AllocationSumsBySnapshot;
         var sessionDetails = snapshots
             .Where(x => !IsCancelledSession(x.Status))
             .OrderByDescending(x => x.StartTime)
@@ -188,7 +194,11 @@ public sealed partial class FinanceWorkspaceService
                     settledAlloc);
             })
             .ToList();
-        var payoutHistories = await BuildPayoutHistoryItemsAsync(company.Value, teachers, ct);
+        var payoutHistories = BuildPayoutHistoryItemsFromData(
+            teacherDataset.Payments,
+            teacherDataset.Advances,
+            teacherDataset.Employees,
+            teachers);
         return Result<FinanceWorkspaceReportDto>.Success(new(start, end, cash,
             students.Sum(x => x.OutstandingAmount), teachers.Sum(x => x.UnpaidEarned) + unmappedPayable,
             balance, rows, students, teachers, plans.Select(ToDto).ToList(),

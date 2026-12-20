@@ -19,12 +19,27 @@ public sealed partial class PayrollService
             return Result<List<PayrollWorkEntryDto>>.Failure("Không tìm thấy kỳ lương.");
 
         var entries = await _db.PayrollWorkEntries.IgnoreQueryFilters().AsNoTracking()
-            .Include(w => w.Employee)
             .Where(w => w.PayrollPeriodId == periodId && w.CompanyId == companyId)
             .OrderBy(w => w.WorkDate)
             .ThenBy(w => w.ReferenceCode)
+            .Select(w => new PayrollWorkEntryDto(
+                w.Id,
+                w.PayrollPeriodId,
+                w.EmployeeId,
+                w.Employee.EmployeeCode,
+                w.Employee.FullName,
+                w.WorkType,
+                w.ReferenceCode,
+                w.Title,
+                w.EvidenceUrl,
+                w.WorkDate,
+                w.Quantity,
+                w.UnitRate,
+                w.Amount,
+                w.IsVoided,
+                w.CreatedAt))
             .ToListAsync(ct);
-        return Result<List<PayrollWorkEntryDto>>.Success(entries.Select(MapWorkEntry).ToList());
+        return Result<List<PayrollWorkEntryDto>>.Success(entries);
     }
 
     public async Task<Result<PayrollWorkEntryDto>> AddWorkEntryAsync(

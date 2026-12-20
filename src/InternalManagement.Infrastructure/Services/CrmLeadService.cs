@@ -54,8 +54,6 @@ public sealed class CrmLeadService : ICrmLeadService
 
         var query = _context.CrmLeads
             .AsNoTracking()
-            .Include(l => l.AssignedEmployee)
-            .Include(l => l.Activities)
             .Where(l => l.CompanyId == companyId.Value);
 
         if (TryParseSegment(businessSegment, out var seg))
@@ -99,13 +97,38 @@ public sealed class CrmLeadService : ICrmLeadService
         }
 
         var total = await query.CountAsync(ct);
-        var items = await query
+        var dtos = await query
             .OrderByDescending(l => l.CreatedAt)
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
+            .Select(l => new CrmLeadDto(
+                l.Id,
+                l.LeadCode,
+                l.BusinessSegment,
+                l.PartyId,
+                l.FullName,
+                l.Phone,
+                l.Email,
+                l.Source,
+                l.InterestType,
+                l.InterestedSubjectCode,
+                l.Stage,
+                l.AssignedEmployeeId,
+                l.AssignedEmployee != null ? l.AssignedEmployee.FullName : null,
+                l.EstimatedValue,
+                l.NextFollowUpAt,
+                l.LostReason,
+                l.Notes,
+                l.ConvertedEntityType,
+                l.ConvertedEntityId,
+                l.ConvertedAt,
+                l.CommissionAmount,
+                l.CommissionWorkEntryId,
+                l.Activities.Count,
+                l.CreatedAt,
+                l.UpdatedAt))
             .ToListAsync(ct);
 
-        var dtos = items.Select(MapToDto).ToList();
         return Result<PaginatedResult<CrmLeadDto>>.Success(
             new PaginatedResult<CrmLeadDto>(dtos, total, pageIndex, pageSize));
     }
@@ -570,13 +593,26 @@ public sealed class CrmLeadService : ICrmLeadService
 
         var query = _context.CrmLeads
             .AsNoTracking()
-            .Include(l => l.AssignedEmployee)
             .Where(l => l.CompanyId == companyId.Value);
 
         if (TryParseSegment(businessSegment, out var seg))
             query = query.Where(l => l.BusinessSegment == seg);
 
-        var leads = await query.ToListAsync(ct);
+        var leads = await query
+            .Select(l => new
+            {
+                l.Stage,
+                l.Source,
+                l.AssignedEmployeeId,
+                AssignedEmployeeName = l.AssignedEmployee != null ? l.AssignedEmployee.FullName : null,
+                l.EstimatedValue,
+                l.CommissionAmount,
+                l.NextFollowUpAt,
+                l.ConvertedAt,
+                l.UpdatedAt,
+                l.CreatedAt
+            })
+            .ToListAsync(ct);
 
         var totalLeads = leads.Count;
         var wonLeads = leads.Count(l => l.Stage == CrmLeadStages.Won);
@@ -622,7 +658,7 @@ public sealed class CrmLeadService : ICrmLeadService
             .GroupBy(l => new
             {
                 l.AssignedEmployeeId,
-                Name = l.AssignedEmployee?.FullName ?? "Chưa phân công"
+                Name = l.AssignedEmployeeName ?? "Chưa phân công"
             })
             .Select(g =>
             {

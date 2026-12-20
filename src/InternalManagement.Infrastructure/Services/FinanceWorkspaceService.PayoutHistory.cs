@@ -28,14 +28,47 @@ public sealed partial class FinanceWorkspaceService
         if (paymentRows.Count == 0 && advanceRows.Count == 0)
             return [];
 
-        var teacherById = teachers.ToDictionary(x => x.EmployeeId);
         var employeeIds = paymentRows.Select(x => x.EmployeeId)
             .Concat(advanceRows.Select(x => x.EmployeeId))
             .Distinct()
             .ToList();
         var employees = await db.Employees.AsNoTracking()
             .Where(x => x.CompanyId == companyId && employeeIds.Contains(x.Id))
+            .Select(x => new TeacherEmployeeSummary(
+                x.Id,
+                x.FullName,
+                x.EmployeeCode,
+                x.Email,
+                x.Phone,
+                x.Position,
+                x.BankName,
+                x.BankAccountNumber,
+                x.BankAccountHolder,
+                x.PartTimeUnitRate))
             .ToDictionaryAsync(x => x.Id, ct);
+
+        return BuildPayoutHistoryItemsFromData(paymentRows, advanceRows, employees, teachers);
+    }
+
+    private static List<TeacherPayoutHistoryDto> BuildPayoutHistoryItemsFromData(
+        IReadOnlyList<TeacherPayment> allPayments,
+        IReadOnlyList<TeacherAdvance> allAdvances,
+        Dictionary<Guid, TeacherEmployeeSummary> employees,
+        IReadOnlyList<TeacherCostWorkspaceDto> teachers)
+    {
+        var paymentRows = allPayments
+            .OrderByDescending(x => x.PaidAt)
+            .ThenByDescending(x => x.CreatedAt)
+            .ToList();
+        var advanceRows = allAdvances
+            .Where(x => x.Status != "Cancelled")
+            .OrderByDescending(x => x.IssuedAt)
+            .ThenByDescending(x => x.CreatedAt)
+            .ToList();
+        if (paymentRows.Count == 0 && advanceRows.Count == 0)
+            return [];
+
+        var teacherById = teachers.ToDictionary(x => x.EmployeeId);
 
         var items = paymentRows.Select(row =>
         {

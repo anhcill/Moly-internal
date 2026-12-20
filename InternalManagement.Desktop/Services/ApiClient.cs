@@ -80,12 +80,33 @@ public sealed partial class ApiClient : IDisposable
         ? null
         : value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
 
+    private static DateTime NormalizeUtc(DateTime value) => value.Kind switch
+    {
+        DateTimeKind.Utc => value,
+        DateTimeKind.Local => value.ToUniversalTime(),
+        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+    };
+
+    private (string? AccessToken, string? RefreshToken, DateTime? ExpiresAt) GetAuthSnapshot()
+    {
+        lock (_authHeaderLock)
+        {
+            return (CurrentAccessToken, CurrentRefreshToken, TokenExpiresAt);
+        }
+    }
+
     private void SetSession(LoginResponse response)
     {
-        SetBearerToken(response.AccessToken);
-        CurrentRefreshToken = response.RefreshToken;
-        TokenExpiresAt = response.ExpiresAt;
-        CurrentSession = response;
+        lock (_authHeaderLock)
+        {
+            CurrentAccessToken = response.AccessToken;
+            CurrentRefreshToken = response.RefreshToken;
+            TokenExpiresAt = NormalizeUtc(response.ExpiresAt);
+            CurrentSession = response;
+            _httpClient.DefaultRequestHeaders.Authorization = !string.IsNullOrWhiteSpace(response.AccessToken)
+                ? new AuthenticationHeaderValue("Bearer", response.AccessToken)
+                : null;
+        }
         Interlocked.Exchange(ref _authenticationExpired, 0);
     }
 
@@ -112,28 +133,50 @@ public sealed partial class ApiClient : IDisposable
         SetSession(response);
     }
 
-    public async Task<bool> RefreshTokenAsync(bool force = false, CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(CurrentRefreshToken)) return false;
+    public Task<bool> RefreshTokenAsync(bool force = false, CancellationToken ct = default)
+        => RefreshTokenCoreAsync(force, checkFailedAccessToken: false, failedAccessToken: null, ct);
 
-        var refreshTokenBeforeLock = CurrentRefreshToken;
+    private async Task<bool> RefreshTokenCoreAsync(
+        bool force,
+        bool checkFailedAccessToken,
+        string? failedAccessToken,
+        CancellationToken ct)
+    {
+        var initial = GetAuthSnapshot();
+        if (string.IsNullOrWhiteSpace(initial.RefreshToken)) return false;
+
         await _refreshLock.WaitAsync(ct);
         try
         {
-            // Another request may have refreshed the rotating token while this one waited.
-            if (force && !string.Equals(CurrentRefreshToken, refreshTokenBeforeLock, StringComparison.Ordinal))
+            var current = GetAuthSnapshot();
+            if (string.IsNullOrWhiteSpace(current.RefreshToken))
             {
-                return true;
+                return false;
             }
 
-            if (!force && TokenExpiresAt.HasValue && TokenExpiresAt.Value > DateTime.UtcNow.AddSeconds(30))
+            var hasUsableAccessToken = !string.IsNullOrWhiteSpace(current.AccessToken)
+                && (!current.ExpiresAt.HasValue || current.ExpiresAt.Value > DateTime.UtcNow.AddSeconds(30));
+
+            // Another request may have refreshed the rotating token while this one waited.
+            if (force)
+            {
+                var refreshRotated = !string.Equals(current.RefreshToken, initial.RefreshToken, StringComparison.Ordinal);
+                var accessRotated = checkFailedAccessToken
+                    && !string.IsNullOrWhiteSpace(current.AccessToken)
+                    && !string.Equals(current.AccessToken, failedAccessToken, StringComparison.Ordinal);
+                if ((refreshRotated || accessRotated) && hasUsableAccessToken)
+                {
+                    return true;
+                }
+            }
+            else if (hasUsableAccessToken)
             {
                 return true;
             }
 
             using var response = await _httpClient.PostAsJsonAsync(
                 "api/v1/auth/refresh-token",
-                new { RefreshToken = CurrentRefreshToken },
+                new { RefreshToken = current.RefreshToken },
                 _jsonOptions,
                 ct);
             if (!response.IsSuccessStatusCode)
@@ -179,7 +222,19 @@ public sealed partial class ApiClient : IDisposable
         Func<Task<HttpResponseMessage>> send,
         CancellationToken ct)
     {
-        var accessTokenUsed = CurrentAccessToken;
+        var authBefore = GetAuthSnapshot();
+        var needsProactiveRefresh = !string.IsNullOrWhiteSpace(authBefore.RefreshToken)
+            && (string.IsNullOrWhiteSpace(authBefore.AccessToken)
+                || (authBefore.ExpiresAt.HasValue && authBefore.ExpiresAt.Value <= DateTime.UtcNow.AddSeconds(30)));
+        if (needsProactiveRefresh && !await RefreshTokenCoreAsync(force: false, checkFailedAccessToken: false, failedAccessToken: null, ct))
+        {
+            ExpireAuthentication();
+            var unauthorized = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            await RememberApiFailureAsync(unauthorized, ct);
+            return unauthorized;
+        }
+
+        var accessTokenUsed = GetAuthSnapshot().AccessToken;
         var response = await send();
         if (response.StatusCode != HttpStatusCode.Unauthorized)
         {
@@ -187,24 +242,20 @@ public sealed partial class ApiClient : IDisposable
             return response;
         }
 
-        if (string.IsNullOrWhiteSpace(CurrentRefreshToken))
+        if (string.IsNullOrWhiteSpace(GetAuthSnapshot().RefreshToken))
         {
             ExpireAuthentication();
             await RememberApiFailureAsync(response, ct);
             return response;
         }
 
+        var failedRequest = response.RequestMessage;
         response.Dispose();
-        if (!string.Equals(CurrentAccessToken, accessTokenUsed, StringComparison.Ordinal))
-        {
-            response = await send();
-            await RememberApiFailureAsync(response, ct);
-            return response;
-        }
 
-        if (!await RefreshTokenAsync(force: true, ct: ct))
+        if (!await RefreshTokenCoreAsync(force: true, checkFailedAccessToken: true, failedAccessToken: accessTokenUsed, ct))
         {
-            response = new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            ExpireAuthentication();
+            response = new HttpResponseMessage(HttpStatusCode.Unauthorized) { RequestMessage = failedRequest };
             await RememberApiFailureAsync(response, ct);
             return response;
         }

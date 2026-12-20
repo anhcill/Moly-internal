@@ -53,39 +53,9 @@ public sealed class ProfitAllocationService : IProfitAllocationService
         var totalIncome = allocations.Sum(p => p.IncomeAmount);
         var totalExpense = allocations.Sum(p => p.ExpenseAmount);
 
-        // Fetch reference titles
-        var classIds = allocations.Where(a => a.ReferenceType == "CscaClass").Select(a => a.ReferenceId).ToList();
-        var classes = await _db.CscaClasses
-            .AsNoTracking()
-            .Where(c => c.CompanyId == companyId.Value && classIds.Contains(c.Id))
-            .ToDictionaryAsync(c => c.Id, c => $"{c.Code} - {c.Name}", ct);
+        var (classes, customers) = await LoadReferenceTitlesAsync(companyId.Value, allocations, ct);
 
-        var customerIds = allocations.Where(a => a.ReferenceType == "InterviewCustomer").Select(a => a.ReferenceId).ToList();
-        var customers = await _db.InterviewCustomers
-            .AsNoTracking()
-            .Where(c => c.CompanyId == companyId.Value && customerIds.Contains(c.Id))
-            .ToDictionaryAsync(c => c.Id, c => $"{c.FullName} ({c.PackageName})", ct);
-
-        var items = allocations.Select(a =>
-        {
-            var title = a.ReferenceType switch
-            {
-                "CscaClass" => classes.GetValueOrDefault(a.ReferenceId, $"Lớp CSCA {a.ReferenceId}"),
-                "InterviewCustomer" => customers.GetValueOrDefault(a.ReferenceId, $"Khách hàng Interview {a.ReferenceId}"),
-                _ => $"{a.ReferenceType} - {a.ReferenceId}"
-            };
-
-            return new ProfitAllocationItemDto
-            {
-                Id = a.Id,
-                ReferenceType = a.ReferenceType,
-                ReferenceId = a.ReferenceId,
-                ReferenceTitle = title,
-                IncomeAmount = a.IncomeAmount,
-                ExpenseAmount = a.ExpenseAmount,
-                AllocatedAt = a.AllocatedAt
-            };
-        }).ToList();
+        var items = BuildAllocationItems(allocations, classes, customers);
 
         var summary = new BusinessUnitProfitSummaryDto
         {
@@ -107,23 +77,104 @@ public sealed class ProfitAllocationService : IProfitAllocationService
             return Result<List<BusinessUnitProfitSummaryDto>>.Failure(
                 "Chưa xác định được công ty hiện tại; không thể đọc phân bổ lợi nhuận an toàn giữa các tenant.");
 
-        var query = _db.BusinessUnits
+        var bus = await _db.BusinessUnits
             .AsNoTracking()
-            .Where(b => b.CompanyId == companyId.Value && b.IsActive);
+            .Where(b => b.CompanyId == companyId.Value && b.IsActive)
+            .Select(b => new { b.Id, b.Code, b.Name })
+            .ToListAsync(ct);
 
-        var bus = await query.ToListAsync(ct);
-        var resultList = new List<BusinessUnitProfitSummaryDto>();
+        if (bus.Count == 0)
+            return Result<List<BusinessUnitProfitSummaryDto>>.Success(new List<BusinessUnitProfitSummaryDto>());
 
+        var buIds = bus.Select(b => b.Id).ToList();
+        var allAllocations = await _db.ProfitAllocations
+            .AsNoTracking()
+            .Where(p => p.CompanyId == companyId.Value
+                && p.BusinessUnitId.HasValue
+                && buIds.Contains(p.BusinessUnitId.Value))
+            .OrderByDescending(p => p.AllocatedAt)
+            .ToListAsync(ct);
+
+        var (classes, customers) = await LoadReferenceTitlesAsync(companyId.Value, allAllocations, ct);
+        var allocationsByBu = allAllocations.ToLookup(p => p.BusinessUnitId!.Value);
+
+        var resultList = new List<BusinessUnitProfitSummaryDto>(bus.Count);
         foreach (var bu in bus)
         {
-            var summaryResult = await GetProfitSummaryByBusinessUnitAsync(bu.Code, ct);
-            if (summaryResult.Succeeded && summaryResult.Value != null)
+            var buAllocations = allocationsByBu[bu.Id].ToList();
+            resultList.Add(new BusinessUnitProfitSummaryDto
             {
-                resultList.Add(summaryResult.Value);
-            }
+                BusinessUnitId = bu.Id,
+                BusinessUnitCode = bu.Code,
+                BusinessUnitName = bu.Name,
+                TotalIncome = buAllocations.Sum(p => p.IncomeAmount),
+                TotalExpense = buAllocations.Sum(p => p.ExpenseAmount),
+                Allocations = BuildAllocationItems(buAllocations, classes, customers)
+            });
         }
 
         return Result<List<BusinessUnitProfitSummaryDto>>.Success(resultList);
+    }
+
+    private async Task<(Dictionary<Guid, string> Classes, Dictionary<Guid, string> Customers)> LoadReferenceTitlesAsync(
+        Guid companyId,
+        IReadOnlyCollection<Domain.Entities.CscaInterview.ProfitAllocation> allocations,
+        CancellationToken ct)
+    {
+        var classIds = allocations
+            .Where(a => a.ReferenceType == "CscaClass")
+            .Select(a => a.ReferenceId)
+            .Distinct()
+            .ToList();
+        var classes = classIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _db.CscaClasses
+                .AsNoTracking()
+                .Where(c => c.CompanyId == companyId && classIds.Contains(c.Id))
+                .Select(c => new { c.Id, c.Code, c.Name })
+                .ToDictionaryAsync(c => c.Id, c => $"{c.Code} - {c.Name}", ct);
+
+        var customerIds = allocations
+            .Where(a => a.ReferenceType == "InterviewCustomer")
+            .Select(a => a.ReferenceId)
+            .Distinct()
+            .ToList();
+        var customers = customerIds.Count == 0
+            ? new Dictionary<Guid, string>()
+            : await _db.InterviewCustomers
+                .AsNoTracking()
+                .Where(c => c.CompanyId == companyId && customerIds.Contains(c.Id))
+                .Select(c => new { c.Id, c.FullName, c.PackageName })
+                .ToDictionaryAsync(c => c.Id, c => $"{c.FullName} ({c.PackageName})", ct);
+
+        return (classes, customers);
+    }
+
+    private static List<ProfitAllocationItemDto> BuildAllocationItems(
+        IEnumerable<Domain.Entities.CscaInterview.ProfitAllocation> allocations,
+        Dictionary<Guid, string> classes,
+        Dictionary<Guid, string> customers)
+    {
+        return allocations.Select(a =>
+        {
+            var title = a.ReferenceType switch
+            {
+                "CscaClass" => classes.GetValueOrDefault(a.ReferenceId, $"Lớp CSCA {a.ReferenceId}"),
+                "InterviewCustomer" => customers.GetValueOrDefault(a.ReferenceId, $"Khách hàng Interview {a.ReferenceId}"),
+                _ => $"{a.ReferenceType} - {a.ReferenceId}"
+            };
+
+            return new ProfitAllocationItemDto
+            {
+                Id = a.Id,
+                ReferenceType = a.ReferenceType,
+                ReferenceId = a.ReferenceId,
+                ReferenceTitle = title,
+                IncomeAmount = a.IncomeAmount,
+                ExpenseAmount = a.ExpenseAmount,
+                AllocatedAt = a.AllocatedAt
+            };
+        }).ToList();
     }
 
     public async Task<Result<bool>> RecordAllocationAsync(RecordProfitAllocationRequest request, CancellationToken ct)

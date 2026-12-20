@@ -24,14 +24,21 @@ public sealed partial class PayrollService
             return Result<List<PayrollAdjustmentDto>>.Failure("Không tìm thấy kỳ lương.");
         }
 
-        var adjustmentEntities = await _db.PayrollAdjustments
+        var adjustmentRows = await _db.PayrollAdjustments
             .AsNoTracking()
             .Where(a => a.PayrollPeriodId == periodId &&
                         (!period.BusinessUnitId.HasValue || a.Employee.BusinessUnitId == period.BusinessUnitId))
-            .Include(a => a.Employee)
             .OrderBy(a => a.Employee.EmployeeCode)
+            .Select(a => new
+            {
+                Adjustment = a,
+                a.Employee.EmployeeCode,
+                a.Employee.FullName
+            })
             .ToListAsync(ct);
-        var adjustments = adjustmentEntities.Select(MapAdjustment).ToList();
+        var adjustments = adjustmentRows
+            .Select(x => MapAdjustment(x.Adjustment, x.EmployeeCode, x.FullName))
+            .ToList();
 
         return Result<List<PayrollAdjustmentDto>>.Success(adjustments);
     }

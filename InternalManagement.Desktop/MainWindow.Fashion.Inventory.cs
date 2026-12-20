@@ -24,7 +24,7 @@ public partial class MainWindow
 
     private void InventoryWarehouseSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isUiReady || _isInventoryWarehouseSelectionSyncing)
+        if (!_isUiReady || _currentUser is null || _isInventoryWarehouseSelectionSyncing || ViewFashionContainer.Visibility != Visibility.Visible)
             return;
 
         _ = RunWithBusyAsync("Đang tải tồn kho theo kho đã chọn...", async () =>

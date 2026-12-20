@@ -172,7 +172,10 @@ public sealed record GrantMolyVipItemResultDto(
     string Status,
     string Message,
     IReadOnlyList<string> GrantedSubjects,
-    DateTime? VipExpiresAt);
+    DateTime? VipExpiresAt,
+    bool EmailSent = false,
+    string? EmailWarning = null,
+    bool Idempotent = false);
 
 public sealed record GrantMolyVipResponseDto(
     int Total,
@@ -180,7 +183,9 @@ public sealed record GrantMolyVipResponseDto(
     int PendingCount,
     int SkippedCount,
     int FailedCount,
-    IReadOnlyList<GrantMolyVipItemResultDto> Results);
+    IReadOnlyList<GrantMolyVipItemResultDto> Results,
+    int EmailSentCount = 0,
+    int EmailFailedCount = 0);
 
 public sealed record RevokeMolyVipRequest(
     string Email,

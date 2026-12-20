@@ -12,14 +12,21 @@
    <Setter Property="Padding" Value="16"/>
    <Setter Property="Margin" Value="0,0,0,12"/>
   </Style>
+  <Style x:Key="SubCard" TargetType="Border">
+   <Setter Property="Background" Value="{DynamicResource CardAltBgBrush}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderLightBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="10"/>
+   <Setter Property="Padding" Value="12"/>
+  </Style>
   <Style x:Key="Muted" TargetType="TextBlock">
    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
    <Setter Property="FontSize" Value="12"/>
    <Setter Property="TextWrapping" Value="Wrap"/>
   </Style>
-  <Style x:Key="Heading" TargetType="TextBlock">
-   <Setter Property="FontSize" Value="16"/>
-   <Setter Property="FontWeight" Value="SemiBold"/>
+  <Style x:Key="SectionTitle" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="14.5"/>
+   <Setter Property="FontWeight" Value="Bold"/>
    <Setter Property="Foreground" Value="{DynamicResource TextDarkBrush}"/>
   </Style>
   <Style x:Key="Table" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
@@ -28,100 +35,338 @@
    <Setter Property="CanUserAddRows" Value="False"/>
    <Setter Property="SelectionMode" Value="Single"/>
    <Setter Property="SelectionUnit" Value="FullRow"/>
-   <Setter Property="RowHeight" Value="48"/>
+   <Setter Property="RowHeight" Value="46"/>
    <Setter Property="HeadersVisibility" Value="Column"/>
-   <Setter Property="MinHeight" Value="100"/>
+   <Setter Property="MinHeight" Value="96"/>
+   <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+   <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource TableLinesBrush}"/>
+   <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style x:Key="QuickFilterButton" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource BorderLightBrush}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="FontSize" Value="11.5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Padding" Value="10,5"/>
+   <Setter Property="Margin" Value="0,0,6,0"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="RadioButton">
+      <Border x:Name="pill" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+              BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}">
+       <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Setter TargetName="pill" Property="Background" Value="{DynamicResource GhostHoverBrush}"/>
+       </Trigger>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter TargetName="pill" Property="Background" Value="{DynamicResource SurfaceAccentBgBrush}"/>
+        <Setter TargetName="pill" Property="BorderBrush" Value="{DynamicResource PrimaryBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource SurfaceAccentTextBrush}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
   </Style>
  </UserControl.Resources>
+
  <TabControl x:Name="ServerTabs" Background="Transparent" BorderThickness="0">
- <TabItem Header="Railway" Padding="14,7">
- <StackPanel Margin="0,12,0,0">
-  <DockPanel Margin="0,0,0,10">
-   <Button DockPanel.Dock="Right" Content="↻   Làm mới" Style="{StaticResource PrimaryGradientButton}" Height="36" Padding="16,0" Click="Refresh_Click"/>
-   <ComboBox x:Name="Project" Width="204" Height="35" SelectionChanged="Filter_Changed" DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,0,14,0"/>
-   <TextBlock x:Name="Status" VerticalAlignment="Center" Style="{StaticResource Muted}" Margin="0,0,10,0"/>
-  </DockPanel>
-  <ProgressBar Name="Busy" Height="3" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,10"/>
-  <TextBlock Name="Notice" Foreground="#D97706" TextWrapping="Wrap" Margin="0,0,0,8"/>
-  <UniformGrid Name="Cards" Columns="4" Margin="-4,0,-4,0"/>
-  <Border Style="{StaticResource Panel}">
-   <StackPanel>
-    <DockPanel Margin="0,0,0,8">
-     <CheckBox Name="Warnings" DockPanel.Dock="Right" Content="Chỉ cảnh báo" Click="Filter_Changed" VerticalAlignment="Center" ToolTip="Lỗi triển khai, HTTP 5xx hoặc CPU, RAM, ổ đĩa từ 85%"/>
-     <TextBlock Style="{StaticResource Heading}" Text="Dịch vụ theo môi trường"/>
-    </DockPanel>
-    <TextBlock Style="{StaticResource Muted}" Text="Trạng thái bản deploy mới nhất • CPU và RAM hiện tại • HTTP và mạng công khai trong 1 giờ. Chọn dịch vụ để xem biểu đồ." Margin="0,0,0,10"/>
-    <DataGrid x:Name="ServicesGrid" Style="{StaticResource Table}" MaxHeight="345" SelectionChanged="Detail_Changed">
-     <DataGrid.Columns>
-      <DataGridTemplateColumn Header="Dịch vụ" Width="2*" MinWidth="186" SortMemberPath="Name">
-       <DataGridTemplateColumn.CellTemplate><DataTemplate>
-        <StackPanel VerticalAlignment="Center" Margin="6,0" ToolTip="{Binding Region}">
-         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-         <TextBlock Text="{Binding Location}" FontSize="11" Opacity=".78" TextTrimming="CharacterEllipsis"/>
-        </StackPanel>
-       </DataTemplate></DataGridTemplateColumn.CellTemplate>
-      </DataGridTemplateColumn>
-      <DataGridTemplateColumn Header="Triển khai" Width="125" SortMemberPath="State">
-       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+  <TabItem Padding="14,8">
+   <TabItem.Header>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE968;" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+     <TextBlock Text="Hạ tầng Railway" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+    </StackPanel>
+   </TabItem.Header>
+
+   <StackPanel Margin="0,10,0,0">
+    <!-- HERO COMMAND BAR -->
+    <Border Background="{DynamicResource HeroBannerBrush}" BorderBrush="{DynamicResource BorderLightBrush}"
+            BorderThickness="1" CornerRadius="14" Padding="18,14" Margin="0,0,0,12">
+     <Grid>
+      <Grid.RowDefinitions>
+       <RowDefinition Height="Auto"/>
+       <RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
+      <Grid.ColumnDefinitions>
+       <ColumnDefinition Width="*"/>
+       <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+
+      <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+       <Border Width="42" Height="42" CornerRadius="11" Background="{DynamicResource SurfaceAccentBgBrush}"
+               BorderBrush="{DynamicResource SurfaceAccentBorderBrush}" BorderThickness="1" Margin="0,0,13,0" VerticalAlignment="Center">
+        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE968;" FontSize="19" Foreground="{DynamicResource PrimaryBrush}"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+       <StackPanel VerticalAlignment="Center">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-         <Ellipse Width="8" Height="8" Margin="4,0,7,0">
-          <Ellipse.Style><Style TargetType="Ellipse">
-           <Setter Property="Fill" Value="#94A3B8"/>
-           <Style.Triggers>
-            <DataTrigger Binding="{Binding State}" Value="SUCCESS"><Setter Property="Fill" Value="#10B981"/></DataTrigger>
-            <DataTrigger Binding="{Binding State}" Value="CRON"><Setter Property="Fill" Value="#6366F1"/></DataTrigger>
-            <DataTrigger Binding="{Binding Warning}" Value="True"><Setter Property="Fill" Value="#F59E0B"/></DataTrigger>
-           </Style.Triggers>
-          </Style></Ellipse.Style>
-         </Ellipse>
-         <TextBlock Text="{Binding Label}"/>
+         <TextBlock Text="Trung tâm Điều hành Máy chủ" FontSize="16.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center"/>
+         <Border x:Name="SyncModeBadge" Margin="10,0,0,0" CornerRadius="10" Padding="9,3"
+                 Background="{DynamicResource PillBlueBgBrush}" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+           <Ellipse x:Name="SyncModeDot" Width="7" Height="7" Fill="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+           <TextBlock x:Name="SyncModeText" Text="Chế độ lưu cục bộ" FontSize="11" FontWeight="SemiBold"
+                      Foreground="{DynamicResource PillBlueTextBrush}" VerticalAlignment="Center"/>
+          </StackPanel>
+         </Border>
         </StackPanel>
-       </DataTemplate></DataGridTemplateColumn.CellTemplate>
-      </DataGridTemplateColumn>
-      <DataGridTextColumn Header="vCPU" Binding="{Binding Cpu, StringFormat=0.####, TargetNullValue=—}" Width="80"/>
-      <DataGridTextColumn Header="RAM (MB)" Binding="{Binding Ram, StringFormat=N1, TargetNullValue=—}" Width="95"/>
-      <DataGridTextColumn Header="Mạng (MB)" Binding="{Binding Traffic}" Width="*" MinWidth="143"/>
-      <DataGridTextColumn Header="HTTP" Binding="{Binding Requests, TargetNullValue=—}" Width="72"/>
-      <DataGridTextColumn Header="5xx" Binding="{Binding Errors, TargetNullValue=—}" Width="60"/>
-      <DataGridTextColumn Header="P95 (ms)" Binding="{Binding P95, TargetNullValue=—}" Width="85"/>
-      <DataGridTextColumn Header="Ổ đĩa" Binding="{Binding Storage}" Width="160"/>
-     </DataGrid.Columns>
-    </DataGrid>
-    <TextBlock Name="Empty" Style="{StaticResource Muted}"/>
-    <DockPanel Margin="0,14,0,4">
-     <ComboBox Name="WindowPicker" DockPanel.Dock="Right" Width="105" Height="32" SelectedIndex="0" SelectionChanged="Detail_Changed">
-      <ComboBoxItem Content="1 giờ"/><ComboBoxItem Content="6 giờ"/><ComboBoxItem Content="24 giờ"/><ComboBoxItem Content="7 ngày"/>
-     </ComboBox>
-     <TextBlock x:Name="Title" Style="{StaticResource Heading}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-    </DockPanel>
-    <TextBlock Name="Details" Style="{StaticResource Muted}"/>
-    <UniformGrid Name="Plots" Columns="4" Margin="0,12,0,0"/>
+        <TextBlock x:Name="Status" Style="{StaticResource Muted}" Margin="0,3,12,0"
+                   Text="Mở tức thì từ bản lưu cục bộ · Nhấn «Đồng bộ hóa» khi cần cập nhật dữ liệu mới từ Railway."/>
+       </StackPanel>
+      </StackPanel>
+
+      <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+       <ComboBox x:Name="Project" Width="210" Height="36" SelectionChanged="Filter_Changed"
+                 DisplayMemberPath="Name" SelectedValuePath="Id" Margin="0,0,10,0" VerticalContentAlignment="Center"
+                 ToolTip="Lọc theo dự án Railway"/>
+       <Button x:Name="CancelSyncButton" Content="Hủy" Style="{StaticResource OutlineButton}" Height="36"
+               Padding="14,0" Margin="0,0,8,0" Click="CancelSync_Click" Visibility="Collapsed"/>
+       <Button x:Name="SyncButton" Style="{StaticResource PrimaryGradientButton}" Height="36" Padding="16,0" Click="Refresh_Click"
+               ToolTip="Đọc dữ liệu mới nhất từ Railway CLI và lưu vào bộ nhớ cục bộ">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE895;" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+         <TextBlock x:Name="SyncButtonLabel" Text="Đồng bộ hóa" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </StackPanel>
+       </Button>
+      </StackPanel>
+
+      <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Name="Busy" Height="3" IsIndeterminate="True"
+                   Visibility="Collapsed" Margin="0,12,0,0"/>
+     </Grid>
+    </Border>
+
+    <!-- INLINE NOTICE BANNER (hidden when empty) -->
+    <Border x:Name="NoticeBanner" Background="{DynamicResource SurfaceWarningBgBrush}"
+            BorderBrush="{DynamicResource SurfaceWarningBorderBrush}" BorderThickness="1"
+            CornerRadius="10" Padding="12,9" Margin="0,0,0,12" Visibility="Collapsed">
+     <StackPanel Orientation="Horizontal">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7BA;" FontSize="14" Foreground="{DynamicResource SurfaceWarningTextBrush}"
+                 Margin="0,1,9,0" VerticalAlignment="Top"/>
+      <TextBlock Name="Notice" Foreground="{DynamicResource SurfaceWarningTextBrush}" FontSize="12" TextWrapping="Wrap"/>
+     </StackPanel>
+    </Border>
+
+    <!-- FIRST-TIME EMPTY CACHE PROMPT -->
+    <Border x:Name="EmptyCacheBanner" Style="{StaticResource Panel}" Visibility="Collapsed" Padding="24,20">
+     <DockPanel>
+      <Button DockPanel.Dock="Right" Style="{StaticResource PrimaryGradientButton}" Height="38" Padding="18,0"
+              VerticalAlignment="Center" Click="Refresh_Click" Content="↻   Đồng bộ hóa lần đầu"/>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+       <TextBlock Text="Chưa có ảnh chụp dữ liệu máy chủ trên máy này" FontSize="15" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}"/>
+       <TextBlock Style="{StaticResource Muted}" Margin="0,4,0,0"
+                  Text="Nhấn «Đồng bộ hóa lần đầu» để lấy danh sách dịch vụ, trạng thái triển khai và chi phí từ Railway CLI. Sau khi lưu, các lần mở sau sẽ hiển thị ngay lập tức không cần chờ."/>
+      </StackPanel>
+     </DockPanel>
+    </Border>
+
+    <!-- 4 EXECUTIVE KPI CARDS -->
+    <UniformGrid Name="Cards" Columns="4" Margin="-5,0,-5,0"/>
+
+    <!-- SERVICES & TELEMETRY PANEL -->
+    <Border Style="{StaticResource Panel}">
+     <StackPanel>
+      <Grid Margin="0,0,0,10">
+       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+       </Grid.ColumnDefinitions>
+       <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+        <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource SurfaceInfoBgBrush}" Margin="0,0,9,0" VerticalAlignment="Center">
+         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE753;" FontSize="13" Foreground="{DynamicResource SurfaceInfoTextBrush}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource SectionTitle}" Text="Dịch vụ &amp; Trạng thái Hạ tầng"/>
+          <Border x:Name="ServicesCountPill" Margin="8,0,0,0" CornerRadius="9" Padding="8,2"
+                  Background="{DynamicResource PillSlateBgBrush}" VerticalAlignment="Center">
+           <TextBlock x:Name="ServicesCountText" Text="0 dịch vụ" FontSize="11" FontWeight="SemiBold"
+                      Foreground="{DynamicResource PillSlateTextBrush}"/>
+          </Border>
+         </StackPanel>
+         <TextBlock Style="{StaticResource Muted}" FontSize="11.5" Margin="0,2,0,0"
+                    Text="Bản deploy gần nhất • CPU/RAM tại thời điểm đồng bộ • Lưu lượng HTTP 1 giờ • Chọn dòng để xem chi tiết &amp; biểu đồ."/>
+        </StackPanel>
+       </StackPanel>
+
+       <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBox x:Name="ServiceSearchBox" Width="195" Height="32" Style="{StaticResource ModernTextBox}"
+                 Tag="Tìm tên dịch vụ, dự án..." FontSize="12" Margin="0,0,10,0" VerticalContentAlignment="Center"
+                 TextChanged="ServiceSearch_TextChanged"/>
+        <RadioButton x:Name="FilterAllRadio" GroupName="ServerStateFilter" Content="Tất cả" Style="{StaticResource QuickFilterButton}" IsChecked="True" Checked="StateFilter_Checked"/>
+        <RadioButton x:Name="FilterRunningRadio" GroupName="ServerStateFilter" Content="Đang chạy" Style="{StaticResource QuickFilterButton}" Checked="StateFilter_Checked"/>
+        <RadioButton x:Name="FilterSleepingRadio" GroupName="ServerStateFilter" Content="Đang ngủ" Style="{StaticResource QuickFilterButton}" Checked="StateFilter_Checked"/>
+        <CheckBox Name="Warnings" Content="Chỉ cảnh báo" Click="Filter_Changed" VerticalAlignment="Center" Margin="6,0,0,0"
+                  FontSize="12" FontWeight="SemiBold" ToolTip="Lỗi triển khai, HTTP 5xx hoặc CPU, RAM, ổ đĩa từ 85%"/>
+       </StackPanel>
+      </Grid>
+
+      <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+       <DataGrid x:Name="ServicesGrid" Style="{StaticResource Table}" MaxHeight="340" SelectionChanged="Detail_Changed">
+        <DataGrid.Columns>
+         <DataGridTemplateColumn Header="DỊCH VỤ / MÔI TRƯỜNG" Width="2.1*" MinWidth="200" SortMemberPath="Name">
+          <DataGridTemplateColumn.CellTemplate><DataTemplate>
+           <StackPanel VerticalAlignment="Center" Margin="6,0" ToolTip="{Binding Region}">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+            <TextBlock Text="{Binding Location}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+           </StackPanel>
+          </DataTemplate></DataGridTemplateColumn.CellTemplate>
+         </DataGridTemplateColumn>
+         <DataGridTemplateColumn Header="TRẠNG THÁI" Width="142" SortMemberPath="State">
+          <DataGridTemplateColumn.CellTemplate><DataTemplate>
+           <Border CornerRadius="10" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Border.Style><Style TargetType="Border">
+             <Setter Property="Background" Value="{DynamicResource PillSlateBgBrush}"/>
+             <Style.Triggers>
+              <DataTrigger Binding="{Binding State}" Value="SUCCESS"><Setter Property="Background" Value="{DynamicResource PillGreenBgBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding State}" Value="SLEEPING"><Setter Property="Background" Value="{DynamicResource PillBlueBgBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding State}" Value="CRON"><Setter Property="Background" Value="{DynamicResource PillPurpleBgBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding Warning}" Value="True"><Setter Property="Background" Value="{DynamicResource PillOrangeBgBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding State}" Value="FAILED"><Setter Property="Background" Value="{DynamicResource PillRedBgBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding State}" Value="CRASHED"><Setter Property="Background" Value="{DynamicResource PillRedBgBrush}"/></DataTrigger>
+             </Style.Triggers>
+            </Style></Border.Style>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+             <Ellipse Width="7" Height="7" Margin="0,0,6,0" VerticalAlignment="Center">
+              <Ellipse.Style><Style TargetType="Ellipse">
+               <Setter Property="Fill" Value="#94A3B8"/>
+               <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="SUCCESS"><Setter Property="Fill" Value="#10B981"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="SLEEPING"><Setter Property="Fill" Value="#38BDF8"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="CRON"><Setter Property="Fill" Value="#A78BFA"/></DataTrigger>
+                <DataTrigger Binding="{Binding Warning}" Value="True"><Setter Property="Fill" Value="#F59E0B"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="FAILED"><Setter Property="Fill" Value="#EF4444"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="CRASHED"><Setter Property="Fill" Value="#EF4444"/></DataTrigger>
+               </Style.Triggers>
+              </Style></Ellipse.Style>
+             </Ellipse>
+             <TextBlock Text="{Binding Label}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center">
+              <TextBlock.Style><Style TargetType="TextBlock">
+               <Setter Property="Foreground" Value="{DynamicResource PillSlateTextBrush}"/>
+               <Style.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="SUCCESS"><Setter Property="Foreground" Value="{DynamicResource PillGreenTextBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="SLEEPING"><Setter Property="Foreground" Value="{DynamicResource PillBlueTextBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="CRON"><Setter Property="Foreground" Value="{DynamicResource PillPurpleTextBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding Warning}" Value="True"><Setter Property="Foreground" Value="{DynamicResource PillOrangeTextBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="FAILED"><Setter Property="Foreground" Value="{DynamicResource PillRedTextBrush}"/></DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="CRASHED"><Setter Property="Foreground" Value="{DynamicResource PillRedTextBrush}"/></DataTrigger>
+               </Style.Triggers>
+              </Style></TextBlock.Style>
+             </TextBlock>
+            </StackPanel>
+           </Border>
+          </DataTemplate></DataGridTemplateColumn.CellTemplate>
+         </DataGridTemplateColumn>
+         <DataGridTextColumn Header="vCPU" Binding="{Binding Cpu, StringFormat=0.####, TargetNullValue=—}" Width="82"/>
+         <DataGridTextColumn Header="RAM (MB)" Binding="{Binding Ram, StringFormat=N1, TargetNullValue=—}" Width="96"/>
+         <DataGridTextColumn Header="MẠNG (MB)" Binding="{Binding Traffic}" Width="*" MinWidth="142"/>
+         <DataGridTextColumn Header="HTTP" Binding="{Binding Requests, TargetNullValue=—}" Width="74"/>
+         <DataGridTextColumn Header="5XX" Binding="{Binding Errors, TargetNullValue=—}" Width="62"/>
+         <DataGridTextColumn Header="P95 (MS)" Binding="{Binding P95, TargetNullValue=—}" Width="86"/>
+         <DataGridTextColumn Header="Ổ ĐĨA" Binding="{Binding Storage}" Width="155"/>
+        </DataGrid.Columns>
+       </DataGrid>
+      </Border>
+
+      <TextBlock Name="Empty" Style="{StaticResource Muted}" Margin="4,8,0,0"/>
+
+      <!-- SELECTED SERVICE TELEMETRY SUB-PANEL -->
+      <Border x:Name="TelemetryCard" Style="{StaticResource SubCard}" Margin="0,12,0,0">
+       <StackPanel>
+        <DockPanel Margin="0,0,0,6">
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock x:Name="ChartTimestamp" Style="{StaticResource Muted}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+          <ComboBox Name="WindowPicker" Width="96" Height="32" SelectedIndex="0" SelectionChanged="Detail_Changed" Margin="0,0,8,0" VerticalContentAlignment="Center">
+           <ComboBoxItem Content="1 giờ"/><ComboBoxItem Content="6 giờ"/><ComboBoxItem Content="24 giờ"/><ComboBoxItem Content="7 ngày"/>
+          </ComboBox>
+          <Button x:Name="FetchChartButton" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Click="FetchChart_Click"
+                  ToolTip="Tải chuỗi biểu đồ mới từ Railway CLI cho dịch vụ đang chọn">
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9D2;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center"/>
+            <TextBlock Text="Tải biểu đồ" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+           </StackPanel>
+          </Button>
+         </StackPanel>
+         <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="Title" Style="{StaticResource SectionTitle}" FontSize="14" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Name="Details" Style="{StaticResource Muted}" FontSize="11.5" Margin="0,3,12,0"/>
+         </StackPanel>
+        </DockPanel>
+        <UniformGrid Name="Plots" Columns="4" Margin="-4,8,-4,0"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </Border>
+
+    <!-- SERVER OPERATIONS CONSOLE -->
+    <Border Style="{StaticResource Panel}">
+     <views:ServerOperationsView x:Name="Operations"/>
+    </Border>
+
+    <!-- PROJECT BILLING & COST BREAKDOWN -->
+    <Border Style="{StaticResource Panel}">
+     <StackPanel>
+      <DockPanel Margin="0,0,0,10">
+       <Border x:Name="CostSummaryPill" DockPanel.Dock="Right" CornerRadius="10" Padding="10,4"
+               Background="{DynamicResource SurfaceSuccessBgBrush}" BorderBrush="{DynamicResource SurfaceSuccessBorderBrush}"
+               BorderThickness="1" VerticalAlignment="Center">
+        <TextBlock x:Name="CostSummaryBadgeText" Text="—" FontSize="11.5" FontWeight="SemiBold"
+                   Foreground="{DynamicResource SurfaceSuccessTextBrush}"/>
+       </Border>
+       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource SurfaceSuccessBgBrush}" Margin="0,0,9,0" VerticalAlignment="Center">
+         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8C7;" FontSize="13" Foreground="{DynamicResource SurfaceSuccessTextBrush}"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+         <TextBlock Style="{StaticResource SectionTitle}" Text="Chi phí hạ tầng theo dự án (USD)"/>
+         <TextBlock Style="{StaticResource Muted}" FontSize="11.5" Margin="0,2,0,0"
+                    Text="Tất cả môi trường, trước tín dụng &amp; phí gói · Dự báo tuyến tính sau 24 giờ đầu kỳ · Chọn dự án để xem chi tiết từng dịch vụ."/>
+        </StackPanel>
+       </StackPanel>
+      </DockPanel>
+
+      <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+       <DataGrid Name="CostsGrid" Style="{StaticResource Table}" MaxHeight="300">
+        <DataGrid.Columns>
+         <DataGridTextColumn Header="DỰ ÁN" Binding="{Binding Name}" Width="*" MinWidth="150" FontWeight="SemiBold"/>
+         <DataGridTextColumn Header="KỲ HIỆN TẠI ($)" Binding="{Binding Current, StringFormat=N4, TargetNullValue=—}" Width="118"/>
+         <DataGridTextColumn Header="KỲ TRƯỚC ($)" Binding="{Binding Previous, StringFormat=N2, TargetNullValue=—}" Width="108"/>
+         <DataGridTextColumn Header="DỰ BÁO ($)" Binding="{Binding Forecast, StringFormat=N2, TargetNullValue=—}" Width="102"/>
+         <DataGridTextColumn Header="CHU KỲ" Binding="{Binding Period}" Width="168"/>
+         <DataGridTextColumn Header="WORKSPACE" Binding="{Binding Workspace}" Width="*" MinWidth="145"/>
+        </DataGrid.Columns>
+       </DataGrid>
+      </Border>
+
+      <Border Style="{StaticResource SubCard}" Margin="0,10,0,0" Padding="14,10">
+       <StackPanel>
+        <TextBlock Text="PHÂN BỔ CHI PHÍ DỊCH VỤ (DỰ ÁN ĐANG CHỌN)" FontSize="10.5" FontWeight="Bold"
+                   Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,0,6"/>
+        <TextBlock Text="{Binding SelectedItem.Breakdown, ElementName=CostsGrid, TargetNullValue='Chọn một dự án ở bảng trên để xem phân bổ chi phí từng dịch vụ.'}"
+                   TextWrapping="Wrap" LineHeight="21" FontSize="12" FontFamily="Consolas, Segoe UI"
+                   Foreground="{DynamicResource TextDarkBrush}"/>
+       </StackPanel>
+      </Border>
+     </StackPanel>
+    </Border>
    </StackPanel>
-  </Border>
-  <Border Style="{StaticResource Panel}">
-   <views:ServerOperationsView x:Name="Operations"/>
-  </Border>
-  <Border Style="{StaticResource Panel}">
-   <StackPanel>
-    <TextBlock Style="{StaticResource Heading}" Text="Chi phí theo dự án  ·  USD"/>
-    <TextBlock Style="{StaticResource Muted}" Margin="0,5,0,12" Text="Tất cả môi trường, trước tín dụng và phí gói. Dự báo tuyến tính sau 24 giờ đầu kỳ. Chọn dự án để xem từng dịch vụ."/>
-    <DataGrid Name="CostsGrid" Style="{StaticResource Table}" MaxHeight="320">
-     <DataGrid.Columns>
-      <DataGridTextColumn Header="Dự án" Binding="{Binding Name}" Width="*" MinWidth="145"/>
-      <DataGridTextColumn Header="Kỳ hiện tại" Binding="{Binding Current, StringFormat=N4, TargetNullValue=—}" Width="108"/>
-      <DataGridTextColumn Header="Kỳ trước" Binding="{Binding Previous, StringFormat=N2, TargetNullValue=—}" Width="99"/>
-      <DataGridTextColumn Header="Dự báo" Binding="{Binding Forecast, StringFormat=N2, TargetNullValue=—}" Width="95"/>
-      <DataGridTextColumn Header="Chu kỳ" Binding="{Binding Period}" Width="170"/>
-      <DataGridTextColumn Header="Workspace" Binding="{Binding Workspace}" Width="*" MinWidth="150"/>
-     </DataGrid.Columns>
-    </DataGrid>
-    <TextBlock Text="{Binding SelectedItem.Breakdown, ElementName=CostsGrid}" TextWrapping="Wrap" Margin="4,10,4,0" LineHeight="22" FontSize="12"/>
-   </StackPanel>
-  </Border>
- </StackPanel>
- </TabItem>
- <TabItem x:Name="ProvidersTab" Header="Dịch vụ &amp; AI" Padding="14,7" Visibility="Collapsed">
-  <views:ProviderCostsView x:Name="Providers" Margin="0,12,0,0"/>
- </TabItem>
+  </TabItem>
+
+  <TabItem x:Name="ProvidersTab" Padding="14,8" Visibility="Collapsed">
+   <TabItem.Header>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE9F9;" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
+     <TextBlock Text="Dịch vụ &amp; Chi phí AI" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+    </StackPanel>
+   </TabItem.Header>
+   <views:ProviderCostsView x:Name="Providers" Margin="0,10,0,0"/>
+  </TabItem>
  </TabControl>
 </UserControl>

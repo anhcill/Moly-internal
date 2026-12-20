@@ -512,6 +512,12 @@ public sealed partial class MolyVipSyncService : IMolyVipSyncService
                     ? Truncate(JsonSerializer.Serialize(r.PendingGrantIds), 500)
                     : null;
 
+                var auditError = !r.Success
+                    ? Truncate(r.Message, 1000)
+                    : !string.IsNullOrWhiteSpace(r.EmailWarning)
+                        ? Truncate($"[Cảnh báo email] {r.EmailWarning}", 1000)
+                        : null;
+
                 _db.MolyVipGrantLogs.Add(new MolyVipGrantLog
                 {
                     CompanyId = companyId,
@@ -529,7 +535,7 @@ public sealed partial class MolyVipSyncService : IMolyVipSyncService
                     MolyPendingGrantIdsJson = pendingIdsJson,
                     MolyExpiresAt = EnsureUtc(r.VipExpiresAt),
                     PerformedBy = Truncate(actorName, 200)!,
-                    ErrorMessage = r.Success ? null : Truncate(r.Message, 1000),
+                    ErrorMessage = auditError,
                     CreatedAt = DateTime.UtcNow
                 });
 
@@ -540,7 +546,10 @@ public sealed partial class MolyVipSyncService : IMolyVipSyncService
                     r.Status ?? (r.Success ? "granted" : "failed"),
                     r.Message ?? (r.Success ? "Thành công" : "Thất bại"),
                     r.AllowedSubjects ?? ctx?.Subjects ?? [],
-                    EnsureUtc(r.VipExpiresAt)));
+                    EnsureUtc(r.VipExpiresAt),
+                    r.EmailSent,
+                    r.EmailWarning,
+                    r.Idempotent));
             }
 
             await _db.SaveChangesAsync(ct);
@@ -550,6 +559,8 @@ public sealed partial class MolyVipSyncService : IMolyVipSyncService
         var pendingCount = finalResults.Count(x => x.Success && string.Equals(x.Status, "pending_created", StringComparison.OrdinalIgnoreCase));
         var skippedCount = finalResults.Count(x => x.Success && string.Equals(x.Status, "skipped", StringComparison.OrdinalIgnoreCase));
         var failedCount = finalResults.Count(x => !x.Success);
+        var emailSentCount = finalResults.Count(x => x.Success && x.EmailSent);
+        var emailFailedCount = finalResults.Count(x => x.Success && !string.IsNullOrWhiteSpace(x.EmailWarning));
 
         return Result<GrantMolyVipResponseDto>.Success(new GrantMolyVipResponseDto(
             finalResults.Count,
@@ -557,7 +568,9 @@ public sealed partial class MolyVipSyncService : IMolyVipSyncService
             pendingCount,
             skippedCount,
             failedCount,
-            finalResults));
+            finalResults,
+            emailSentCount,
+            emailFailedCount));
     }
 
     public async Task<Result<RevokeMolyVipResponseDto>> RevokeVipAsync(

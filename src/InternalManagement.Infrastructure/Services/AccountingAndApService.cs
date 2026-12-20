@@ -141,6 +141,7 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
 
         var query = _context.JournalEntries
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(j => j.Lines)
                 .ThenInclude(l => l.Account)
             .Where(j => j.CompanyId == companyId.Value);
@@ -397,18 +398,27 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
             endUtc = new DateTime(activeYear + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7).AddTicks(-1);
         }
 
-        var lines = await _context.JournalLines
+        var grouped = await _context.JournalLines
             .AsNoTracking()
-            .Include(l => l.JournalEntry)
             .Where(l => l.JournalEntry.CompanyId == companyId.Value
                 && l.JournalEntry.Status == "Posted"
                 && l.JournalEntry.EntryDate >= startUtc
-                && l.JournalEntry.EntryDate <= endUtc)
+                && l.JournalEntry.EntryDate <= endUtc
+                && (l.AccountCode.StartsWith("511")
+                    || l.AccountCode.StartsWith("632")
+                    || l.AccountCode.StartsWith("642")))
+            .GroupBy(l => l.AccountCode)
+            .Select(g => new
+            {
+                AccountCode = g.Key,
+                Debit = g.Sum(x => x.DebitAmount),
+                Credit = g.Sum(x => x.CreditAmount)
+            })
             .ToListAsync(ct);
 
-        var revenue = lines.Where(l => l.AccountCode.StartsWith("511", StringComparison.Ordinal)).Sum(l => l.CreditAmount - l.DebitAmount);
-        var cogs = lines.Where(l => l.AccountCode.StartsWith("632", StringComparison.Ordinal)).Sum(l => l.DebitAmount - l.CreditAmount);
-        var opex = lines.Where(l => l.AccountCode.StartsWith("642", StringComparison.Ordinal)).Sum(l => l.DebitAmount - l.CreditAmount);
+        var revenue = grouped.Where(l => l.AccountCode.StartsWith("511", StringComparison.Ordinal)).Sum(l => l.Credit - l.Debit);
+        var cogs = grouped.Where(l => l.AccountCode.StartsWith("632", StringComparison.Ordinal)).Sum(l => l.Debit - l.Credit);
+        var opex = grouped.Where(l => l.AccountCode.StartsWith("642", StringComparison.Ordinal)).Sum(l => l.Debit - l.Credit);
 
         var grossProfit = revenue - cogs;
         var netProfit = grossProfit - opex;

@@ -44,11 +44,11 @@ public sealed class InterviewService : IInterviewService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
+            var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
             companyId = company?.Id ?? Guid.Empty;
         }
 
-        var bu = await _db.BusinessUnits.FirstOrDefaultAsync(b => b.CompanyId == companyId && b.Code == "INTERVIEW", ct);
+        var bu = await _db.BusinessUnits.AsNoTracking().FirstOrDefaultAsync(b => b.CompanyId == companyId && b.Code == "INTERVIEW", ct);
         var buId = bu?.Id ?? _currentUser.BusinessUnitId;
 
         return (companyId.Value, buId);
@@ -366,21 +366,24 @@ public sealed class InterviewService : IInterviewService
     public async Task<Result<InterviewFinancialSummaryDto>> GetFinancialSummaryAsync(CancellationToken ct)
     {
         var (companyId, businessUnitId) = await GetContextAsync(ct);
-        var customers = await _db.InterviewCustomers.AsNoTracking()
+        var grouped = await _db.InterviewCustomers.AsNoTracking()
             .Where(c => c.CompanyId == companyId && (!businessUnitId.HasValue || c.BusinessUnitId == businessUnitId))
+            .GroupBy(c => c.Status)
+            .Select(g => new
+            {
+                Status = g.Key,
+                CustomerCount = g.Count(),
+                SessionCount = g.Sum(c => c.SessionCount),
+                PaidAmount = g.Sum(c => c.PaidAmount)
+            })
             .ToListAsync(ct);
-
-        var totalCustomers = customers.Count;
-        var totalSessions = customers.Sum(c => c.SessionCount);
-        var totalRevenue = customers.Where(c => c.Status == PaymentStatus.Paid).Sum(c => c.PaidAmount);
-        var pendingRevenue = customers.Where(c => c.Status == PaymentStatus.Pending).Sum(c => c.PaidAmount);
 
         var summary = new InterviewFinancialSummaryDto
         {
-            TotalCustomers = totalCustomers,
-            TotalSessions = totalSessions,
-            TotalRevenue = totalRevenue,
-            PendingRevenue = pendingRevenue
+            TotalCustomers = grouped.Sum(x => x.CustomerCount),
+            TotalSessions = grouped.Sum(x => x.SessionCount),
+            TotalRevenue = grouped.Where(x => x.Status == PaymentStatus.Paid).Sum(x => x.PaidAmount),
+            PendingRevenue = grouped.Where(x => x.Status == PaymentStatus.Pending).Sum(x => x.PaidAmount)
         };
 
         return Result<InterviewFinancialSummaryDto>.Success(summary);

@@ -417,11 +417,19 @@ public partial class MainWindow : Window, IDisposable
 
     private void ApiClient_SessionRefreshed(object? sender, ApiClient.LoginResponse session)
     {
-        if (!_rememberSession || string.IsNullOrWhiteSpace(_sessionUsername)) return;
+        if (string.IsNullOrWhiteSpace(_sessionUsername)) return;
 
         try
         {
-            _sessionStore.Save(_sessionUsername, session);
+            if (_rememberSession)
+            {
+                _sessionStore.Save(_sessionUsername, session);
+            }
+            else if (_sessionStore.LoadQuickAccounts().Any(a =>
+                string.Equals(a.Username, _sessionUsername, StringComparison.OrdinalIgnoreCase)))
+            {
+                _sessionStore.SaveQuickAccount(_sessionUsername, session);
+            }
         }
         catch (IOException)
         {
@@ -476,6 +484,7 @@ public partial class MainWindow : Window, IDisposable
         if (LoginContainer.Visibility == Visibility.Visible && AppShellContainer.Visibility != Visibility.Visible)
             return;
 
+        DismissToast();
         ClearRememberedSession();
         ResetSessionState();
         RefreshQuickLoginAccounts();
@@ -610,7 +619,7 @@ public partial class MainWindow : Window, IDisposable
                    $"• Trạng thái máy chủ: {(isHealthy ? "Đang hoạt động (Trực tuyến)" : "Chưa kết nối / Đang kiểm tra")}\n" +
                    "• Giao thức bảo mật: JWT Bearer Token + AES-256 GCM\n" +
                    "• Phân hệ: EdTech, Fashion, HRM, Finance\n" +
-                   "• Phiên bản: v3.0.4 (Windows x64 Enterprise Edition)";
+                   "• Phiên bản: v3.0.5 (Windows x64 Enterprise Edition)";
         MessageBox.Show(info, "Thông tin hệ thống MOLY", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 

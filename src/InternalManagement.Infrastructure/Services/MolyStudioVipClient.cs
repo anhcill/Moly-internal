@@ -73,7 +73,10 @@ public sealed record MolyStudioGrantResultItem(
     int? UserId,
     DateTime? VipExpiresAt,
     IReadOnlyList<string>? AllowedSubjects,
-    IReadOnlyList<int>? PendingGrantIds);
+    IReadOnlyList<int>? PendingGrantIds,
+    bool EmailSent = false,
+    string? EmailWarning = null,
+    bool Idempotent = false);
 
 public sealed record MolyStudioBatchGrantResult(
     bool Success,

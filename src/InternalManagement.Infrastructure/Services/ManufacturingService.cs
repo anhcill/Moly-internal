@@ -28,10 +28,10 @@ public sealed class ManufacturingService : IManufacturingService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            companyId = (await _db.Companies.FirstOrDefaultAsync(x => x.Code == "MOLI", ct))?.Id ?? Guid.Empty;
+            companyId = (await _db.Companies.AsNoTracking().FirstOrDefaultAsync(x => x.Code == "MOLI", ct))?.Id ?? Guid.Empty;
         }
 
-        var businessUnitId = (await _db.BusinessUnits.FirstOrDefaultAsync(
+        var businessUnitId = (await _db.BusinessUnits.AsNoTracking().FirstOrDefaultAsync(
             x => x.CompanyId == companyId && x.Code == "FASHION" && x.IsActive && !x.IsDeleted, ct))?.Id
             ?? _currentUser.BusinessUnitId;
 
@@ -244,6 +244,7 @@ public sealed class ManufacturingService : IManufacturingService
         pageIndex = Math.Max(1, pageIndex);
         pageSize = Math.Clamp(pageSize, 1, 200);
         var query = _db.Boms.AsNoTracking()
+            .AsSplitQuery()
             .Include(x => x.Product)
             .Include(x => x.Items).ThenInclude(x => x.Material)
             .Where(x => x.CompanyId == companyId && x.BusinessUnitId == businessUnitId);
@@ -291,6 +292,16 @@ public sealed class ManufacturingService : IManufacturingService
         }
 
         var plannedQuantity = request.Outputs.Sum(x => x.PlannedQuantity);
+        var avgCostByMaterial = new Dictionary<Guid, decimal>();
+        async Task<decimal> ResolveAvgCostAsync(Guid materialId)
+        {
+            if (avgCostByMaterial.TryGetValue(materialId, out var cached))
+                return cached;
+            var resolved = await GetAverageMaterialCostAsync(materialId, companyId, businessUnitId, ct);
+            avgCostByMaterial[materialId] = resolved;
+            return resolved;
+        }
+
         var plannedMaterialRows = new Dictionary<(Guid MaterialId, string? Size), (decimal Quantity, decimal Cost)>();
         foreach (var output in request.Outputs)
         {
@@ -299,7 +310,7 @@ public sealed class ManufacturingService : IManufacturingService
             foreach (var item in items)
             {
                 var quantity = item.Quantity * (1m + item.WastePercent / 100m) * output.PlannedQuantity;
-                var cost = quantity * await GetAverageMaterialCostAsync(item.MaterialId, companyId, businessUnitId, ct);
+                var cost = quantity * await ResolveAvgCostAsync(item.MaterialId);
                 var key = (item.MaterialId, item.Size);
                 plannedMaterialRows[key] = plannedMaterialRows.TryGetValue(key, out var current)
                     ? (current.Quantity + quantity, current.Cost + cost)
@@ -344,7 +355,7 @@ public sealed class ManufacturingService : IManufacturingService
 
         foreach (var row in plannedMaterialRows)
         {
-            var unitCost = await GetAverageMaterialCostAsync(row.Key.MaterialId, companyId, businessUnitId, ct);
+            var unitCost = await ResolveAvgCostAsync(row.Key.MaterialId);
             order.Materials.Add(new ProductionOrderMaterial
             {
                 ProductionOrderId = order.Id,
@@ -393,6 +404,7 @@ public sealed class ManufacturingService : IManufacturingService
     {
         var (companyId, businessUnitId) = await GetTenantAsync(ct);
         var order = await _db.ProductionOrders
+            .AsSplitQuery()
             .Include(x => x.Product)
             .Include(x => x.Outputs)
             .Include(x => x.Materials)

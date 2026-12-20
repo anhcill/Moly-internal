@@ -33,7 +33,6 @@ public sealed class HrAdvancedService : IHrAdvancedService
 
         var query = _context.LeaveRequests
             .AsNoTracking()
-            .Include(x => x.Employee)
             .Where(x => x.CompanyId == companyId.Value);
 
         if (!string.IsNullOrWhiteSpace(status))
@@ -44,9 +43,24 @@ public sealed class HrAdvancedService : IHrAdvancedService
         var items = await query
             .OrderByDescending(x => x.CreatedAt)
             .Take(200)
+            .Select(x => new LeaveRequestDto(
+                x.Id,
+                x.EmployeeId,
+                x.Employee != null ? x.Employee.EmployeeCode : string.Empty,
+                x.Employee != null ? x.Employee.FullName : string.Empty,
+                x.LeaveType,
+                x.StartDate,
+                x.EndDate,
+                x.TotalDays,
+                x.Reason,
+                x.Status,
+                x.ApprovedByUserId,
+                x.ApprovedAt,
+                x.RejectionReason,
+                x.CreatedAt))
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<LeaveRequestDto>>.Success(items.Select(MapLeave).ToList());
+        return Result<IReadOnlyList<LeaveRequestDto>>.Success(items);
     }
 
     public async Task<Result<LeaveRequestDto>> CreateLeaveRequestAsync(CreateLeaveRequestDto request, CancellationToken ct = default)
@@ -180,7 +194,6 @@ public sealed class HrAdvancedService : IHrAdvancedService
 
         var query = _context.OvertimeRequests
             .AsNoTracking()
-            .Include(x => x.Employee)
             .Where(x => x.CompanyId == companyId.Value);
 
         if (!string.IsNullOrWhiteSpace(status))
@@ -192,9 +205,23 @@ public sealed class HrAdvancedService : IHrAdvancedService
             .OrderByDescending(x => x.WorkDate)
             .ThenByDescending(x => x.CreatedAt)
             .Take(200)
+            .Select(x => new OvertimeRequestDto(
+                x.Id,
+                x.EmployeeId,
+                x.Employee != null ? x.Employee.EmployeeCode : string.Empty,
+                x.Employee != null ? x.Employee.FullName : string.Empty,
+                x.WorkDate,
+                x.Hours,
+                x.Multiplier,
+                x.Reason,
+                x.Status,
+                x.ApprovedByUserId,
+                x.ApprovedAt,
+                x.RejectionReason,
+                x.CreatedAt))
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<OvertimeRequestDto>>.Success(items.Select(MapOvertime).ToList());
+        return Result<IReadOnlyList<OvertimeRequestDto>>.Success(items);
     }
 
     public async Task<Result<OvertimeRequestDto>> CreateOvertimeRequestAsync(CreateOvertimeRequestDto request, CancellationToken ct = default)
@@ -295,7 +322,6 @@ public sealed class HrAdvancedService : IHrAdvancedService
 
         var query = _context.EmployeeContracts
             .AsNoTracking()
-            .Include(x => x.Employee)
             .Where(x => x.CompanyId == companyId.Value && !x.IsDeleted);
 
         if (!string.IsNullOrWhiteSpace(status))
@@ -310,12 +336,50 @@ public sealed class HrAdvancedService : IHrAdvancedService
             query = query.Where(x => x.Status == "Active" && x.EndDate != null && x.EndDate <= limit);
         }
 
-        var items = await query
+        var rows = await query
             .OrderByDescending(x => x.StartDate)
             .Take(200)
+            .Select(c => new
+            {
+                c.Id,
+                c.EmployeeId,
+                EmployeeCode = c.Employee != null ? c.Employee.EmployeeCode : string.Empty,
+                EmployeeName = c.Employee != null ? c.Employee.FullName : string.Empty,
+                c.ContractNumber,
+                c.ContractType,
+                c.StartDate,
+                c.EndDate,
+                c.SignedSalary,
+                c.AttachmentDocumentId,
+                c.Status,
+                c.Notes,
+                c.CreatedAt
+            })
             .ToListAsync(ct);
 
-        return Result<IReadOnlyList<EmployeeContractDto>>.Success(items.Select(c => MapContract(c, today)).ToList());
+        var items = rows.Select(c =>
+        {
+            int? daysRemaining = c.EndDate.HasValue ? c.EndDate.Value.DayNumber - today.DayNumber : null;
+            var isExpiringSoon = c.Status == "Active" && daysRemaining.HasValue && daysRemaining.Value <= 30;
+            return new EmployeeContractDto(
+                c.Id,
+                c.EmployeeId,
+                c.EmployeeCode,
+                c.EmployeeName,
+                c.ContractNumber,
+                c.ContractType,
+                c.StartDate,
+                c.EndDate,
+                c.SignedSalary,
+                c.AttachmentDocumentId,
+                c.Status,
+                isExpiringSoon,
+                daysRemaining,
+                c.Notes,
+                c.CreatedAt);
+        }).ToList();
+
+        return Result<IReadOnlyList<EmployeeContractDto>>.Success(items);
     }
 
     public async Task<Result<EmployeeContractDto>> CreateContractAsync(CreateEmployeeContractRequest request, CancellationToken ct = default)

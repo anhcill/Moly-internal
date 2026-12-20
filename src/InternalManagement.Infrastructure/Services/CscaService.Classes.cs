@@ -25,12 +25,7 @@ public sealed partial class CscaService
         var (companyId, _) = await GetContextAsync(ct);
         var query = _db.CscaClasses
             .AsNoTracking()
-            .Where(c => !c.IsDeleted && c.CompanyId == companyId)
-            .Include(c => c.Students)
-            .Include(c => c.Staff)
-            .Include(c => c.SourceClass)
-            .Include(c => c.CurriculumSourceClass)
-            .AsQueryable();
+            .Where(c => !c.IsDeleted && c.CompanyId == companyId);
 
         if (!string.IsNullOrWhiteSpace(search))
         {
@@ -49,52 +44,103 @@ public sealed partial class CscaService
         }
 
         var count = await query.CountAsync(ct);
-        var items = await query
+        var baseItems = await query
             .OrderByDescending(c => c.CreatedAt)
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
-            .Select(c => new CscaClassDto
+            .Select(c => new
+            {
+                c.Id,
+                c.CourseId,
+                CourseTitle = c.Course.Title,
+                c.Code,
+                c.Name,
+                c.Batch,
+                c.Schedule,
+                c.TuitionFee,
+                c.IsTrial,
+                c.ClassType,
+                c.MolySubjectCode,
+                c.RecordingContentMode,
+                c.SourceClassId,
+                SourceClassCode = c.SourceClass != null ? c.SourceClass.Code : null,
+                SourceClassName = c.SourceClass != null ? c.SourceClass.Name : null,
+                c.CurriculumSourceClassId,
+                CurriculumSourceClassCode = c.CurriculumSourceClass != null ? c.CurriculumSourceClass.Code : null,
+                CurriculumSourceClassName = c.CurriculumSourceClass != null ? c.CurriculumSourceClass.Name : null,
+                c.StartDate,
+                c.EndDate,
+                c.Status,
+                c.CreatedAt
+            })
+            .ToListAsync(ct);
+
+        if (baseItems.Count == 0)
+            return new PaginatedResult<CscaClassDto>([], count, pageIndex, pageSize);
+
+        var pageClassIds = baseItems.Select(x => x.Id).ToList();
+        var studentStats = await _db.CscaClassStudents
+            .AsNoTracking()
+            .Where(s => pageClassIds.Contains(s.ClassId))
+            .GroupBy(s => s.ClassId)
+            .Select(g => new
+            {
+                ClassId = g.Key,
+                StudentCount = g.Count(),
+                DiscountSum = g.Sum(s => s.DiscountAmount),
+                PaidSum = g.Sum(s => s.PaidAmount)
+            })
+            .ToDictionaryAsync(x => x.ClassId, ct);
+
+        var staffCounts = await _db.CscaClassStaffs
+            .AsNoTracking()
+            .Where(st => pageClassIds.Contains(st.ClassId))
+            .GroupBy(st => st.ClassId)
+            .Select(g => new { ClassId = g.Key, StaffCount = g.Count() })
+            .ToDictionaryAsync(x => x.ClassId, x => x.StaffCount, ct);
+
+        var teacherCosts = await GetClassTeacherCostMapAsync(pageClassIds, companyId, ct);
+        var items = baseItems.Select(c =>
+        {
+            var isTrial = c.IsTrial || c.TuitionFee == 0;
+            var stats = studentStats.GetValueOrDefault(c.Id);
+            var studentCount = stats?.StudentCount ?? 0;
+            var discountSum = stats?.DiscountSum ?? 0m;
+            var paidSum = stats?.PaidSum ?? 0m;
+            var cost = teacherCosts[c.Id];
+
+            return new CscaClassDto
             {
                 Id = c.Id,
                 CourseId = c.CourseId,
-                CourseTitle = c.Course.Title,
+                CourseTitle = c.CourseTitle,
                 Code = c.Code,
                 Name = c.Name,
                 Batch = c.Batch,
                 Schedule = c.Schedule,
-                TuitionFee = (c.IsTrial || c.TuitionFee == 0) ? 0 : c.TuitionFee,
-                IsTrial = c.IsTrial || c.TuitionFee == 0,
+                TuitionFee = isTrial ? 0 : c.TuitionFee,
+                IsTrial = isTrial,
                 ClassType = c.ClassType,
                 MolySubjectCode = c.MolySubjectCode,
                 RecordingContentMode = c.RecordingContentMode,
                 SourceClassId = c.SourceClassId,
-                SourceClassCode = c.SourceClass != null ? c.SourceClass.Code : null,
-                SourceClassName = c.SourceClass != null ? c.SourceClass.Name : null,
+                SourceClassCode = c.SourceClassCode,
+                SourceClassName = c.SourceClassName,
                 CurriculumSourceClassId = c.CurriculumSourceClassId,
-                CurriculumSourceClassCode = c.CurriculumSourceClass != null ? c.CurriculumSourceClass.Code : null,
-                CurriculumSourceClassName = c.CurriculumSourceClass != null ? c.CurriculumSourceClass.Name : null,
+                CurriculumSourceClassCode = c.CurriculumSourceClassCode,
+                CurriculumSourceClassName = c.CurriculumSourceClassName,
                 StartDate = c.StartDate,
                 EndDate = c.EndDate,
                 Status = c.Status,
-                StudentCount = c.Students.Count,
-                StaffCount = c.Staff.Count,
-                TotalDiscountAmount = (c.IsTrial || c.TuitionFee == 0) ? 0 : c.Students.Sum(s => s.DiscountAmount),
-                ExpectedRevenue = (c.IsTrial || c.TuitionFee == 0) ? 0 : (c.Students.Count * c.TuitionFee) - c.Students.Sum(s => s.DiscountAmount),
-                TotalRevenue = (c.IsTrial || c.TuitionFee == 0) ? 0 : c.Students.Sum(s => s.PaidAmount),
-                TotalStaffExpense = 0,
-                CreatedAt = c.CreatedAt
-            })
-            .ToListAsync(ct);
-
-        var teacherCosts = await GetClassTeacherCostMapAsync(items.Select(x => x.Id).ToList(), companyId, ct);
-        items = items.Select(item =>
-        {
-            var cost = teacherCosts[item.Id];
-            return item with
-            {
+                StudentCount = studentCount,
+                StaffCount = staffCounts.GetValueOrDefault(c.Id, 0),
+                TotalDiscountAmount = isTrial ? 0 : discountSum,
+                ExpectedRevenue = isTrial ? 0 : (studentCount * c.TuitionFee) - discountSum,
+                TotalRevenue = isTrial ? 0 : paidSum,
                 TotalStaffExpense = cost.AccruedAmount,
                 ProjectedStaffExpense = cost.ProjectedAmount,
-                StaffExpenseLastSyncedAt = cost.LastSyncedAt
+                StaffExpenseLastSyncedAt = cost.LastSyncedAt,
+                CreatedAt = c.CreatedAt
             };
         }).ToList();
 

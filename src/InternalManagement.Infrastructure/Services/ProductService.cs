@@ -31,11 +31,11 @@ public class ProductService : IProductService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
+            var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
             companyId = company?.Id ?? Guid.Empty;
         }
 
-        var fashionBu = await _db.BusinessUnits.FirstOrDefaultAsync(
+        var fashionBu = await _db.BusinessUnits.AsNoTracking().FirstOrDefaultAsync(
             b => b.CompanyId == companyId && b.Code == "FASHION" && b.IsActive && !b.IsDeleted, ct);
         var buId = fashionBu?.Id ?? _currentUser.BusinessUnitId;
 
@@ -80,7 +80,7 @@ public class ProductService : IProductService
     {
         var (companyId, businessUnitId) = await GetCompanyAndBuIdAsync(ct);
 
-        return await _db.ProductVariants
+        var variants = await _db.ProductVariants
             .AsNoTracking()
             .Where(v => v.IsActive &&
                         v.SourcingType == SourcingType.Buy &&
@@ -90,10 +90,11 @@ public class ProductService : IProductService
                         v.Product.BusinessUnitId == businessUnitId)
             .OrderBy(v => v.Product.Name)
             .ThenBy(v => v.Sku)
-            .Select(v => new ProductVariantDto(
+            .Select(v => new
+            {
                 v.Id,
                 v.ProductId,
-                v.Product.Name,
+                ProductName = v.Product.Name,
                 v.Sku,
                 v.Barcode,
                 v.Color,
@@ -101,28 +102,57 @@ public class ProductService : IProductService
                 v.CostPrice,
                 v.SellingPrice,
                 v.IsActive,
-                v.Balances.Sum(b => b.OnHandQuantity),
                 v.CreatedAt,
                 v.SourcingType,
                 v.CostStatus,
-                v.LastActualCostAt))
+                v.LastActualCostAt
+            })
             .ToListAsync(ct);
+
+        if (variants.Count == 0)
+            return [];
+
+        var variantIds = variants.Select(v => v.Id).ToList();
+        var stockByVariant = await _db.InventoryBalances
+            .AsNoTracking()
+            .Where(b => b.CompanyId == companyId && variantIds.Contains(b.ProductVariantId))
+            .GroupBy(b => b.ProductVariantId)
+            .Select(g => new { VariantId = g.Key, OnHand = g.Sum(b => b.OnHandQuantity) })
+            .ToDictionaryAsync(x => x.VariantId, x => x.OnHand, ct);
+
+        return variants.Select(v => new ProductVariantDto(
+            v.Id,
+            v.ProductId,
+            v.ProductName,
+            v.Sku,
+            v.Barcode,
+            v.Color,
+            v.Size,
+            v.CostPrice,
+            v.SellingPrice,
+            v.IsActive,
+            stockByVariant.GetValueOrDefault(v.Id, 0),
+            v.CreatedAt,
+            v.SourcingType,
+            v.CostStatus,
+            v.LastActualCostAt)).ToList();
     }
 
     public async Task<IReadOnlyList<ProductVariantDto>> GetActiveSellableVariantsAsync(CancellationToken ct)
     {
         var (companyId, businessUnitId) = await GetCompanyAndBuIdAsync(ct);
 
-        return await _db.ProductVariants
+        var variants = await _db.ProductVariants
             .AsNoTracking()
             .Where(v => v.IsActive && v.Product.IsActive && !v.Product.IsDeleted &&
                         v.Product.CompanyId == companyId && v.Product.BusinessUnitId == businessUnitId)
             .OrderBy(v => v.Product.Name)
             .ThenBy(v => v.Sku)
-            .Select(v => new ProductVariantDto(
+            .Select(v => new
+            {
                 v.Id,
                 v.ProductId,
-                v.Product.Name,
+                ProductName = v.Product.Name,
                 v.Sku,
                 v.Barcode,
                 v.Color,
@@ -130,18 +160,47 @@ public class ProductService : IProductService
                 v.CostPrice,
                 v.SellingPrice,
                 v.IsActive,
-                v.Balances.Sum(b => b.OnHandQuantity),
                 v.CreatedAt,
                 v.SourcingType,
                 v.CostStatus,
-                v.LastActualCostAt))
+                v.LastActualCostAt
+            })
             .ToListAsync(ct);
+
+        if (variants.Count == 0)
+            return [];
+
+        var variantIds = variants.Select(v => v.Id).ToList();
+        var stockByVariant = await _db.InventoryBalances
+            .AsNoTracking()
+            .Where(b => b.CompanyId == companyId && variantIds.Contains(b.ProductVariantId))
+            .GroupBy(b => b.ProductVariantId)
+            .Select(g => new { VariantId = g.Key, OnHand = g.Sum(b => b.OnHandQuantity) })
+            .ToDictionaryAsync(x => x.VariantId, x => x.OnHand, ct);
+
+        return variants.Select(v => new ProductVariantDto(
+            v.Id,
+            v.ProductId,
+            v.ProductName,
+            v.Sku,
+            v.Barcode,
+            v.Color,
+            v.Size,
+            v.CostPrice,
+            v.SellingPrice,
+            v.IsActive,
+            stockByVariant.GetValueOrDefault(v.Id, 0),
+            v.CreatedAt,
+            v.SourcingType,
+            v.CostStatus,
+            v.LastActualCostAt)).ToList();
     }
 
     public async Task<ProductDetailDto?> GetProductByIdAsync(Guid id, CancellationToken ct)
     {
         var (companyId, businessUnitId) = await GetCompanyAndBuIdAsync(ct);
         var product = await _db.Products
+            .AsNoTracking()
             .Include(p => p.Variants)
                 .ThenInclude(v => v.Balances)
             .AsSplitQuery()
@@ -371,7 +430,7 @@ public class ProductService : IProductService
     public async Task<PaginatedResult<SupplierDto>> GetSuppliersAsync(string? search, int pageIndex, int pageSize, CancellationToken ct)
     {
         var (companyId, businessUnitId) = await GetCompanyAndBuIdAsync(ct);
-        var query = _db.Suppliers.Where(s => s.CompanyId == companyId && s.BusinessUnitId == businessUnitId);
+        var query = _db.Suppliers.AsNoTracking().Where(s => s.CompanyId == companyId && s.BusinessUnitId == businessUnitId);
 
         if (!string.IsNullOrWhiteSpace(search))
         {

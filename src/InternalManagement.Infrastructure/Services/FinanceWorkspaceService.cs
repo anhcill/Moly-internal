@@ -101,13 +101,62 @@ public sealed partial class FinanceWorkspaceService(
 
     private async Task<List<StudentReceivableDto>> GetReceivablesForCompany(Guid company, CancellationToken ct)
     {
-        var students = await Students(company).AsNoTracking().Include(x => x.Class).ToListAsync(ct);
-        var rows = await Scope(db.StudentReceivables.AsNoTracking(), company).ToListAsync(ct);
+        var students = await Students(company)
+            .AsNoTracking()
+            .Where(x => x.PaymentStatus != PaymentStatus.Cancelled)
+            .Select(x => new
+            {
+                x.Id,
+                x.ClassId,
+                x.StudentName,
+                x.PaidAmount,
+                x.PaymentStatus,
+                x.DiscountAmount,
+                x.DebtDueDate,
+                ClassName = x.Class.Name,
+                ClassTuitionFee = x.Class.TuitionFee
+            })
+            .ToListAsync(ct);
+
+        var rows = await Scope(db.StudentReceivables.AsNoTracking(), company)
+            .Select(r => new
+            {
+                r.Id,
+                r.StudentId,
+                r.ClassId,
+                r.DueAmount,
+                r.PaidAmount,
+                r.RefundedAmount,
+                r.DueDate,
+                r.Status
+            })
+            .ToListAsync(ct);
         var byStudent = rows.ToDictionary(x => x.StudentId);
+
         // Older enrollments remain a read-only projection until the first receipt/refund.
         // Their legacy aggregate finance posting is never re-posted by this service.
-        return students.Where(x => x.PaymentStatus != PaymentStatus.Cancelled)
-            .Select(s => ReceivableDto(byStudent.GetValueOrDefault(s.Id) ?? OpeningReceivable(s), s))
+        return students
+            .Select(s =>
+            {
+                if (byStudent.TryGetValue(s.Id, out var row))
+                {
+                    var netPaid = row.PaidAmount - row.RefundedAmount;
+                    var outstanding = row.Status == "Cancelled" ? 0 : Math.Max(0, row.DueAmount - netPaid);
+                    var status = row.Status == "Cancelled" ? "Cancelled" : outstanding == 0 ? "Paid" : "Open";
+                    return new StudentReceivableDto(row.Id, row.StudentId, row.ClassId, s.StudentName, s.ClassName,
+                        row.DueAmount, netPaid, row.RefundedAmount, outstanding, row.DueDate, status,
+                        status == "Cancelled" ? "Đã hủy" : outstanding == 0 ? "Đã thu đủ" : "Chưa thu đủ");
+                }
+
+                var dueAmount = Math.Max(0, s.ClassTuitionFee - s.DiscountAmount);
+                var refunded = s.PaymentStatus == PaymentStatus.Refunded ? s.PaidAmount : 0m;
+                var openNetPaid = s.PaidAmount - refunded;
+                var openOutstanding = Math.Max(0, dueAmount - openNetPaid);
+                var openStatus = openOutstanding == 0 ? "Paid" : "Open";
+                return new StudentReceivableDto(s.Id, s.Id, s.ClassId, s.StudentName, s.ClassName,
+                    dueAmount, openNetPaid, refunded, openOutstanding, s.DebtDueDate, openStatus,
+                    openOutstanding == 0 ? "Đã thu đủ" : "Chưa thu đủ");
+            })
             .OrderBy(x => x.DueDate).ThenBy(x => x.StudentName).ToList();
     }
 
@@ -202,40 +251,127 @@ public sealed partial class FinanceWorkspaceService(
         return Result<StudentReceivableDto>.Success(ReceivableDto(row, student));
     }
 
+    private sealed record TeacherEmployeeSummary(
+        Guid Id,
+        string FullName,
+        string EmployeeCode,
+        string Email,
+        string? Phone,
+        string? Position,
+        string? BankName,
+        string? BankAccountNumber,
+        string? BankAccountHolder,
+        decimal? PartTimeUnitRate);
+
+    private sealed record TeacherWorkspaceDataset(
+        List<Domain.Entities.HrPayroll.CscaTeacherCostSnapshot> AllSnapshots,
+        List<TeacherAdvance> Advances,
+        List<TeacherPayment> Payments,
+        Dictionary<Guid, decimal> AllocationSumsBySnapshot,
+        Dictionary<Guid, TeacherEmployeeSummary> Employees);
+
+    private async Task<TeacherWorkspaceDataset> LoadTeacherWorkspaceDatasetAsync(
+        Guid company,
+        bool includeUnmappedSnapshots,
+        CancellationToken ct)
+    {
+        var snapshotQuery = db.CscaTeacherCostSnapshots.AsNoTracking()
+            .Where(x => x.CompanyId == company && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent);
+        if (!includeUnmappedSnapshots)
+            snapshotQuery = snapshotQuery.Where(x => x.EmployeeId != null);
+        if (currentUser?.BusinessUnitId is { } snapshotUnit)
+            snapshotQuery = snapshotQuery.Where(x => x.BusinessUnitId == snapshotUnit || x.BusinessUnitId == null);
+
+        var allSnapshots = await snapshotQuery.ToListAsync(ct);
+        var advances = await Scope(db.TeacherAdvances.AsNoTracking(), company).ToListAsync(ct);
+        var payments = await Scope(db.TeacherPayments.AsNoTracking(), company).ToListAsync(ct);
+        var allocationSums = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company)
+            .GroupBy(a => a.TeacherCostSnapshotId)
+            .Select(g => new { SnapshotId = g.Key, Amount = g.Sum(a => a.Amount) })
+            .ToDictionaryAsync(x => x.SnapshotId, x => x.Amount, ct);
+
+        var ids = allSnapshots
+            .Where(x => x.EmployeeId.HasValue)
+            .Select(x => x.EmployeeId!.Value)
+            .Concat(advances.Select(x => x.EmployeeId))
+            .Concat(payments.Select(x => x.EmployeeId))
+            .Distinct()
+            .ToList();
+
+        // Snapshot scope is authoritative for imported CSCA teaching costs; a
+        // legacy employee may not yet carry the same business-unit assignment.
+        var employees = ids.Count == 0
+            ? new Dictionary<Guid, TeacherEmployeeSummary>()
+            : await db.Employees.AsNoTracking()
+                .Where(x => x.CompanyId == company && ids.Contains(x.Id) && !x.IsDeleted)
+                .Select(x => new TeacherEmployeeSummary(
+                    x.Id,
+                    x.FullName,
+                    x.EmployeeCode,
+                    x.Email,
+                    x.Phone,
+                    x.Position,
+                    x.BankName,
+                    x.BankAccountNumber,
+                    x.BankAccountHolder,
+                    x.PartTimeUnitRate))
+                .ToDictionaryAsync(x => x.Id, ct);
+
+        return new TeacherWorkspaceDataset(allSnapshots, advances, payments, allocationSums, employees);
+    }
+
     private async Task<List<TeacherCostWorkspaceDto>> GetTeacherCostsForCompany(
         Guid company,
         CancellationToken ct,
         DateTime? periodStart = null,
         DateTime? periodEnd = null)
     {
-        var snapshotQuery = db.CscaTeacherCostSnapshots.AsNoTracking()
-            .Where(x => x.CompanyId == company && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent && x.EmployeeId != null);
-        if (currentUser?.BusinessUnitId is { } snapshotUnit)
-            snapshotQuery = snapshotQuery.Where(x => x.BusinessUnitId == snapshotUnit || x.BusinessUnitId == null);
-        var snapshots = (await snapshotQuery.ToListAsync(ct))
-            .Where(x => !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase) && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase)).ToList();
-        var advances = await Scope(db.TeacherAdvances.AsNoTracking(), company).ToListAsync(ct);
-        var payments = await Scope(db.TeacherPayments.AsNoTracking(), company).ToListAsync(ct);
-        var allocations = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company).ToListAsync(ct);
-        var ids = snapshots.Select(x => x.EmployeeId!.Value).Concat(advances.Select(x => x.EmployeeId)).Concat(payments.Select(x => x.EmployeeId)).Distinct().ToList();
-        var snapshotNames = snapshots.GroupBy(x => x.EmployeeId!.Value)
-            .ToDictionary(x => x.Key, x => x.OrderByDescending(row => row.SourceUpdatedAt ?? row.SourceCalculatedAt).First().TeacherName);
-        // Snapshot scope is authoritative for imported CSCA teaching costs; a
-        // legacy employee may not yet carry the same business-unit assignment.
-        var employees = await db.Employees.AsNoTracking()
-            .Where(x => x.CompanyId == company && ids.Contains(x.Id) && !x.IsDeleted)
-            .ToDictionaryAsync(x => x.Id, ct);
+        var dataset = await LoadTeacherWorkspaceDatasetAsync(company, includeUnmappedSnapshots: false, ct);
+        return BuildTeacherCostsFromDataset(dataset, periodStart, periodEnd);
+    }
+
+    private static List<TeacherCostWorkspaceDto> BuildTeacherCostsFromDataset(
+        TeacherWorkspaceDataset dataset,
+        DateTime? periodStart = null,
+        DateTime? periodEnd = null)
+    {
+        var snapshots = dataset.AllSnapshots
+            .Where(x => x.EmployeeId.HasValue
+                && !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var snapshotsByEmployee = snapshots.ToLookup(x => x.EmployeeId!.Value);
+        var issuedAdvancesByEmployee = dataset.Advances
+            .Where(x => x.Status != "Cancelled")
+            .ToLookup(x => x.EmployeeId);
+        var paymentsByEmployee = dataset.Payments.ToLookup(x => x.EmployeeId);
+
+        var ids = snapshots.Select(x => x.EmployeeId!.Value)
+            .Concat(dataset.Advances.Select(x => x.EmployeeId))
+            .Concat(dataset.Payments.Select(x => x.EmployeeId))
+            .Distinct()
+            .ToList();
+
+        var snapshotNames = snapshotsByEmployee.ToDictionary(
+            g => g.Key,
+            g => g.OrderByDescending(row => row.SourceUpdatedAt ?? row.SourceCalculatedAt).First().TeacherName);
+
+        var employees = dataset.Employees;
+        var allocationSums = dataset.AllocationSumsBySnapshot;
+
         return ids.Where(id => employees.ContainsKey(id) || snapshotNames.ContainsKey(id)).Select(id =>
         {
-            var facts = snapshots.Where(x => x.EmployeeId == id).ToList();
-            var issued = advances.Where(x => x.EmployeeId == id && x.Status != "Cancelled").ToList();
-            var teacherPayments = payments.Where(x => x.EmployeeId == id).ToList();
+            var facts = snapshotsByEmployee[id].ToList();
+            var issued = issuedAdvancesByEmployee[id].ToList();
+            var teacherPayments = paymentsByEmployee[id].ToList();
             var latest = facts.OrderByDescending(x => x.SourceUpdatedAt ?? x.SourceCalculatedAt).FirstOrDefault();
             var grossEarned = facts.Sum(x => x.AccruedAmount);
             var bonus = latest?.BonusAmount ?? 0;
             var deduction = latest?.DeductionAmount ?? 0;
             var earned = Math.Max(0, grossEarned + bonus - deduction);
-            var teachingSettled = facts.Sum(x => Math.Max(IsSourcePaid(x.PaymentStatus, x.PaidAt) ? x.AccruedAmount : 0, allocations.Where(a => a.TeacherCostSnapshotId == x.Id).Sum(a => a.Amount)));
+            var teachingSettled = facts.Sum(x => Math.Max(
+                IsSourcePaid(x.PaymentStatus, x.PaidAt) ? x.AccruedAmount : 0m,
+                allocationSums.GetValueOrDefault(x.Id)));
             var allCompletedFactsPaid = facts.Any(x => x.IsCompleted) && facts.Where(x => x.IsCompleted).All(x => IsSourcePaid(x.PaymentStatus, x.PaidAt));
             var sourceSettled = allCompletedFactsPaid ? earned : 0;
             var localPayments = teacherPayments.Sum(x => x.Amount + x.AdvanceAppliedAmount);
@@ -255,9 +391,11 @@ public sealed partial class FinanceWorkspaceService(
                 return new TeacherAdvanceDto(x.Id, x.Amount, x.ReturnedAmount, x.AppliedAmount + automaticApplied,
                     available - automaticApplied, x.IssuedAt, x.Description);
             }).ToList();
-            var paymentHistory = teacherPayments
+            var orderedPayments = teacherPayments
                 .OrderByDescending(x => x.PaidAt)
                 .ThenByDescending(x => x.CreatedAt)
+                .ToList();
+            var paymentHistory = orderedPayments
                 .Select(x => new TeacherPaymentHistoryDto(x.Id, x.Amount, x.AdvanceAppliedAmount, x.PaidAt, x.Description)
                 {
                     ReceiptCode = x.ReceiptCode,
@@ -274,10 +412,7 @@ public sealed partial class FinanceWorkspaceService(
                     LmsSyncedAt = x.LmsSyncedAt
                 })
                 .ToList();
-            var latestPayment = teacherPayments
-                .OrderByDescending(x => x.PaidAt)
-                .ThenByDescending(x => x.CreatedAt)
-                .FirstOrDefault();
+            var latestPayment = orderedPayments.FirstOrDefault();
             var derivedPaymentStatus = string.Equals(latest?.PaymentStatus, "hold", StringComparison.OrdinalIgnoreCase)
                 ? "hold"
                 : unpaidEarned == 0 && (settled > 0 || string.Equals(latest?.PaymentStatus, "paid", StringComparison.OrdinalIgnoreCase))
@@ -301,8 +436,8 @@ public sealed partial class FinanceWorkspaceService(
                 PaymentStatus = derivedPaymentStatus,
                 PaymentNotes = latestPayment?.Description,
                 PaidAt = latestPayment?.PaidAt ?? latest?.PaidAt,
-                ProofUrl = teacherPayments.OrderByDescending(x => x.PaidAt).Select(x => x.ProofUrl).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u)),
-                ProofFileName = teacherPayments.OrderByDescending(x => x.PaidAt).Select(x => x.ProofFileName).FirstOrDefault(f => !string.IsNullOrWhiteSpace(f)),
+                ProofUrl = orderedPayments.Select(x => x.ProofUrl).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u)),
+                ProofFileName = orderedPayments.Select(x => x.ProofFileName).FirstOrDefault(f => !string.IsNullOrWhiteSpace(f)),
                 LatestPaymentId = latestPayment?.Id,
                 TeacherLmsId = latest?.TeacherLmsId,
                 HourlyRate = employee?.PartTimeUnitRate is > 0m

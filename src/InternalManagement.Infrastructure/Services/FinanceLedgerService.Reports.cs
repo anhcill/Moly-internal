@@ -101,41 +101,60 @@ public sealed partial class FinanceLedgerService
         var technologyEducationIds = businessUnits
             .Where(x => TechnologyEducationBusinessUnitCodes.Contains(x.Code))
             .Select(x => x.Id)
-            .ToList();
+            .ToHashSet();
         var fashionIds = businessUnits
             .Where(x => FashionBusinessUnitCodes.Contains(x.Code))
             .Select(x => x.Id)
-            .ToList();
+            .ToHashSet();
         var recognizedIds = technologyEducationIds.Concat(fashionIds).ToHashSet();
 
         // FinanceTransaction là nguồn duy nhất cho thu, chi và dòng tiền.
-        var transactions = await _db.FinanceTransactions
+        // Push aggregation to SQL instead of loading all transaction rows into memory.
+        var cashBuckets = await _db.FinanceTransactions
             .AsNoTracking()
             .Where(x => x.CompanyId == companyId.Value
                 && x.TransactionDate >= range.From
                 && x.TransactionDate <= range.To)
+            .GroupBy(x => new { x.BusinessUnitId, x.TransactionType })
+            .Select(g => new CashBucketRow(
+                g.Key.BusinessUnitId,
+                g.Key.TransactionType,
+                g.Sum(x => x.Amount),
+                g.Count()))
             .ToListAsync(ct);
 
-        var technologyEducationCash = SummarizeCash(
-            transactions.Where(x => x.BusinessUnitId.HasValue
+        var technologyEducationCash = SummarizeCashBuckets(
+            cashBuckets.Where(x => x.BusinessUnitId.HasValue
                 && technologyEducationIds.Contains(x.BusinessUnitId.Value)));
-        var fashionCash = SummarizeCash(
-            transactions.Where(x => x.BusinessUnitId.HasValue
+        var fashionCash = SummarizeCashBuckets(
+            cashBuckets.Where(x => x.BusinessUnitId.HasValue
                 && fashionIds.Contains(x.BusinessUnitId.Value)));
-        var unclassifiedCash = SummarizeCash(
-            transactions.Where(x => !x.BusinessUnitId.HasValue
+        var unclassifiedCash = SummarizeCashBuckets(
+            cashBuckets.Where(x => !x.BusinessUnitId.HasValue
                 || !recognizedIds.Contains(x.BusinessUnitId.Value)));
 
         // ProfitAllocation là snapshot lợi nhuận của EDTECH/CSCA/INTERVIEW.
         // Chọn bản mới nhất cho mỗi chứng từ để dữ liệu lịch sử/trùng không bị cộng hai lần.
-        var technologyEducationAllocations = await _db.ProfitAllocations
-            .AsNoTracking()
-            .Where(x => x.CompanyId == companyId.Value
-                && x.BusinessUnitId.HasValue
-                && technologyEducationIds.Contains(x.BusinessUnitId.Value)
-                && x.AllocatedAt >= range.From
-                && x.AllocatedAt <= range.To)
-            .ToListAsync(ct);
+        var techBuIdList = technologyEducationIds.ToList();
+        var technologyEducationAllocations = techBuIdList.Count == 0
+            ? []
+            : await _db.ProfitAllocations
+                .AsNoTracking()
+                .Where(x => x.CompanyId == companyId.Value
+                    && x.BusinessUnitId.HasValue
+                    && techBuIdList.Contains(x.BusinessUnitId.Value)
+                    && x.AllocatedAt >= range.From
+                    && x.AllocatedAt <= range.To)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.BusinessUnitId,
+                    x.ReferenceType,
+                    x.ReferenceId,
+                    x.AllocatedAt,
+                    NetAmount = x.IncomeAmount - x.ExpenseAmount
+                })
+                .ToListAsync(ct);
         var latestAllocations = technologyEducationAllocations
             .GroupBy(x => new { x.BusinessUnitId, x.ReferenceType, x.ReferenceId })
             .Select(x => x.OrderByDescending(y => y.AllocatedAt).ThenByDescending(y => y.Id).First())
@@ -144,14 +163,25 @@ public sealed partial class FinanceLedgerService
 
         // OrderCostSnapshot là nguồn duy nhất cho lợi nhuận Fashion. Một đơn có thể
         // được snapshot nhiều lần; chỉ snapshot mới nhất trong kỳ được sử dụng.
-        var fashionSnapshots = await _db.OrderCostSnapshots
-            .AsNoTracking()
-            .Where(x => x.CompanyId == companyId.Value
-                && x.BusinessUnitId.HasValue
-                && fashionIds.Contains(x.BusinessUnitId.Value)
-                && x.SnapshottedAt >= range.From
-                && x.SnapshottedAt <= range.To)
-            .ToListAsync(ct);
+        var fashionBuIdList = fashionIds.ToList();
+        var fashionSnapshots = fashionBuIdList.Count == 0
+            ? []
+            : await _db.OrderCostSnapshots
+                .AsNoTracking()
+                .Where(x => x.CompanyId == companyId.Value
+                    && x.BusinessUnitId.HasValue
+                    && fashionBuIdList.Contains(x.BusinessUnitId.Value)
+                    && x.SnapshottedAt >= range.From
+                    && x.SnapshottedAt <= range.To)
+                .Select(x => new
+                {
+                    x.Id,
+                    x.SalesOrderId,
+                    x.SnapshottedAt,
+                    x.CostStatus,
+                    x.Profit
+                })
+                .ToListAsync(ct);
         var latestFashionSnapshots = fashionSnapshots
             .GroupBy(x => x.SalesOrderId)
             .Select(x => x.OrderByDescending(y => y.SnapshottedAt).ThenByDescending(y => y.Id).First())
@@ -439,9 +469,14 @@ public sealed partial class FinanceLedgerService
         if (fromUtc.HasValue && toUtc.HasValue && toUtc.Value < fromUtc.Value)
             return Result<IReadOnlyList<FinanceAuditEntryDto>>.Failure("Khoảng thời gian không hợp lệ.");
 
+        var clampedTake = Math.Clamp(take, 1, 500);
+        var hasSearch = !string.IsNullOrWhiteSpace(search);
+
         var txQuery = _db.FinanceTransactions
             .AsNoTracking()
-            .Where(x => x.CompanyId == companyId.Value);
+            .Where(x => x.CompanyId == companyId.Value
+                && (x.ReferenceType == null
+                    || (x.ReferenceType != nameof(TeacherPayment) && x.ReferenceType != nameof(TeacherAdvance))));
         if (fromUtc.HasValue)
             txQuery = txQuery.Where(x => x.TransactionDate >= fromUtc.Value);
         if (toUtc.HasValue)
@@ -463,9 +498,54 @@ public sealed partial class FinanceLedgerService
         if (toUtc.HasValue)
             paymentQuery = paymentQuery.Where(x => x.PaidAt <= toUtc.Value);
 
-        var transactions = await txQuery.ToListAsync(ct);
-        var advances = await advanceQuery.ToListAsync(ct);
-        var payments = await paymentQuery.ToListAsync(ct);
+        var txProjected = txQuery
+            .OrderByDescending(x => x.TransactionDate)
+            .ThenByDescending(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.TransactionDate,
+                x.CreatedBy,
+                x.TransactionType,
+                x.Amount,
+                x.Description,
+                x.ReferenceType
+            });
+        var advanceProjected = advanceQuery
+            .OrderByDescending(x => x.IssuedAt)
+            .ThenByDescending(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.EmployeeId,
+                x.IssuedAt,
+                x.CreatedBy,
+                x.Amount,
+                x.Description
+            });
+        var paymentProjected = paymentQuery
+            .OrderByDescending(x => x.PaidAt)
+            .ThenByDescending(x => x.Id)
+            .Select(x => new
+            {
+                x.Id,
+                x.EmployeeId,
+                x.PaidAt,
+                x.CreatedBy,
+                x.Amount,
+                x.Description,
+                x.FinanceTransactionId
+            });
+
+        var transactions = hasSearch
+            ? await txProjected.ToListAsync(ct)
+            : await txProjected.Take(clampedTake).ToListAsync(ct);
+        var advances = hasSearch
+            ? await advanceProjected.ToListAsync(ct)
+            : await advanceProjected.Take(clampedTake).ToListAsync(ct);
+        var payments = hasSearch
+            ? await paymentProjected.ToListAsync(ct)
+            : await paymentProjected.Take(clampedTake).ToListAsync(ct);
 
         var employeeIds = advances.Select(x => x.EmployeeId)
             .Concat(payments.Select(x => x.EmployeeId))
@@ -557,7 +637,7 @@ public sealed partial class FinanceLedgerService
         var result = filtered
             .OrderByDescending(e => e.OccurredAt)
             .ThenByDescending(e => e.Id)
-            .Take(Math.Clamp(take, 1, 500))
+            .Take(clampedTake)
             .ToList();
 
         return Result<IReadOnlyList<FinanceAuditEntryDto>>.Success(result);

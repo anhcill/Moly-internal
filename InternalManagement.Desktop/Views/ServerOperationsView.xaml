@@ -6,159 +6,271 @@
   <Style x:Key="Hint" TargetType="TextBlock">
    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
    <Setter Property="FontSize" Value="12"/><Setter Property="TextWrapping" Value="Wrap"/>
-   <Setter Property="Margin" Value="0,5,0,8"/>
+   <Setter Property="Margin" Value="0,4,0,8"/>
   </Style>
   <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource PrimaryGradientButton}">
-   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="12,0"/>
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="14,0"/>
+   <Setter Property="Margin" Value="0,3,8,3"/>
+  </Style>
+  <Style x:Key="SecondaryAction" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="13,0"/>
+   <Setter Property="Margin" Value="0,3,8,3"/>
+  </Style>
+  <Style x:Key="DangerAction" TargetType="Button" BasedOn="{StaticResource DangerOutlineButton}">
+   <Setter Property="Height" Value="34"/><Setter Property="Padding" Value="13,0"/>
    <Setter Property="Margin" Value="0,3,8,3"/>
   </Style>
   <Style x:Key="ReadTable" TargetType="DataGrid" BasedOn="{StaticResource {x:Type DataGrid}}">
    <Setter Property="IsReadOnly" Value="True"/><Setter Property="AutoGenerateColumns" Value="False"/>
    <Setter Property="SelectionMode" Value="Single"/><Setter Property="HeadersVisibility" Value="Column"/>
-   <Setter Property="MinHeight" Value="92"/><Setter Property="MaxHeight" Value="290"/>
+   <Setter Property="MinHeight" Value="96"/><Setter Property="MaxHeight" Value="290"/>
    <Setter Property="CanUserAddRows" Value="False"/><Setter Property="RowHeight" Value="38"/>
+   <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+   <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource TableLinesBrush}"/>
+   <Setter Property="BorderThickness" Value="0"/>
   </Style>
  </UserControl.Resources>
+
  <StackPanel>
-  <DockPanel>
-   <Button x:Name="QuickBackup" DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Quick_Click"
-     Content="Sao lưu Internal về máy" Visibility="Collapsed"/>
-   <TextBlock Text="Vận hành máy chủ" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+  <!-- OPERATIONS HEADER -->
+  <DockPanel Margin="0,0,0,8">
+   <Button x:Name="QuickBackup" DockPanel.Dock="Right" Style="{StaticResource Action}" Click="Quick_Click" Visibility="Collapsed">
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE74E;" FontSize="12.5" Margin="0,0,7,0" VerticalAlignment="Center"/>
+     <TextBlock Text="Sao lưu Internal về máy" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </StackPanel>
+   </Button>
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+    <Border Width="28" Height="28" CornerRadius="7" Background="{DynamicResource SurfaceAccentBgBrush}" Margin="0,0,9,0" VerticalAlignment="Center">
+     <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE90F;" FontSize="13" Foreground="{DynamicResource SurfaceAccentTextBrush}"
+                HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <StackPanel VerticalAlignment="Center">
+     <TextBlock Text="Bảng điều khiển Vận hành &amp; Sao lưu" FontSize="14.5" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}"/>
+     <TextBlock Name="Target" Style="{StaticResource Hint}" Margin="0,2,0,0"/>
+    </StackPanel>
+   </StackPanel>
   </DockPanel>
-  <TextBlock Name="Target" Style="{StaticResource Hint}"/>
+
   <TabControl Name="Tabs" SelectionChanged="Tab_Changed" Background="Transparent" BorderThickness="0">
-   <TabItem Header="Cảnh báo">
+   <!-- TAB 1: ALERTS -->
+   <TabItem Padding="12,7">
+    <TabItem.Header>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7BA;" FontSize="12" Margin="0,0,6,0" Foreground="#F59E0B" VerticalAlignment="Center"/>
+      <TextBlock Text="Cảnh báo" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+     </StackPanel>
+    </TabItem.Header>
     <StackPanel Margin="0,10,0,0">
      <TextBlock Name="AlertSummary" Style="{StaticResource Hint}"/>
-     <DataGrid Name="Alerts" Style="{StaticResource ReadTable}">
-      <DataGrid.Columns>
-       <DataGridTextColumn Header="Mức độ" Binding="{Binding Severity}" Width="115"/>
-       <DataGridTextColumn Header="Dự án / Môi trường / Dịch vụ" Binding="{Binding Target}" Width="2*" MinWidth="260"/>
-       <DataGridTextColumn Header="Nội dung" Binding="{Binding Message}" Width="3*" MinWidth="270"/>
-      </DataGrid.Columns>
-     </DataGrid>
+     <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+      <DataGrid Name="Alerts" Style="{StaticResource ReadTable}">
+       <DataGrid.Columns>
+        <DataGridTemplateColumn Header="MỨC ĐỘ" Width="125" SortMemberPath="Severity">
+         <DataGridTemplateColumn.CellTemplate><DataTemplate>
+          <Border CornerRadius="9" Padding="8,2.5" HorizontalAlignment="Left" VerticalAlignment="Center">
+           <Border.Style><Style TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource PillOrangeBgBrush}"/>
+            <Style.Triggers>
+             <DataTrigger Binding="{Binding Severity}" Value="Sự cố"><Setter Property="Background" Value="{DynamicResource PillRedBgBrush}"/></DataTrigger>
+             <DataTrigger Binding="{Binding Severity}" Value="Nhắc việc"><Setter Property="Background" Value="{DynamicResource PillBlueBgBrush}"/></DataTrigger>
+            </Style.Triggers>
+           </Style></Border.Style>
+           <TextBlock Text="{Binding Severity}" FontSize="11" FontWeight="SemiBold">
+            <TextBlock.Style><Style TargetType="TextBlock">
+             <Setter Property="Foreground" Value="{DynamicResource PillOrangeTextBrush}"/>
+             <Style.Triggers>
+              <DataTrigger Binding="{Binding Severity}" Value="Sự cố"><Setter Property="Foreground" Value="{DynamicResource PillRedTextBrush}"/></DataTrigger>
+              <DataTrigger Binding="{Binding Severity}" Value="Nhắc việc"><Setter Property="Foreground" Value="{DynamicResource PillBlueTextBrush}"/></DataTrigger>
+             </Style.Triggers>
+            </Style></TextBlock.Style>
+           </TextBlock>
+          </Border>
+         </DataTemplate></DataGridTemplateColumn.CellTemplate>
+        </DataGridTemplateColumn>
+        <DataGridTextColumn Header="DỰ ÁN / MÔI TRƯỜNG / DỊCH VỤ" Binding="{Binding Target}" Width="2*" MinWidth="250" FontWeight="SemiBold"/>
+        <DataGridTextColumn Header="NỘI DUNG CẢNH BÁO" Binding="{Binding Message}" Width="3*" MinWidth="270"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </Border>
     </StackPanel>
    </TabItem>
-   <TabItem Header="Nhật ký">
+
+   <!-- TAB 2: LOGS -->
+   <TabItem Padding="12,7">
+    <TabItem.Header>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE756;" FontSize="12" Margin="0,0,6,0" Foreground="#38BDF8" VerticalAlignment="Center"/>
+      <TextBlock Text="Nhật ký (Logs)" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+     </StackPanel>
+    </TabItem.Header>
     <StackPanel Margin="0,10,0,0">
-     <WrapPanel>
-      <ComboBox Name="SourcePicker" Width="120" Height="33" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="Source_Changed">
-       <ComboBoxItem Content="Ứng dụng"/><ComboBoxItem Content="Build"/><ComboBoxItem Content="HTTP"/>
-      </ComboBox>
-      <ComboBox Name="Range" Width="90" Height="33" SelectedIndex="1" Margin="0,0,8,0" SelectionChanged="Source_Changed">
-       <ComboBoxItem Content="1 giờ"/><ComboBoxItem Content="24 giờ"/><ComboBoxItem Content="7 ngày"/>
-      </ComboBox>
-      <ComboBox Name="Level" Width="109" Height="33" SelectedIndex="0" Margin="0,0,8,0" SelectionChanged="Search_Changed">
-       <ComboBoxItem Content="Tất cả"/><ComboBoxItem Content="ERROR"/><ComboBoxItem Content="WARN"/><ComboBoxItem Content="INFO"/>
-      </ComboBox>
-      <TextBox Name="Search" Width="165" Height="33" Margin="0,0,8,0" ToolTip="Tìm nội dung hoặc nhóm lỗi" TextChanged="Search_Changed"/>
-      <Button Content="Tải log" Click="Fetch_Click" Style="{StaticResource Action}"/>
-      <CheckBox Name="Live" Content="30 giây/lần" IsChecked="False" VerticalAlignment="Center" Click="Live_Click"/>
-     </WrapPanel>
+     <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+      <WrapPanel VerticalAlignment="Center">
+       <ComboBox Name="SourcePicker" Width="120" Height="33" SelectedIndex="0" Margin="0,2,8,2" SelectionChanged="Source_Changed" VerticalContentAlignment="Center">
+        <ComboBoxItem Content="Ứng dụng"/><ComboBoxItem Content="Build"/><ComboBoxItem Content="HTTP"/>
+       </ComboBox>
+       <ComboBox Name="Range" Width="92" Height="33" SelectedIndex="1" Margin="0,2,8,2" SelectionChanged="Source_Changed" VerticalContentAlignment="Center">
+        <ComboBoxItem Content="1 giờ"/><ComboBoxItem Content="24 giờ"/><ComboBoxItem Content="7 ngày"/>
+       </ComboBox>
+       <ComboBox Name="Level" Width="105" Height="33" SelectedIndex="0" Margin="0,2,8,2" SelectionChanged="Search_Changed" VerticalContentAlignment="Center">
+        <ComboBoxItem Content="Tất cả"/><ComboBoxItem Content="ERROR"/><ComboBoxItem Content="WARN"/><ComboBoxItem Content="INFO"/>
+       </ComboBox>
+       <TextBox Name="Search" Width="185" Height="33" Margin="0,2,8,2" Style="{StaticResource ModernTextBox}" Tag="Tìm nội dung, nhóm lỗi..."
+                ToolTip="Tìm nội dung hoặc nhóm lỗi" TextChanged="Search_Changed" VerticalContentAlignment="Center"/>
+       <Button Content="↻  Tải log" Click="Fetch_Click" Style="{StaticResource Action}"/>
+       <CheckBox Name="Live" Content="Tự tải 30 giây/lần" IsChecked="False" VerticalAlignment="Center" Margin="4,0,0,0" Click="Live_Click"/>
+      </WrapPanel>
+     </Border>
      <TextBlock Name="LogSummary" Style="{StaticResource Hint}"/>
-     <DataGrid Name="Logs" Style="{StaticResource ReadTable}">
-      <DataGrid.Columns>
-       <DataGridTextColumn Header="Thời gian" Binding="{Binding Time,StringFormat=dd/MM HH:mm:ss}" Width="135"/>
-       <DataGridTextColumn Header="Mức" Binding="{Binding Level}" Width="90"/>
-       <DataGridTextColumn Header="Nhóm" Binding="{Binding Type}" Width="105"/>
-       <DataGridTextColumn Header="Nội dung" Binding="{Binding Text}" Width="*" MinWidth="240"/>
-      </DataGrid.Columns>
-     </DataGrid>
-     <TextBlock Text="{Binding SelectedItem.Text,ElementName=Logs}" TextWrapping="Wrap" Margin="4,8,4,0"/>
+     <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+      <DataGrid Name="Logs" Style="{StaticResource ReadTable}">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding Time,StringFormat=dd/MM HH:mm:ss}" Width="135"/>
+        <DataGridTextColumn Header="MỨC" Binding="{Binding Level}" Width="86" FontWeight="SemiBold"/>
+        <DataGridTextColumn Header="NHÓM" Binding="{Binding Type}" Width="105"/>
+        <DataGridTextColumn Header="NỘI DUNG" Binding="{Binding Text}" Width="*" MinWidth="240"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </Border>
+     <Border Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,8,0,0">
+      <TextBlock Text="{Binding SelectedItem.Text,ElementName=Logs,TargetNullValue='Chọn một dòng nhật ký ở bảng trên để xem đầy đủ nội dung.'}"
+                 TextWrapping="Wrap" FontFamily="Consolas, Segoe UI" FontSize="12" Foreground="{DynamicResource TextDarkBrush}"/>
+     </Border>
     </StackPanel>
    </TabItem>
-   <TabItem Header="Lịch sử deploy">
+
+   <!-- TAB 3: DEPLOY HISTORY -->
+   <TabItem Padding="12,7">
+    <TabItem.Header>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE81C;" FontSize="12" Margin="0,0,6,0" Foreground="#A78BFA" VerticalAlignment="Center"/>
+      <TextBlock Text="Lịch sử deploy" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+     </StackPanel>
+    </TabItem.Header>
     <StackPanel Margin="0,10,0,0">
-     <WrapPanel>
-      <Button Content="Làm mới lịch sử" Click="Fetch_Click" Style="{StaticResource Action}"/>
-      <Button Content="Log ứng dụng" Click="DeployLog_Click" Tag="0" Style="{StaticResource Action}"/>
-      <Button Content="Log build" Click="DeployLog_Click" Tag="1" Style="{StaticResource Action}"/>
+     <WrapPanel Margin="0,0,0,8">
+      <Button Content="↻  Làm mới lịch sử" Click="Fetch_Click" Style="{StaticResource Action}"/>
+      <Button Content="Xem log ứng dụng" Click="DeployLog_Click" Tag="0" Style="{StaticResource SecondaryAction}"/>
+      <Button Content="Xem log build" Click="DeployLog_Click" Tag="1" Style="{StaticResource SecondaryAction}"/>
      </WrapPanel>
-     <DataGrid Name="Deploys" Style="{StaticResource ReadTable}">
-      <DataGrid.Columns>
-       <DataGridTextColumn Header="Thời gian" Binding="{Binding Time,StringFormat=dd/MM/yy HH:mm}" Width="148"/>
-       <DataGridTextColumn Header="Trạng thái" Binding="{Binding State}" Width="130"/>
-       <DataGridTextColumn Header="Nhánh" Binding="{Binding Branch}" Width="110"/>
-       <DataGridTextColumn Header="Commit" Binding="{Binding Commit}" Width="99"/>
-       <DataGridTextColumn Header="Nội dung" Binding="{Binding Summary}" Width="*" MinWidth="200"/>
-      </DataGrid.Columns>
-     </DataGrid>
-     <TextBlock Text="{Binding SelectedItem.Summary,ElementName=Deploys}" TextWrapping="Wrap"/>
+     <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+      <DataGrid Name="Deploys" Style="{StaticResource ReadTable}">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding Time,StringFormat=dd/MM/yy HH:mm}" Width="148"/>
+        <DataGridTextColumn Header="TRẠNG THÁI" Binding="{Binding State}" Width="130" FontWeight="SemiBold"/>
+        <DataGridTextColumn Header="NHÁNH" Binding="{Binding Branch}" Width="110"/>
+        <DataGridTextColumn Header="COMMIT" Binding="{Binding Commit}" Width="99"/>
+        <DataGridTextColumn Header="NỘI DUNG" Binding="{Binding Summary}" Width="*" MinWidth="200"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </Border>
+     <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,8,0,0">
+      <TextBlock Text="{Binding SelectedItem.Summary,ElementName=Deploys,TargetNullValue='Chọn một bản deploy để xem mô tả commit.'}"
+                 TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextDarkBrush}"/>
+     </Border>
     </StackPanel>
    </TabItem>
-   <TabItem Name="ControlTab" Header="Điều khiển" Visibility="Collapsed">
+
+   <!-- TAB 4: CONTROL -->
+   <TabItem Name="ControlTab" Padding="12,7" Visibility="Collapsed">
+    <TabItem.Header>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7E8;" FontSize="12" Margin="0,0,6,0" Foreground="#EF4444" VerticalAlignment="Center"/>
+      <TextBlock Text="Điều khiển" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+     </StackPanel>
+    </TabItem.Header>
     <StackPanel Margin="0,12,0,0">
-     <Border Background="#15868AF5" CornerRadius="8" Padding="12,9">
+     <Border Background="{DynamicResource SurfaceAccentBgBrush}" BorderBrush="{DynamicResource SurfaceAccentBorderBrush}" BorderThickness="1" CornerRadius="10" Padding="14,11">
       <DockPanel>
-       <Button DockPanel.Dock="Right" Name="ReadState" Content="Đọc trạng thái" Style="{StaticResource Action}" Click="ReadState_Click"/>
+       <Button DockPanel.Dock="Right" Name="ReadState" Content="Đọc trạng thái thực tế" Style="{StaticResource Action}" Click="ReadState_Click"/>
        <StackPanel VerticalAlignment="Center">
-        <TextBlock Name="ModeLabel" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        <TextBlock Name="ActiveVersion" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock Name="ModeLabel" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" TextWrapping="Wrap"/>
+        <TextBlock Name="ActiveVersion" Style="{StaticResource Hint}" Margin="0,4,12,0"/>
        </StackPanel>
       </DockPanel>
      </Border>
-     <TextBlock Name="ControlStatus" TextWrapping="Wrap" Margin="0,10,0,8"/>
+     <TextBlock Name="ControlStatus" TextWrapping="Wrap" FontSize="12.5" FontWeight="SemiBold" Margin="2,10,0,8"/>
      <StackPanel Name="ActionPanel" IsEnabled="False">
-      <WrapPanel>
-       <Button Content="Restart" Tag="Restart" Click="Plan_Click" Style="{StaticResource Action}"/>
-       <Button Content="Redeploy" Tag="Redeploy" Click="Plan_Click" Style="{StaticResource Action}"/>
-       <Button Name="MaintenanceOn" Content="Bật bảo trì" Tag="MaintenanceOn" Click="Plan_Click" Style="{StaticResource Action}"/>
-       <Button Name="MaintenanceOff" Content="Tắt bảo trì" Tag="MaintenanceOff" Click="Plan_Click" Style="{StaticResource Action}"/>
-      </WrapPanel>
-      <TextBlock Name="MaintenanceInfo" Style="{StaticResource Hint}"/>
-      <DockPanel>
-       <Button Name="Rollback" DockPanel.Dock="Right" Content="Rollback mã nguồn" Tag="Rollback" Click="Plan_Click" Style="{StaticResource Action}"/>
-       <ComboBox Name="PriorBuild" DisplayMemberPath="Caption" Height="34" Margin="0,0,10,0" SelectionChanged="Prior_Changed" ToolTip="Chọn commit cũ của cùng dịch vụ và môi trường"/>
-      </DockPanel>
-      <TextBlock Name="CandidateInfo" Style="{StaticResource Hint}"/>
+      <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="12">
+       <StackPanel>
+        <WrapPanel Margin="0,0,0,4">
+         <Button Content="Restart dịch vụ" Tag="Restart" Click="Plan_Click" Style="{StaticResource SecondaryAction}"/>
+         <Button Content="Redeploy mới nhất" Tag="Redeploy" Click="Plan_Click" Style="{StaticResource SecondaryAction}"/>
+         <Button Name="MaintenanceOn" Content="Bật chế độ bảo trì" Tag="MaintenanceOn" Click="Plan_Click" Style="{StaticResource DangerAction}"/>
+         <Button Name="MaintenanceOff" Content="Tắt bảo trì" Tag="MaintenanceOff" Click="Plan_Click" Style="{StaticResource Action}"/>
+        </WrapPanel>
+        <TextBlock Name="MaintenanceInfo" Style="{StaticResource Hint}"/>
+        <DockPanel Margin="0,4,0,0">
+         <Button Name="Rollback" DockPanel.Dock="Right" Content="Rollback mã nguồn" Tag="Rollback" Click="Plan_Click" Style="{StaticResource DangerAction}"/>
+         <ComboBox Name="PriorBuild" DisplayMemberPath="Caption" Height="34" Margin="0,0,10,0" SelectionChanged="Prior_Changed" VerticalContentAlignment="Center"
+                   ToolTip="Chọn commit cũ của cùng dịch vụ và môi trường"/>
+        </DockPanel>
+        <TextBlock Name="CandidateInfo" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+       </StackPanel>
+      </Border>
      </StackPanel>
-     <Border Name="Review" Visibility="Collapsed" CornerRadius="8" Padding="14" BorderThickness="1" BorderBrush="#D97706" Margin="0,8,0,0">
+     <Border Name="Review" Visibility="Collapsed" Background="{DynamicResource SurfaceWarningBgBrush}" CornerRadius="10" Padding="14"
+             BorderThickness="1" BorderBrush="{DynamicResource SurfaceWarningBorderBrush}" Margin="0,10,0,0">
       <StackPanel>
-       <TextBlock Name="ReviewTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
-       <TextBlock Name="Impact" TextWrapping="Wrap" Margin="0,8"/>
-       <TextBox Name="CommandPreview" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Padding="8" MinHeight="48" Height="Auto"/>
-       <TextBlock Name="Challenge" TextWrapping="Wrap" Margin="0,10,0,4"/>
+       <TextBlock Name="ReviewTitle" FontWeight="Bold" FontSize="14.5" Foreground="{DynamicResource SurfaceWarningTextBrush}" TextWrapping="Wrap"/>
+       <TextBlock Name="Impact" TextWrapping="Wrap" Margin="0,8" FontSize="12.5"/>
+       <TextBox Name="CommandPreview" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" Padding="10,8" MinHeight="48" Height="Auto"/>
+       <TextBlock Name="Challenge" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,10,0,5"/>
        <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0">
          <Button Name="ExecuteControl" Style="{StaticResource Action}" Click="ExecuteControl_Click" IsEnabled="False"/>
-         <Button Content="Hủy" Click="Discard_Click" Style="{StaticResource Action}"/>
+         <Button Content="Hủy" Click="Discard_Click" Style="{StaticResource SecondaryAction}"/>
         </StackPanel>
-        <TextBox Name="ConfirmText" Height="35" TextChanged="ConfirmText_Changed" MaxLength="240"/>
+        <TextBox Name="ConfirmText" Height="35" Style="{StaticResource ModernTextBox}" TextChanged="ConfirmText_Changed" MaxLength="240" VerticalContentAlignment="Center"/>
        </DockPanel>
       </StackPanel>
      </Border>
-     <Button Content="Mở nhật ký thao tác trên máy" HorizontalAlignment="Left" Style="{StaticResource Action}" Click="Audit_Click"/>
+     <Button Content="Mở nhật ký thao tác trên máy" HorizontalAlignment="Left" Style="{StaticResource SecondaryAction}" Margin="0,10,0,0" Click="Audit_Click"/>
     </StackPanel>
    </TabItem>
-   <TabItem Name="DbTab" Header="Database &amp; Backup" Visibility="Collapsed">
+
+   <!-- TAB 5: DATABASE & BACKUP -->
+   <TabItem Name="DbTab" Padding="12,7" Visibility="Collapsed">
+    <TabItem.Header>
+     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xEE94;" FontSize="12" Margin="0,0,6,0" Foreground="#10B981" VerticalAlignment="Center"/>
+      <TextBlock Text="Database &amp; Backup" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+     </StackPanel>
+    </TabItem.Header>
     <StackPanel Margin="0,10,0,0">
-     <WrapPanel>
-      <ComboBox Name="Databases" Width="325" Height="35" DisplayMemberPath="Caption" SelectionChanged="Db_Changed" Margin="0,0,8,0"/>
-      <Button Content="Kiểm tra DB" Style="{StaticResource Action}" Click="Inspect_Click"/>
-      <Button Content="Sao lưu ngay" Style="{StaticResource Action}" Click="Backup_Click"/>
-      <Button Content="Mở thư mục" Style="{StaticResource Action}" Click="Folder_Click"/>
-     </WrapPanel>
+     <Border Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
+      <WrapPanel VerticalAlignment="Center">
+       <ComboBox Name="Databases" Width="320" Height="34" DisplayMemberPath="Caption" SelectionChanged="Db_Changed" Margin="0,2,8,2" VerticalContentAlignment="Center"/>
+       <Button Content="Kiểm tra DB" Style="{StaticResource SecondaryAction}" Click="Inspect_Click"/>
+       <Button Content="Sao lưu ngay" Style="{StaticResource Action}" Click="Backup_Click"/>
+       <Button Content="Mở thư mục" Style="{StaticResource SecondaryAction}" Click="Folder_Click"/>
+      </WrapPanel>
+     </Border>
      <TextBlock Name="DatabaseInfo" Style="{StaticResource Hint}"/>
-     <CheckBox Name="Daily" Click="Daily_Click" Content="Tự sao lưu sau 24 giờ khi SuperAdmin đang đăng nhập trên máy này"/>
+     <CheckBox Name="Daily" Click="Daily_Click" Margin="0,2,0,6" Content="Tự sao lưu sau 24 giờ khi SuperAdmin đang đăng nhập trên máy này"/>
      <TextBlock Name="ArchiveInfo" Style="{StaticResource Hint}"/>
-     <DataGrid Name="Archives" Style="{StaticResource ReadTable}">
-      <DataGrid.Columns>
-       <DataGridTextColumn Header="Tạo lúc" Binding="{Binding Created,StringFormat=dd/MM/yyyy HH:mm:ss}" Width="2*"/>
-       <DataGridTextColumn Header="Dung lượng" Binding="{Binding Size}" Width="*"/>
-       <DataGridTextColumn Header="Mã kiểm tra" Binding="{Binding Checksum}" Width="*"/>
-       <DataGridTextColumn Header="Lần thử khôi phục" Binding="{Binding Restored}" Width="2*"/>
-      </DataGrid.Columns>
-     </DataGrid>
-     <WrapPanel>
-      <Button Content="Kiểm tra toàn vẹn" Style="{StaticResource Action}" Click="Verify_Click"/>
-      <Button Content="Lưu bản sao…" Style="{StaticResource Action}" Click="Export_Click"/>
-      <Button Content="Khôi phục thử trên máy" Style="{StaticResource Action}" Click="Restore_Click"/>
+     <Border BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1" CornerRadius="10" Padding="2" Background="{DynamicResource TableBgBrush}">
+      <DataGrid Name="Archives" Style="{StaticResource ReadTable}">
+       <DataGrid.Columns>
+        <DataGridTextColumn Header="TẠO LÚC" Binding="{Binding Created,StringFormat=dd/MM/yyyy HH:mm:ss}" Width="2*"/>
+        <DataGridTextColumn Header="DUNG LƯỢNG" Binding="{Binding Size}" Width="*"/>
+        <DataGridTextColumn Header="MÃ KIỂM TRA (SHA-256)" Binding="{Binding Checksum}" Width="*"/>
+        <DataGridTextColumn Header="LẦN THỬ KHÔI PHỤC" Binding="{Binding Restored}" Width="2*"/>
+       </DataGrid.Columns>
+      </DataGrid>
+     </Border>
+     <WrapPanel Margin="0,8,0,0">
+      <Button Content="Kiểm tra toàn vẹn" Style="{StaticResource SecondaryAction}" Click="Verify_Click"/>
+      <Button Content="Lưu bản sao…" Style="{StaticResource SecondaryAction}" Click="Export_Click"/>
+      <Button Content="Khôi phục thử trên máy" Style="{StaticResource SecondaryAction}" Click="Restore_Click"/>
      </WrapPanel>
-     <TextBlock Name="DbStatus" TextWrapping="Wrap" Margin="0,6,0,4"/>
+     <TextBlock Name="DbStatus" TextWrapping="Wrap" FontSize="12.5" FontWeight="SemiBold" Margin="2,8,0,4"/>
     </StackPanel>
    </TabItem>
   </TabControl>
-  <ProgressBar Name="Progress" Height="3" Margin="0,6" Visibility="Collapsed" IsIndeterminate="True"/>
+
+  <ProgressBar Name="Progress" Height="3" Margin="0,8,0,4" Visibility="Collapsed" IsIndeterminate="True"/>
   <TextBlock Name="Feed" Style="{StaticResource Hint}"/>
  </StackPanel>
 </UserControl>

@@ -37,7 +37,7 @@ public partial class MainWindow
 
     private async Task LoadEmployeesAsync()
     {
-        if (!_isUiReady) return;
+        if (!_isUiReady || _currentUser is null) return;
 
         try
         {
@@ -54,12 +54,15 @@ public partial class MainWindow
 
     private void EmployeeSearch_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_isUiReady) _ = DebounceSearchAsync(SegmentViewKey("employees-search"), "Đang tìm nhân sự...", LoadEmployeesAsync);
+        if (!_isUiReady || _currentUser is null || ViewEmployeesContainer.Visibility != Visibility.Visible) return;
+        _ = DebounceSearchAsync(SegmentViewKey("employees-search"), "Đang tìm nhân sự...", LoadEmployeesAsync);
     }
 
     private void EmployeeDeptFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUiReady) _ = DebounceSearchAsync(SegmentViewKey("employees-filter"), "Đang lọc nhân sự...", LoadEmployeesAsync);
+        if (!_isUiReady || _currentUser is null || ViewEmployeesContainer.Visibility != Visibility.Visible) return;
+        if (EmployeeViewModel.IsRefreshingDepartments) return;
+        _ = DebounceSearchAsync(SegmentViewKey("employees-filter"), "Đang lọc nhân sự...", LoadEmployeesAsync);
     }
     private void RefreshEmployees_Click(object sender, RoutedEventArgs e) => _ = RunWithBusyAsync("Đang tải danh sách nhân sự...", () => LoadEmployeesAsync());
 

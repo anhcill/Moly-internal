@@ -35,6 +35,7 @@ public partial class MainWindow
 
     private void DashboardScopeChanged(object? sender, DashboardScopeChangedEventArgs e)
     {
+        if (!_isUiReady || _currentUser is null) return;
         _isDashboardScopeSelectionSyncing = true;
         try
         {
@@ -377,7 +378,7 @@ public partial class MainWindow
 
     private void CostBreakEvenFilters_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_isUiReady || ViewFinanceHubContainer.Visibility != Visibility.Visible) return;
+        if (!_isUiReady || _currentUser is null || ViewFinanceHubContainer.Visibility != Visibility.Visible) return;
         InvalidateLoadedView("cost-break-even");
         _ = RunWithBusyAsync(
             "Đang cập nhật phạm vi phân tích...",

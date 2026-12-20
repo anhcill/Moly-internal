@@ -42,7 +42,7 @@ public sealed class EmployeeService : IEmployeeService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
+            var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
             companyId = company?.Id ?? Guid.Empty;
         }
 
@@ -161,11 +161,41 @@ public sealed class EmployeeService : IEmployeeService
         var companyId = await GetCompanyIdAsync(ct);
         var emp = await _db.Employees
             .AsNoTracking()
-            .Include(e => e.Department)
-            .Include(e => e.User)
-            .Include(e => e.AttendanceRecords)
-            .Include(e => e.Payslips)
-            .FirstOrDefaultAsync(e => e.Id == id && !e.IsDeleted && e.CompanyId == companyId, ct);
+            .Where(e => e.Id == id && !e.IsDeleted && e.CompanyId == companyId)
+            .Select(e => new
+            {
+                e.Id,
+                e.CompanyId,
+                e.BusinessUnitId,
+                e.DepartmentId,
+                DepartmentName = e.Department != null ? e.Department.Name : null,
+                e.UserId,
+                Username = e.User != null ? e.User.Username : null,
+                e.EmployeeCode,
+                e.FullName,
+                e.Email,
+                e.Phone,
+                e.Position,
+                e.BaseSalary,
+                e.JoinedDate,
+                e.Status,
+                e.CreatedAt,
+                AttendanceCount = e.AttendanceRecords.Count,
+                PayslipCount = e.Payslips.Count,
+                e.EmploymentType,
+                e.PartTimeCalculationMethod,
+                e.PartTimeUnitRate,
+                e.CvUrlOrPath,
+                e.ProfessionalSummary,
+                e.Skills,
+                e.Experience,
+                e.StatusChangedAt,
+                e.StatusReason,
+                e.HasSocialInsurance,
+                e.InsuranceSalaryBase,
+                e.DependentsCount
+            })
+            .FirstOrDefaultAsync(ct);
 
         if (emp == null)
         {
@@ -185,9 +215,9 @@ public sealed class EmployeeService : IEmployeeService
             emp.BusinessUnitId,
             businessUnitName,
             emp.DepartmentId,
-            emp.Department?.Name,
+            emp.DepartmentName,
             emp.UserId,
-            emp.User?.Username,
+            emp.Username,
             emp.EmployeeCode,
             emp.FullName,
             emp.Email,
@@ -197,8 +227,8 @@ public sealed class EmployeeService : IEmployeeService
             emp.JoinedDate,
             emp.Status,
             emp.CreatedAt,
-            emp.AttendanceRecords.Count,
-            emp.Payslips.Count,
+            emp.AttendanceCount,
+            emp.PayslipCount,
             emp.EmploymentType,
             GetEmploymentTypeNameVi(emp.EmploymentType),
             emp.PartTimeCalculationMethod,
@@ -793,6 +823,7 @@ public sealed class EmployeeService : IEmployeeService
         LoadLinkedTeacherClassesAsync(Employee employee, CancellationToken ct)
     {
         var classes = await _db.CscaClasses
+            .AsSplitQuery()
             .Include(cls => cls.Staff)
             .ThenInclude(staff => staff.Employee)
             .Include(cls => cls.Students)

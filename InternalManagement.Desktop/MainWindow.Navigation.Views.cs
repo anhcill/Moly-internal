@@ -66,8 +66,10 @@ public partial class MainWindow
             SetViewStatus("Đã sẵn sàng");
             _ = LoadViewOnceAsync("dashboard", "Đang cập nhật chỉ số tổng quan...", async () =>
             {
-                _cachedBusinessUnits = await _apiClient.GetBusinessUnitProfitSummaryAsync() ?? new List<ApiClient.BusinessUnitProfitItem>();
-                await LoadDashboardMetricsAsync();
+                var businessUnitsTask = LoadBusinessUnitsSafeAsync();
+                var metricsTask = LoadDashboardMetricsAsync();
+                await Task.WhenAll(businessUnitsTask, metricsTask);
+                _cachedBusinessUnits = await businessUnitsTask;
             }, "Tổng hợp doanh thu, học viên, nhân sự & tồn kho toàn hệ thống");
         }
         else if (IsEducationNavigationItem(sender))
@@ -269,5 +271,17 @@ public partial class MainWindow
         if (ViewUsersRolesContainer != null) ViewUsersRolesContainer.Visibility = Visibility.Collapsed;
         if (ViewCompanySettingsContainer != null) ViewCompanySettingsContainer.Visibility = Visibility.Collapsed;
         if (ViewCrmContainer != null) ViewCrmContainer.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task<List<ApiClient.BusinessUnitProfitItem>> LoadBusinessUnitsSafeAsync()
+    {
+        try
+        {
+            return await _apiClient.GetBusinessUnitProfitSummaryAsync() ?? new List<ApiClient.BusinessUnitProfitItem>();
+        }
+        catch
+        {
+            return new List<ApiClient.BusinessUnitProfitItem>();
+        }
     }
 }

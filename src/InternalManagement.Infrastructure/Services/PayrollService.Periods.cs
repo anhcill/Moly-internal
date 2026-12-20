@@ -24,9 +24,7 @@ public sealed partial class PayrollService
             companyId, businessUnitId, businessSegment, ct);
         var query = _db.PayrollPeriods
             .AsNoTracking()
-            .Where(p => p.CompanyId == companyId)
-            .Include(p => p.Payslips)
-            .AsQueryable();
+            .Where(p => p.CompanyId == companyId);
 
         if (scopedBusinessUnitIds != null)
         {
@@ -73,6 +71,7 @@ public sealed partial class PayrollService
         var companyId = await GetCompanyIdAsync(ct);
         var period = await _db.PayrollPeriods
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(p => p.Payslips)
                 .ThenInclude(ps => ps.Employee)
                     .ThenInclude(e => e.Department)

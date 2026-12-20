@@ -19,6 +19,7 @@ public sealed partial class WarehouseOpsService
 
         var transfers = await _db.StockTransfers
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(t => t.FromWarehouse)
             .Include(t => t.ToWarehouse)
             .Include(t => t.Items)
@@ -248,6 +249,7 @@ public sealed partial class WarehouseOpsService
 
         var stocktakes = await _db.Stocktakes
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(s => s.Warehouse)
             .Include(s => s.Items)
                 .ThenInclude(i => i.ProductVariant)

@@ -33,14 +33,14 @@ public sealed class EdTechService : IEdTechService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
+            var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
             companyId = company?.Id ?? Guid.Empty;
         }
 
         var buId = _currentUser.BusinessUnitId;
         if (!buId.HasValue || buId.Value == Guid.Empty)
         {
-            var bu = await _db.BusinessUnits.FirstOrDefaultAsync(b => b.CompanyId == companyId && b.Code == "EDTECH", ct);
+            var bu = await _db.BusinessUnits.AsNoTracking().FirstOrDefaultAsync(b => b.CompanyId == companyId && b.Code == "EDTECH", ct);
             buId = bu?.Id;
         }
 
@@ -70,8 +70,6 @@ public sealed class EdTechService : IEdTechService
         var (companyId, _) = await GetContextAsync(ct);
         var query = _db.Courses
             .AsNoTracking()
-            .Include(c => c.Modules)
-            .Include(c => c.CscaClasses)
             .AsQueryable();
         if (companyId != Guid.Empty)
             query = query.Where(c => c.CompanyId == companyId);
@@ -89,6 +87,7 @@ public sealed class EdTechService : IEdTechService
 
         var count = await query.CountAsync(ct);
         var items = await query
+            .AsSplitQuery()
             .OrderByDescending(c => c.CreatedAt)
             .Skip((pageIndex - 1) * pageSize)
             .Take(pageSize)
@@ -122,37 +121,36 @@ public sealed class EdTechService : IEdTechService
     public async Task<Result<CourseDto>> GetCourseByIdAsync(Guid id, CancellationToken ct)
     {
         var (companyId, _) = await GetContextAsync(ct);
-        var course = await _db.Courses
+        var dto = await _db.Courses
             .AsNoTracking()
-            .Include(c => c.Modules)
-            .Include(c => c.CscaClasses)
-            .FirstOrDefaultAsync(c => c.Id == id && (companyId == Guid.Empty || c.CompanyId == companyId), ct);
-
-        if (course == null)
-            return Result<CourseDto>.Failure("Không tìm thấy khóa học.");
-
-        var dto = new CourseDto
-        {
-            Id = course.Id,
-            CourseSourceId = course.CourseSourceId,
-            Title = course.Title,
-            Slug = course.Slug,
-            Description = course.Description,
-            ThumbnailUrl = course.ThumbnailUrl,
-            Price = course.Price,
-            Status = course.Status,
-            Version = course.Version,
-            ModuleCount = course.Modules.Count,
-            ClassCount = course.CscaClasses.Count(cscaClass => !cscaClass.IsDeleted),
-            CreatedAt = course.CreatedAt,
-            UpdatedAt = course.UpdatedAt,
-            Modules = course.Modules.OrderBy(m => m.OrderIndex).Select(m => new CourseModuleDto
+            .AsSplitQuery()
+            .Where(c => c.Id == id && (companyId == Guid.Empty || c.CompanyId == companyId))
+            .Select(c => new CourseDto
             {
-                Id = m.Id,
-                Title = m.Title,
-                OrderIndex = m.OrderIndex
-            }).ToList()
-        };
+                Id = c.Id,
+                CourseSourceId = c.CourseSourceId,
+                Title = c.Title,
+                Slug = c.Slug,
+                Description = c.Description,
+                ThumbnailUrl = c.ThumbnailUrl,
+                Price = c.Price,
+                Status = c.Status,
+                Version = c.Version,
+                ModuleCount = c.Modules.Count,
+                ClassCount = c.CscaClasses.Count(cscaClass => !cscaClass.IsDeleted),
+                CreatedAt = c.CreatedAt,
+                UpdatedAt = c.UpdatedAt,
+                Modules = c.Modules.OrderBy(m => m.OrderIndex).Select(m => new CourseModuleDto
+                {
+                    Id = m.Id,
+                    Title = m.Title,
+                    OrderIndex = m.OrderIndex
+                }).ToList()
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (dto == null)
+            return Result<CourseDto>.Failure("Không tìm thấy khóa học.");
 
         return Result<CourseDto>.Success(dto);
     }
@@ -274,6 +272,7 @@ public sealed class EdTechService : IEdTechService
         var (companyId, _) = await GetContextAsync(ct);
         var query = _db.Questions
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(q => q.QuestionBank)
             .Include(q => q.Subject)
             .Include(q => q.Topic)
@@ -318,6 +317,7 @@ public sealed class EdTechService : IEdTechService
         var (companyId, _) = await GetContextAsync(ct);
         var question = await _db.Questions
             .AsNoTracking()
+            .AsSplitQuery()
             .Include(q => q.QuestionBank)
             .Include(q => q.Subject)
             .Include(q => q.Topic)
@@ -582,8 +582,6 @@ public sealed class EdTechService : IEdTechService
         var (companyId, _) = await GetContextAsync(ct);
         var query = _db.EdTechCustomers
             .AsNoTracking()
-            .Include(c => c.Subscriptions)
-            .Include(c => c.Payments)
             .AsQueryable();
         if (companyId != Guid.Empty)
             query = query.Where(c => c.CompanyId == companyId);

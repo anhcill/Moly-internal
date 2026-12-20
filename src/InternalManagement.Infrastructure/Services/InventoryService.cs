@@ -48,7 +48,7 @@ public class InventoryService : IInventoryService
         var companyId = _currentUser.CompanyId;
         if (!companyId.HasValue || companyId.Value == Guid.Empty)
         {
-            var company = await _db.Companies.FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
+            var company = await _db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Code == "MOLI", ct);
             companyId = company?.Id ?? Guid.Empty;
         }
 
@@ -456,16 +456,19 @@ public class InventoryService : IInventoryService
         if (request.Items.GroupBy(x => x.ProductVariantId).Any(group => group.Count() > 1))
             return Result<PurchaseReceiptDto>.Failure("Mỗi SKU chỉ được xuất hiện một lần trong một phiếu nhập.");
 
-        var validatedItems = new List<(CreatePurchaseReceiptItemRequest Request, ProductVariant Variant)>();
+        var requestedVariantIds = request.Items.Select(x => x.ProductVariantId).Distinct().ToList();
+        var variantsById = await _db.ProductVariants
+            .Include(v => v.Product)
+            .Where(v => requestedVariantIds.Contains(v.Id) &&
+                        v.Product.CompanyId == companyId &&
+                        v.Product.BusinessUnitId == businessUnitId &&
+                        !v.Product.IsDeleted && v.IsActive)
+            .ToDictionaryAsync(v => v.Id, ct);
+
+        var validatedItems = new List<(CreatePurchaseReceiptItemRequest Request, ProductVariant Variant)>(request.Items.Count);
         foreach (var itemReq in request.Items)
         {
-            var variant = await _db.ProductVariants
-                .Include(v => v.Product)
-                .FirstOrDefaultAsync(v => v.Id == itemReq.ProductVariantId &&
-                                           v.Product.CompanyId == companyId &&
-                                           v.Product.BusinessUnitId == businessUnitId &&
-                                           !v.Product.IsDeleted && v.IsActive, ct);
-            if (variant == null)
+            if (!variantsById.TryGetValue(itemReq.ProductVariantId, out var variant))
                 return Result<PurchaseReceiptDto>.Failure($"Biến thể sản phẩm {itemReq.ProductVariantId} không tồn tại trong đơn vị Thời trang.");
             if (variant.SourcingType != SourcingType.Buy)
                 return Result<PurchaseReceiptDto>.Failure($"SKU {variant.Sku} là hàng MAKE (tự sản xuất), không được lập phiếu nhập thành phẩm. Hãy dùng quy trình sản xuất hoặc chuyển SKU sang BUY.");
@@ -498,12 +501,15 @@ public class InventoryService : IInventoryService
             Items = new List<PurchaseReceiptItem>()
         };
 
+        var existingBalances = await _db.InventoryBalances
+            .Where(b => b.CompanyId == companyId && b.BusinessUnitId == businessUnitId &&
+                        b.WarehouseId == warehouse.Id && requestedVariantIds.Contains(b.ProductVariantId))
+            .ToDictionaryAsync(b => b.ProductVariantId, ct);
+
         decimal totalAmount = 0;
         foreach (var (itemReq, variant) in validatedItems)
         {
-            var balance = await _db.InventoryBalances.FirstOrDefaultAsync(
-                b => b.CompanyId == companyId && b.BusinessUnitId == businessUnitId &&
-                     b.WarehouseId == warehouse.Id && b.ProductVariantId == itemReq.ProductVariantId, ct);
+            existingBalances.TryGetValue(itemReq.ProductVariantId, out var balance);
             var previousOnHand = balance?.OnHandQuantity ?? 0;
             var previousCost = variant.CostPrice;
 
@@ -681,13 +687,18 @@ public class InventoryService : IInventoryService
         if (string.Equals(receipt.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
             return Result<PurchaseReceiptDto>.Failure("Phiếu nhập này đã được hủy trước đó.");
 
+        var cancelVariantIds = receipt.Items.Select(x => x.ProductVariantId).Distinct().ToList();
+        var loadedBalances = cancelVariantIds.Count == 0
+            ? new Dictionary<Guid, InventoryBalance>()
+            : await _db.InventoryBalances
+                .Where(b => b.CompanyId == companyId && b.BusinessUnitId == businessUnitId &&
+                            b.WarehouseId == receipt.WarehouseId && cancelVariantIds.Contains(b.ProductVariantId))
+                .ToDictionaryAsync(b => b.ProductVariantId, ct);
+
         var balances = new Dictionary<Guid, InventoryBalance>();
         foreach (var item in receipt.Items)
         {
-            var balance = await _db.InventoryBalances.FirstOrDefaultAsync(b =>
-                b.CompanyId == companyId && b.BusinessUnitId == businessUnitId &&
-                b.WarehouseId == receipt.WarehouseId && b.ProductVariantId == item.ProductVariantId, ct);
-            if (balance == null || balance.AvailableQuantity < item.Quantity)
+            if (!loadedBalances.TryGetValue(item.ProductVariantId, out var balance) || balance.AvailableQuantity < item.Quantity)
                 return Result<PurchaseReceiptDto>.Failure(
                     $"Không thể hủy {receipt.ReceiptNumber}: SKU {item.ProductVariant.Sku} không còn đủ tồn khả dụng để hoàn kho. Hãy xử lý các đơn giữ hàng/giao hàng trước.");
             balances[item.ProductVariantId] = balance;

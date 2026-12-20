@@ -156,7 +156,6 @@ public sealed class NotificationService : INotificationService
                 // 1. Overdue or upcoming CSCA student tuition debt (due within 3 days)
                 var dueStudents = await _context.CscaClassStudents
                     .AsNoTracking()
-                    .Include(s => s.Class)
                     .Where(s => s.Class.CompanyId == cid
                         && !s.Class.IsDeleted
                         && !s.Class.IsTrial
@@ -164,10 +163,12 @@ public sealed class NotificationService : INotificationService
                         && s.PaymentStatus != PaymentStatus.Paid
                         && s.DebtDueDate != null
                         && s.DebtDueDate <= debtThresholdUtc)
+                    .Select(s => new { s.Class.TuitionFee, s.DiscountAmount, s.PaidAmount })
                     .ToListAsync(ct);
 
                 var overdueList = dueStudents
-                    .Where(s => Math.Max(0m, s.Class.TuitionFee - s.DiscountAmount - s.PaidAmount) > 0m)
+                    .Select(s => Math.Max(0m, s.TuitionFee - s.DiscountAmount - s.PaidAmount))
+                    .Where(debt => debt > 0m)
                     .ToList();
 
                 if (overdueList.Count > 0)
@@ -175,7 +176,7 @@ public sealed class NotificationService : INotificationService
                     var key = $"{dayTag}:debt:summary";
                     if (existingKeys.Add(key))
                     {
-                        var totalDebt = overdueList.Sum(s => Math.Max(0m, s.Class.TuitionFee - s.DiscountAmount - s.PaidAmount));
+                        var totalDebt = overdueList.Sum();
                         var vi = CultureInfo.GetCultureInfo("vi-VN");
                         var msg = $"Có {overdueList.Count} học viên CSCA đến hạn / quá hạn đóng học phí với tổng công nợ {totalDebt.ToString("N0", vi)} đ.";
                         _context.AppNotifications.Add(new AppNotification
@@ -197,9 +198,8 @@ public sealed class NotificationService : INotificationService
                 // 2. Low inventory stock (<= 5 units on hand)
                 var lowStockItems = await _context.InventoryBalances
                     .AsNoTracking()
-                    .Include(b => b.ProductVariant)
-                        .ThenInclude(v => v.Product)
                     .Where(b => b.CompanyId == cid && !b.ProductVariant.Product.IsDeleted && b.OnHandQuantity <= 5)
+                    .Select(b => new { b.ProductVariant.Sku, b.OnHandQuantity })
                     .Take(50)
                     .ToListAsync(ct);
 
@@ -208,7 +208,7 @@ public sealed class NotificationService : INotificationService
                     var key = $"{dayTag}:inventory:lowstock";
                     if (existingKeys.Add(key))
                     {
-                        var sampleSkus = string.Join(", ", lowStockItems.Take(3).Select(x => $"{x.ProductVariant.Sku} ({x.OnHandQuantity})"));
+                        var sampleSkus = string.Join(", ", lowStockItems.Take(3).Select(x => $"{x.Sku} ({x.OnHandQuantity})"));
                         var msg = $"Phát hiện {lowStockItems.Count} SKU tồn kho thấp (≤ 5): {sampleSkus}" + (lowStockItems.Count > 3 ? "…" : ".");
                         _context.AppNotifications.Add(new AppNotification
                         {
@@ -290,12 +290,12 @@ public sealed class NotificationService : INotificationService
                 var contractThreshold = todayDateOnly.AddDays(30);
                 var expiringContracts = await _context.EmployeeContracts
                     .AsNoTracking()
-                    .Include(c => c.Employee)
                     .Where(c => c.CompanyId == cid
                         && !c.IsDeleted
                         && c.Status == "Active"
                         && c.EndDate != null
                         && c.EndDate <= contractThreshold)
+                    .Select(c => new { EmployeeFullName = c.Employee.FullName, c.EndDate })
                     .ToListAsync(ct);
 
                 if (expiringContracts.Count > 0)
@@ -303,7 +303,7 @@ public sealed class NotificationService : INotificationService
                     var key = $"{dayTag}:hr:contracts-expiring";
                     if (existingKeys.Add(key))
                     {
-                        var sampleNames = string.Join(", ", expiringContracts.Take(3).Select(c => $"{c.Employee.FullName} ({c.EndDate:dd/MM})"));
+                        var sampleNames = string.Join(", ", expiringContracts.Take(3).Select(c => $"{c.EmployeeFullName} ({c.EndDate:dd/MM})"));
                         var msg = $"Có {expiringContracts.Count} hợp đồng lao động sắp hết hạn (≤ 30 ngày): {sampleNames}" + (expiringContracts.Count > 3 ? "…" : ".");
                         _context.AppNotifications.Add(new AppNotification
                         {

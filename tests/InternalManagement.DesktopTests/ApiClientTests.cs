@@ -125,6 +125,154 @@ public sealed class ApiClientTests
     }
 
     [Fact]
+    public async Task ExpiredRestoredSession_ProactivelyRefreshesBeforeSendingRequest()
+    {
+        var employeeRequests = 0;
+        var refreshCount = 0;
+        using var httpClient = new HttpClient(new StubHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/refresh-token", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref refreshCount);
+                return Task.FromResult(JsonResponse(new ApiClient.ApiEnvelope<ApiClient.LoginResponse>(
+                    true, Session("fresh-access", "fresh-refresh"), null)));
+            }
+
+            Interlocked.Increment(ref employeeRequests);
+            Assert.Equal("fresh-access", request.Headers.Authorization?.Parameter);
+            return Task.FromResult(JsonResponse(EmptyPage));
+        })) { BaseAddress = new Uri("http://localhost/") };
+        using var apiClient = new ApiClient(httpClient);
+        apiClient.RestoreSession(new ApiClient.LoginResponse(
+            "expired-access",
+            "valid-refresh",
+            DateTime.UtcNow.AddMinutes(-10),
+            new ApiClient.UserInfo(Guid.NewGuid(), "admin", "admin@example.test", "Admin", [], [])));
+
+        var employees = await apiClient.GetEmployeesAsync();
+
+        Assert.NotNull(employees);
+        Assert.Equal(1, refreshCount);
+        Assert.Equal(1, employeeRequests);
+        Assert.False(apiClient.RequiresAuthentication);
+    }
+
+    [Fact]
+    public async Task RequestStartedBeforeSessionRestore_WaitsForInFlightRefreshInsteadOfRetryingExpiredToken()
+    {
+        var unauthenticatedStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowUnauthenticatedResponse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowRefreshResponse = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var expiredTokenUsedCount = 0;
+        var refreshCount = 0;
+
+        using var httpClient = new HttpClient(new StubHandler(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/refresh-token", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref refreshCount);
+                refreshStarted.TrySetResult(true);
+                await allowRefreshResponse.Task.WaitAsync(ct);
+                return JsonResponse(new ApiClient.ApiEnvelope<ApiClient.LoginResponse>(
+                    true, Session("fresh-access", "fresh-refresh"), null));
+            }
+
+            var bearer = request.Headers.Authorization?.Parameter;
+            if (bearer is null)
+            {
+                unauthenticatedStarted.TrySetResult(true);
+                await allowUnauthenticatedResponse.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+
+            if (bearer == "expired-access")
+            {
+                Interlocked.Increment(ref expiredTokenUsedCount);
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+
+            Assert.Equal("fresh-access", bearer);
+            return JsonResponse(EmptyPage);
+        })) { BaseAddress = new Uri("http://localhost/") };
+        using var apiClient = new ApiClient(httpClient);
+
+        // Request 1 starts before session restore (no auth header yet).
+        var employeesTask = apiClient.GetEmployeesAsync();
+        await unauthenticatedStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Startup restores expired session and begins slow cold-start refresh.
+        apiClient.RestoreSession(new ApiClient.LoginResponse(
+            "expired-access",
+            "valid-refresh",
+            DateTime.UtcNow.AddHours(-2),
+            new ApiClient.UserInfo(Guid.NewGuid(), "admin", "admin@example.test", "Admin", [], [])));
+        var startupRefreshTask = apiClient.RefreshTokenAsync();
+        await refreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // Request 1 gets 401 while startup refresh is still running.
+        allowUnauthenticatedResponse.TrySetResult(true);
+        await Task.Delay(50);
+
+        // Complete startup refresh; Request 1 must wait and retry with fresh-access (never expired-access).
+        allowRefreshResponse.TrySetResult(true);
+        Assert.True(await startupRefreshTask.WaitAsync(TimeSpan.FromSeconds(5)));
+        var employees = await employeesTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.NotNull(employees);
+        Assert.Equal(0, expiredTokenUsedCount);
+        Assert.Equal(1, refreshCount);
+        Assert.False(apiClient.RequiresAuthentication);
+    }
+
+    [Fact]
+    public async Task ParallelUnauthorizedRequests_WhenRefreshRejected_DoNotSendUnauthenticatedRetry()
+    {
+        var bothOldRequestsSent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldRequestCount = 0;
+        var unauthenticatedRetryCount = 0;
+        var refreshCount = 0;
+
+        using var httpClient = new HttpClient(new StubHandler(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/refresh-token", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref refreshCount);
+                await Task.Delay(50, ct);
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = JsonContent.Create(new ApiClient.ApiEnvelope<ApiClient.LoginResponse>(
+                        false, null, "Refresh token đã hết hạn."))
+                };
+            }
+
+            if (request.Headers.Authorization?.Parameter == "old-access")
+            {
+                if (Interlocked.Increment(ref oldRequestCount) == 2)
+                    bothOldRequestsSent.TrySetResult(true);
+                await bothOldRequestsSent.Task.WaitAsync(ct);
+                return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            }
+
+            Interlocked.Increment(ref unauthenticatedRetryCount);
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        })) { BaseAddress = new Uri("http://localhost/") };
+        using var apiClient = new ApiClient(httpClient);
+        apiClient.RestoreSession(Session("old-access", "old-refresh"));
+        var expirationEvents = 0;
+        apiClient.AuthenticationExpired += (_, _) => Interlocked.Increment(ref expirationEvents);
+
+        var results = await Task.WhenAll(apiClient.GetEmployeesAsync(), apiClient.GetEmployeesAsync())
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.All(results, Assert.Null);
+        Assert.Equal(1, refreshCount);
+        Assert.Equal(0, unauthenticatedRetryCount);
+        Assert.True(apiClient.RequiresAuthentication);
+        Assert.Equal(1, expirationEvents);
+    }
+
+    [Fact]
     public async Task DashboardRefresh_UpdatesBindableMetrics()
     {
         using var httpClient = new HttpClient(new StubHandler((request, _) =>

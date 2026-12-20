@@ -29,12 +29,21 @@ public sealed partial class FinanceLedgerService
         return companyIds.Count == 1 ? companyIds[0] : null;
     }
 
-    private static CashTotals SummarizeCash(IEnumerable<FinanceTransaction> transactions)
+    private static CashTotals SummarizeCashBuckets(IEnumerable<CashBucketRow> buckets)
     {
-        var items = transactions.ToList();
-        var income = items.Where(x => x.TransactionType == TransactionType.Income).Sum(x => x.Amount);
-        var expense = items.Where(x => x.TransactionType == TransactionType.Expense).Sum(x => x.Amount);
-        return new CashTotals(income, expense, income - expense, items.Count);
+        decimal income = 0m;
+        decimal expense = 0m;
+        int count = 0;
+        foreach (var bucket in buckets)
+        {
+            count += bucket.Count;
+            if (bucket.TransactionType == TransactionType.Income)
+                income += bucket.Total;
+            else if (bucket.TransactionType == TransactionType.Expense)
+                expense += bucket.Total;
+        }
+
+        return new CashTotals(income, expense, income - expense, count);
     }
 
     private static FinancialAreaSummaryDto CreateAreaSummary(
@@ -153,46 +162,213 @@ public sealed partial class FinanceLedgerService
                 && x.TransactionType == transactionType, ct);
     }
 
+    private async Task<List<FinanceTransactionDto>> ToTransactionDtosAsync(
+        IReadOnlyList<FinanceTransaction> transactions,
+        Guid companyId,
+        CancellationToken ct)
+    {
+        if (transactions.Count == 0)
+            return [];
+
+        var refsByType = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
+        var cashIds = new HashSet<Guid>();
+        foreach (var tx in transactions)
+        {
+            if (tx.ReferenceType is null || !tx.ReferenceId.HasValue)
+                continue;
+
+            var normalized = NormalizeReferenceType(tx.ReferenceType);
+            if (!refsByType.TryGetValue(normalized, out var set))
+            {
+                set = [];
+                refsByType[normalized] = set;
+            }
+            set.Add(tx.ReferenceId.Value);
+
+            if (IsCashReference(tx.ReferenceType))
+                cashIds.Add(tx.ReferenceId.Value);
+        }
+
+        if (refsByType.TryGetValue("CashAccount", out var caIds))
+            cashIds.UnionWith(caIds);
+        if (refsByType.TryGetValue("CashAccountAdjustment", out var caAdjIds))
+            cashIds.UnionWith(caAdjIds);
+
+        var cashAccounts = cashIds.Count == 0
+            ? new Dictionary<Guid, CashAccountRef>()
+            : await _db.CashAccounts.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && cashIds.Contains(x.Id))
+                .Select(x => new CashAccountRef(x.Id, x.Code, x.Name))
+                .ToDictionaryAsync(x => x.Id, ct);
+
+        var titleLookup = new Dictionary<(string Type, Guid Id), string>();
+        foreach (var (id, acc) in cashAccounts)
+        {
+            var title = $"{acc.Code} - {acc.Name}";
+            titleLookup[("CashAccount", id)] = title;
+            titleLookup[("CashAccountAdjustment", id)] = title;
+        }
+
+        await LoadBatchReferenceTitlesAsync(companyId, refsByType, titleLookup, ct);
+
+        var items = new List<FinanceTransactionDto>(transactions.Count);
+        foreach (var tx in transactions)
+        {
+            CashAccountRef? cashAccount = null;
+            if (tx.ReferenceId.HasValue && IsCashReference(tx.ReferenceType))
+                cashAccounts.TryGetValue(tx.ReferenceId.Value, out cashAccount);
+
+            string? referenceTitle = null;
+            if (tx.ReferenceType is not null && tx.ReferenceId.HasValue)
+            {
+                var normalized = NormalizeReferenceType(tx.ReferenceType);
+                referenceTitle = titleLookup.TryGetValue((normalized, tx.ReferenceId.Value), out var resolved)
+                    ? resolved
+                    : FormatMissingReferenceTitle(normalized, tx.ReferenceId.Value);
+            }
+
+            items.Add(new FinanceTransactionDto(
+                tx.Id,
+                tx.CompanyId,
+                tx.BusinessUnitId,
+                tx.CategoryId,
+                tx.Category?.Code,
+                tx.Category?.Name,
+                TypeCode(tx.TransactionType),
+                TypeName(tx.TransactionType),
+                tx.Amount,
+                tx.TransactionDate,
+                tx.ReferenceType,
+                tx.ReferenceId,
+                referenceTitle,
+                cashAccount?.Id,
+                cashAccount?.Code,
+                cashAccount?.Name,
+                tx.Description,
+                tx.CreatedAt));
+        }
+
+        return items;
+    }
+
+    private async Task LoadBatchReferenceTitlesAsync(
+        Guid companyId,
+        Dictionary<string, HashSet<Guid>> refsByType,
+        Dictionary<(string Type, Guid Id), string> titleLookup,
+        CancellationToken ct)
+    {
+        if (refsByType.TryGetValue("SalesOrder", out var orderIds) && orderIds.Count > 0)
+        {
+            var ids = orderIds.ToList();
+            var rows = await _db.SalesOrders.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.OrderNumber })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("SalesOrder", r.Id)] = $"Đơn hàng {r.OrderNumber}";
+        }
+
+        if (refsByType.TryGetValue("Return", out var returnIds) && returnIds.Count > 0)
+        {
+            var ids = returnIds.ToList();
+            var rows = await _db.Returns.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.ReturnNumber })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("Return", r.Id)] = $"Phiếu trả hàng {r.ReturnNumber}";
+        }
+
+        if (refsByType.TryGetValue("SalesSettlement", out var settlementIds) && settlementIds.Count > 0)
+        {
+            var ids = settlementIds.ToList();
+            var rows = await _db.SalesSettlements.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.Kind, x.PaymentReference, OrderNumber = x.SalesOrder.OrderNumber })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("SalesSettlement", r.Id)] = $"{r.Kind} {r.PaymentReference} - đơn {r.OrderNumber}";
+        }
+
+        if (refsByType.TryGetValue("ProductionOrder", out var prodIds) && prodIds.Count > 0)
+        {
+            var ids = prodIds.ToList();
+            var rows = await _db.ProductionOrders.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.OrderNumber })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("ProductionOrder", r.Id)] = $"Lệnh sản xuất {r.OrderNumber}";
+        }
+
+        if (refsByType.TryGetValue("CscaClass", out var classIds) && classIds.Count > 0)
+        {
+            var ids = classIds.ToList();
+            var rows = await _db.CscaClasses.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.Code, x.Name })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("CscaClass", r.Id)] = $"{r.Code} - {r.Name}";
+        }
+
+        if (refsByType.TryGetValue("Payment", out var paymentIds) && paymentIds.Count > 0)
+        {
+            var ids = paymentIds.ToList();
+            var rows = await _db.Payments.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.SourcePaymentId, CustomerName = x.Customer.FullName })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("Payment", r.Id)] = $"Thanh toán {r.SourcePaymentId} - {r.CustomerName}";
+        }
+
+        if (refsByType.TryGetValue("InterviewCustomer", out var interviewIds) && interviewIds.Count > 0)
+        {
+            var ids = interviewIds.ToList();
+            var rows = await _db.InterviewCustomers.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.FullName, x.PackageName })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("InterviewCustomer", r.Id)] = $"{r.FullName} ({r.PackageName})";
+        }
+
+        if (refsByType.TryGetValue("PayrollPeriod", out var periodIds) && periodIds.Count > 0)
+        {
+            var ids = periodIds.ToList();
+            var rows = await _db.PayrollPeriods.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.Name })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("PayrollPeriod", r.Id)] = r.Name;
+        }
+
+        if (refsByType.TryGetValue("FinanceCategory", out var catIds) && catIds.Count > 0)
+        {
+            var ids = catIds.ToList();
+            var rows = await _db.FinanceCategories.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && ids.Contains(x.Id))
+                .Select(x => new { x.Id, x.Code, x.Name })
+                .ToListAsync(ct);
+            foreach (var r in rows) titleLookup[("FinanceCategory", r.Id)] = $"{r.Code} - {r.Name}";
+        }
+    }
+
+    private static string FormatMissingReferenceTitle(string normalized, Guid referenceId) => normalized switch
+    {
+        "CashAccount" or "CashAccountAdjustment" => $"Tài khoản tiền {referenceId}",
+        "SalesOrder" => $"Đơn hàng {referenceId}",
+        "Return" => $"Phiếu trả hàng {referenceId}",
+        "SalesSettlement" => $"Giao dịch Fashion {referenceId}",
+        "ProductionOrder" => $"Lệnh sản xuất {referenceId}",
+        "CscaClass" => $"Lớp CSCA {referenceId}",
+        "Payment" => $"Thanh toán {referenceId}",
+        "InterviewCustomer" => $"Khách Interview {referenceId}",
+        "PayrollPeriod" => $"Kỳ lương {referenceId}",
+        "FinanceCategory" => $"Khoản mục {referenceId}",
+        _ => $"{normalized} - {referenceId}"
+    };
+
     private async Task<FinanceTransactionDto> ToTransactionDtoAsync(
         FinanceTransaction transaction,
         CancellationToken ct)
     {
-        CashAccount? cashAccount = null;
-        if (transaction.ReferenceId.HasValue && IsCashReference(transaction.ReferenceType))
-        {
-            cashAccount = await _db.CashAccounts
-                .AsNoTracking()
-                .FirstOrDefaultAsync(x => x.CompanyId == transaction.CompanyId
-                    && x.Id == transaction.ReferenceId.Value, ct);
-        }
-
-        var referenceTitle = transaction.ReferenceType != null && transaction.ReferenceId.HasValue
-            ? (await ResolveReferenceInternalAsync(
-                transaction.ReferenceType,
-                transaction.ReferenceId.Value,
-                transaction.CompanyId,
-                ct)).ReferenceTitle
-            : null;
-
-        return new FinanceTransactionDto(
-            transaction.Id,
-            transaction.CompanyId,
-            transaction.BusinessUnitId,
-            transaction.CategoryId,
-            transaction.Category?.Code,
-            transaction.Category?.Name,
-            TypeCode(transaction.TransactionType),
-            TypeName(transaction.TransactionType),
-            transaction.Amount,
-            transaction.TransactionDate,
-            transaction.ReferenceType,
-            transaction.ReferenceId,
-            referenceTitle,
-            cashAccount?.Id,
-            cashAccount?.Code,
-            cashAccount?.Name,
-            transaction.Description,
-            transaction.CreatedAt);
+        var list = await ToTransactionDtosAsync([transaction], transaction.CompanyId, ct);
+        return list[0];
     }
 
     private async Task<FinanceReferenceDto> ResolveReferenceInternalAsync(
@@ -408,6 +584,14 @@ public sealed partial class FinanceLedgerService
     }
 
     private sealed record DateRange(DateTime From, DateTime To, bool IsValid);
+
+    private sealed record CashBucketRow(
+        Guid? BusinessUnitId,
+        TransactionType TransactionType,
+        decimal Total,
+        int Count);
+
+    private sealed record CashAccountRef(Guid Id, string Code, string Name);
 
     private sealed record CashTotals(
         decimal TotalIncome,

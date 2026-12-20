@@ -385,7 +385,7 @@ public partial class CscaMolyVipView : UserControl
             var preview = targets.Select(t =>
             {
                 var subjects = t.Source.MissingSubjects.Count > 0 ? t.Source.MissingSubjects : t.Source.RequiredSubjects;
-                var hint = t.Source.MolyExists ? "Cấp trực tiếp" : "Tạo Pending (nếu bật)";
+                var hint = t.Source.MolyExists ? "Cấp ngay (+ mail kích hoạt)" : "Tạo Pending (+ mail mời vào Moly)";
                 return (t.StudentName, t.Email, ApiClient.FormatMolySubjectList(subjects), hint);
             }).ToList();
 
@@ -493,7 +493,7 @@ public partial class CscaMolyVipView : UserControl
                 s.StudentName,
                 s.Email,
                 ApiClient.FormatMolySubjectList(s.MissingSubjects),
-                s.MolyExists ? "Cấp trực tiếp" : "Tạo Pending (nếu bật)")).ToList();
+                s.MolyExists ? "Cấp ngay (+ mail kích hoạt)" : "Tạo Pending (+ mail mời vào Moly)")).ToList();
 
             _isModalOpen = true;
             MolyVipGrantDialogResult options;
@@ -551,16 +551,59 @@ public partial class CscaMolyVipView : UserControl
     private static void ShowGrantSummaryDialog(
         Window? owner, string title, ApiClient.GrantMolyVipResponseItem res, bool sendEmail)
     {
-        var mailNote = sendEmail ? " · có gửi email" : " · không gửi email";
-        var msg = $"Hoàn tất duyệt cấp VIP:\n• Cấp ngay: {res.GrantedCount}\n• Tạo Pending (chờ HV vào web{mailNote}): {res.PendingCount}\n• Bỏ qua (đã đủ môn): {res.SkippedCount}\n• Lỗi: {res.FailedCount}";
+        var emailSentCount = res.EmailSentCount > 0
+            ? res.EmailSentCount
+            : res.Results.Count(r => r.Success && r.EmailSent);
+        var emailWarnings = res.Results
+            .Where(r => r.Success && !string.IsNullOrWhiteSpace(r.EmailWarning))
+            .ToList();
+        var idempotentCount = res.Results.Count(r => r.Success && r.Idempotent && !r.EmailSent);
+
+        var lines = new List<string>
+        {
+            "Hoàn tất duyệt cấp VIP:",
+            $"• Cấp ngay (đã có TK Moly): {res.GrantedCount}",
+            $"• Tạo Pending (chờ HV đăng ký/vào Moly): {res.PendingCount}",
+            $"• Bỏ qua (đã đủ môn): {res.SkippedCount}",
+            $"• Lỗi cấp VIP: {res.FailedCount}"
+        };
+
+        if (sendEmail)
+        {
+            lines.Add($"• Email đã gửi thành công: {emailSentCount}");
+            if (emailWarnings.Count > 0)
+                lines.Add($"• Email gửi lỗi / bị chặn: {emailWarnings.Count}");
+            if (idempotentCount > 0)
+                lines.Add($"• Đã cấp/Pending trước đó (không gửi trùng mail): {idempotentCount}");
+        }
+        else
+        {
+            lines.Add("• Email thông báo: Đã tắt (không gửi)");
+        }
+
+        var msg = string.Join("\n", lines);
+
+        if (emailWarnings.Count > 0)
+        {
+            var shownWarnings = emailWarnings.Take(8).ToList();
+            msg += "\n\n⚠ Cảnh báo gửi email (VIP vẫn đã được cấp / tạo Pending):\n" +
+                string.Join("\n", shownWarnings.Select(w => $"• {w.Email} ({w.StudentName}): {w.EmailWarning}"));
+            if (emailWarnings.Count > shownWarnings.Count)
+                msg += $"\n... và {emailWarnings.Count - shownWarnings.Count} cảnh báo khác (xem tab Lịch sử).";
+        }
+
         var failures = res.Results.Where(r => !r.Success).Take(6).ToList();
         if (failures.Count > 0)
         {
-            msg += "\n\nChi tiết lỗi:\n" + string.Join("\n", failures.Select(f => $"• {f.Email}: {f.Message}"));
+            msg += "\n\nChi tiết lỗi cấp VIP:\n" + string.Join("\n", failures.Select(f => $"• {f.Email}: {f.Message}"));
             if (res.FailedCount > failures.Count)
                 msg += $"\n... và {res.FailedCount - failures.Count} học viên khác (xem tab Lịch sử).";
         }
-        MessageBox.Show(owner, msg, title, MessageBoxButton.OK, res.FailedCount > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
+
+        var icon = res.FailedCount > 0 || emailWarnings.Count > 0
+            ? MessageBoxImage.Warning
+            : MessageBoxImage.Information;
+        MessageBox.Show(owner, msg, title, MessageBoxButton.OK, icon);
     }
 
     private void FilterByClassRow_Click(object sender, RoutedEventArgs e)

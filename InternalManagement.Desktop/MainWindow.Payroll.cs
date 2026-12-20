@@ -169,9 +169,11 @@ public partial class MainWindow
         }
     }
 
+    private bool _isPayrollDeptFilterSyncing;
+
     private void PayrollFunctionTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isUiReady || !ReferenceEquals(sender, PayrollFunctionTabs) || e.AddedItems.Count == 0) return;
+        if (!_isUiReady || _currentUser is null || ViewPayrollContainer.Visibility != Visibility.Visible || !ReferenceEquals(sender, PayrollFunctionTabs) || e.AddedItems.Count == 0) return;
 
         if (PayrollFunctionTabs.SelectedIndex == 1)
         {
@@ -193,7 +195,7 @@ public partial class MainWindow
 
     private void PayrollSummaryYear_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUiReady && PayrollFunctionTabs.SelectedIndex == 3)
+        if (_isUiReady && _currentUser is not null && ViewPayrollContainer.Visibility == Visibility.Visible && PayrollFunctionTabs.SelectedIndex == 3)
         {
             _ = LoadPayrollMonthlySummaryAsync();
         }
@@ -298,21 +300,29 @@ public partial class MainWindow
             return;
         }
 
-        PayrollDeptFilterCombo.Items.Clear();
-        PayrollDeptFilterCombo.Items.Add(new ComboBoxItem
+        _isPayrollDeptFilterSyncing = true;
+        try
         {
-            Content = "-- Tất cả phòng ban --",
-            Tag = null,
-            IsSelected = true
-        });
-
-        foreach (var department in departments)
-        {
+            PayrollDeptFilterCombo.Items.Clear();
             PayrollDeptFilterCombo.Items.Add(new ComboBoxItem
             {
-                Content = $"{department.Code} - {department.Name}",
-                Tag = department.Id
+                Content = "-- Tất cả phòng ban --",
+                Tag = null,
+                IsSelected = true
             });
+
+            foreach (var department in departments)
+            {
+                PayrollDeptFilterCombo.Items.Add(new ComboBoxItem
+                {
+                    Content = $"{department.Code} - {department.Name}",
+                    Tag = department.Id
+                });
+            }
+        }
+        finally
+        {
+            _isPayrollDeptFilterSyncing = false;
         }
     }
 
@@ -335,7 +345,7 @@ public partial class MainWindow
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-        if (!_isUiReady)
+        if (!_isUiReady || _currentUser is null || ViewPayrollContainer.Visibility != Visibility.Visible)
         {
             return;
         }
@@ -348,7 +358,7 @@ public partial class MainWindow
 
     private void PayrollDeptFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!_isUiReady)
+        if (!_isUiReady || _currentUser is null || _isPayrollDeptFilterSyncing || ViewPayrollContainer.Visibility != Visibility.Visible)
         {
             return;
         }

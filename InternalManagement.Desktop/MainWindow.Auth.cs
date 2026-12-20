@@ -261,6 +261,7 @@ public partial class MainWindow
     private Task EnterAppShellAsync()
     {
         SetLoginBusy(false);
+        DismissToast();
         LoginContainer.Visibility = Visibility.Collapsed;
         AppShellContainer.Visibility = Visibility.Visible;
 
@@ -373,6 +374,7 @@ public partial class MainWindow
             _sessionStore.SaveQuickAccount(_sessionUsername, _apiClient.CurrentSession);
         }
 
+        DismissToast();
         ClearRememberedSession();
         ResetSessionState();
         UpdateNotificationBadge(0);
