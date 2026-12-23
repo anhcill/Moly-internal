@@ -23,4 +23,8 @@ public interface IBankReconciliationService
         Guid bankTransactionId,
         ApplyBankMatchRequest request,
         CancellationToken ct = default);
+
+    Task<Result<SePayIntegrationStatusDto>> GetSePayStatusAsync(CancellationToken ct = default);
+
+    Task<Result<SePaySyncResultDto>> SyncFromSePayApiAsync(int limit = 100, CancellationToken ct = default);
 }

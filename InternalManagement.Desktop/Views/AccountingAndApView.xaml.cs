@@ -52,12 +52,28 @@ public partial class AccountingAndApView : UserControl
         var apTask = _apiClient.GetSupplierPayablesAsync();
         var tbTask = _apiClient.GetTrialBalanceAsync();
         var reconTask = _apiClient.GetBankReconciliationAsync();
-        await Task.WhenAll(apTask, tbTask, reconTask);
+        var sePayStatusTask = _apiClient.GetSePayStatusAsync();
+        await Task.WhenAll(apTask, tbTask, reconTask, sePayStatusTask);
 
         if (apTask.Result is not null || tbTask.Result is not null || reconTask.Result is not null)
             _hasLoadedOnce = true;
 
         BindData(apTask.Result, tbTask.Result, reconTask.Result);
+        BindSePayStatus(sePayStatusTask.Result);
+    }
+
+    private void BindSePayStatus(ApiClient.SePayIntegrationStatusItem? status)
+    {
+        if (SePayStatusText is null) return;
+        if (status is null)
+        {
+            SePayStatusText.Text = "SePay Webhook (/api/v1/integrations/sepay/webhook) · Chưa tải được trạng thái chi tiết từ máy chủ.";
+            return;
+        }
+
+        SePayStatusText.Text = status.SummaryMessage;
+        if (SyncSePayButton is not null)
+            SyncSePayButton.IsEnabled = status.UserApiConfigured;
     }
 
     public void SetPreviewData(
@@ -131,6 +147,38 @@ public partial class AccountingAndApView : UserControl
         {
             _statusCallback?.Invoke("Đã xác nhận đối soát sao kê & tự động hạch toán.", false);
             await LoadAllAsync();
+        }
+    }
+
+    private async void SyncSePay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_apiClient is null) return;
+        if (SyncSePayButton is not null)
+            SyncSePayButton.IsEnabled = false;
+        try
+        {
+            if (SePayStatusText is not null)
+                SePayStatusText.Text = "↻ Đang kéo sao kê giao dịch mới nhất từ SePay API...";
+            var result = await _apiClient.SyncSePayTransactionsAsync();
+            if (result is not null)
+            {
+                _statusCallback?.Invoke(result.Message, false);
+                if (SePayStatusText is not null)
+                    SePayStatusText.Text = result.Message;
+                await LoadAllAsync();
+            }
+            else
+            {
+                var err = _apiClient.LastManagementOperationError ?? _apiClient.TakeLastApiError() ?? "Không thể đồng bộ sao kê SePay.";
+                _statusCallback?.Invoke(err, true);
+                if (SePayStatusText is not null)
+                    SePayStatusText.Text = "⚠ " + err;
+            }
+        }
+        finally
+        {
+            if (SyncSePayButton is not null)
+                SyncSePayButton.IsEnabled = true;
         }
     }
 

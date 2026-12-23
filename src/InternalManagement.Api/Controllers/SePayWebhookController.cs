@@ -20,8 +20,10 @@ public sealed class SePayWebhookController(
     IApplicationDbContext db,
     ISaasBillingService saasBillingService,
     IConfiguration configuration,
-    ILogger<SePayWebhookController> logger) : ControllerBase
+    ILogger<SePayWebhookController> logger,
+    SePayUserApiClient? sePayUserApiClient = null) : ControllerBase
 {
+    private static long _lastApiFallbackUtcTicks;
     public sealed class SePayWebhookPayload
     {
         [JsonPropertyName("id")]
@@ -69,10 +71,17 @@ public sealed class SePayWebhookController(
             ? payload.ReferenceCode.Trim()
             : (payload.Id > 0 ? $"SEPAY-{payload.Id}" : string.Empty);
 
-        var txDateUtc = ParseSePayDateUtc(payload.TransactionDate);
+        var txDateUtc = SePayUserApiClient.ParseSePayDateUtc(payload.TransactionDate);
         var transferType = (payload.TransferType ?? string.Empty).Trim().ToLowerInvariant();
         var gateway = (payload.Gateway ?? string.Empty).Trim();
         var accountNumber = (payload.AccountNumber ?? string.Empty).Trim();
+
+        // Acknowledge SePay's built-in "Gửi thử" test ping cleanly without polluting bank reconciliation history
+        if (SePayUserApiClient.IsSyntheticTestPing(payload.Id, gateway, payload.Code, content))
+        {
+            logger.LogInformation("Accepted SePay synthetic test webhook ping ({RefCode}).", referenceCode);
+            return Ok(new { success = true, testPing = true, message = "SePay test webhook verified." });
+        }
 
         // Persist transaction durably to PostgreSQL (dedup by SePayId when > 0) so API restarts never lose bank history
         var existingTx = payload.Id > 0
@@ -113,6 +122,7 @@ public sealed class SePayWebhookController(
             {
                 existingTx.CompanyId = match.CompanyId;
                 existingTx.MatchedEntityType = "TenantInvoice";
+                existingTx.MatchedEntityId = match.InvoiceId;
                 await db.SaveChangesAsync(ct);
 
                 logger.LogInformation(
@@ -157,51 +167,130 @@ public sealed class SePayWebhookController(
     public async Task<IActionResult> CheckOutgoingMatch(
         [FromQuery] string trackingCode,
         [FromQuery] decimal? expectedAmount = null,
+        [FromQuery] bool refreshFromApi = false,
         CancellationToken ct = default)
     {
-        var configured = !string.IsNullOrWhiteSpace(GetConfiguredApiKey());
+        var webhookConfigured = !string.IsNullOrWhiteSpace(GetConfiguredApiKey());
+        var userApiConfigured = sePayUserApiClient?.IsConfigured == true;
+        var configured = webhookConfigured || userApiConfigured;
         SePayOutgoingTransactionRecord? matched = null;
 
         if (!string.IsNullOrWhiteSpace(trackingCode))
         {
-            var needle = trackingCode.Trim().ToLowerInvariant();
-            var cutoff = DateTime.UtcNow.AddDays(-7);
+            matched = await TryFindOutgoingMatchAsync(trackingCode, expectedAmount, ct);
 
-            // Query durable PostgreSQL table first (survives API restarts & multi-instance deployments)
-            var dbCandidates = await db.SePayBankTransactions
-                .AsNoTracking()
-                .Where(x => x.TransferType == "out" && x.ReceivedAtUtc >= cutoff)
-                .OrderByDescending(x => x.ReceivedAtUtc)
-                .Take(200)
-                .ToListAsync(ct);
-
-            var dbHit = dbCandidates.FirstOrDefault(r =>
-                ((!string.IsNullOrWhiteSpace(r.Content) && r.Content.Contains(needle, StringComparison.OrdinalIgnoreCase))
-                 || (!string.IsNullOrWhiteSpace(r.Code) && r.Code.Contains(needle, StringComparison.OrdinalIgnoreCase))
-                 || (!string.IsNullOrWhiteSpace(r.ReferenceCode) && r.ReferenceCode.Equals(needle, StringComparison.OrdinalIgnoreCase)))
-                && (!expectedAmount.HasValue || expectedAmount.Value <= 0m || Math.Abs(r.TransferAmount - expectedAmount.Value) <= 1m));
-
-            if (dbHit is not null)
+            // Resilient fallback: if webhook hasn't arrived yet and SePay User API is configured, pull recent transactions (rate-limited)
+            if (matched is null && userApiConfigured)
             {
-                matched = new SePayOutgoingTransactionRecord(
-                    dbHit.SePayId,
-                    dbHit.Gateway,
-                    dbHit.AccountNumber,
-                    dbHit.ReferenceCode,
-                    dbHit.TransferAmount,
-                    dbHit.Content,
-                    dbHit.Code,
-                    dbHit.TransactionDateUtc,
-                    dbHit.ReceivedAtUtc);
-            }
-            else
-            {
-                matched = store.FindMatch(trackingCode, expectedAmount);
+                var minGap = refreshFromApi ? TimeSpan.FromSeconds(3) : TimeSpan.FromSeconds(12);
+                var nowTicks = DateTime.UtcNow.Ticks;
+                var prevTicks = Interlocked.Read(ref _lastApiFallbackUtcTicks);
+                if (nowTicks - prevTicks >= minGap.Ticks &&
+                    Interlocked.CompareExchange(ref _lastApiFallbackUtcTicks, nowTicks, prevTicks) == prevTicks)
+                {
+                    await TryPullRecentOutgoingFromSePayApiAsync(ct);
+                    matched = await TryFindOutgoingMatchAsync(trackingCode, expectedAmount, ct);
+                }
             }
         }
 
         var dto = new SePayOutgoingMatchResponse(configured, matched is not null, matched);
         return Ok(ApiResponse<SePayOutgoingMatchResponse>.Ok(dto, matched is not null ? "Đã khớp giao dịch SePay." : "Chưa nhận được biến động chuyển tiền."));
+    }
+
+    private async Task<SePayOutgoingTransactionRecord?> TryFindOutgoingMatchAsync(
+        string trackingCode,
+        decimal? expectedAmount,
+        CancellationToken ct)
+    {
+        var needle = trackingCode.Trim().ToLowerInvariant();
+        var cutoff = DateTime.UtcNow.AddDays(-7);
+
+        // Query durable PostgreSQL table first (survives API restarts & multi-instance deployments)
+        var dbCandidates = await db.SePayBankTransactions
+            .AsNoTracking()
+            .Where(x => x.TransferType == "out" && x.ReceivedAtUtc >= cutoff)
+            .OrderByDescending(x => x.ReceivedAtUtc)
+            .Take(200)
+            .ToListAsync(ct);
+
+        var dbHit = dbCandidates.FirstOrDefault(r =>
+            ((!string.IsNullOrWhiteSpace(r.Content) && r.Content.Contains(needle, StringComparison.OrdinalIgnoreCase))
+             || (!string.IsNullOrWhiteSpace(r.Code) && r.Code.Contains(needle, StringComparison.OrdinalIgnoreCase))
+             || (!string.IsNullOrWhiteSpace(r.ReferenceCode) && r.ReferenceCode.Equals(needle, StringComparison.OrdinalIgnoreCase)))
+            && (!expectedAmount.HasValue || expectedAmount.Value <= 0m || Math.Abs(r.TransferAmount - expectedAmount.Value) <= 1m));
+
+        if (dbHit is not null)
+        {
+            return new SePayOutgoingTransactionRecord(
+                dbHit.SePayId,
+                dbHit.Gateway,
+                dbHit.AccountNumber,
+                dbHit.ReferenceCode,
+                dbHit.TransferAmount,
+                dbHit.Content,
+                dbHit.Code,
+                dbHit.TransactionDateUtc,
+                dbHit.ReceivedAtUtc);
+        }
+
+        return store.FindMatch(trackingCode, expectedAmount);
+    }
+
+    private async Task TryPullRecentOutgoingFromSePayApiAsync(CancellationToken ct)
+    {
+        if (sePayUserApiClient is null || !sePayUserApiClient.IsConfigured) return;
+        try
+        {
+            var remoteTxs = await sePayUserApiClient.GetTransactionsAsync(limit: 25, ct);
+            if (remoteTxs.Count == 0) return;
+
+            var remoteIds = remoteTxs.Where(x => x.SePayId > 0).Select(x => x.SePayId).Distinct().ToList();
+            var existingIds = remoteIds.Count == 0
+                ? new HashSet<long>()
+                : (await db.SePayBankTransactions.AsNoTracking()
+                    .Where(x => remoteIds.Contains(x.SePayId))
+                    .Select(x => x.SePayId)
+                    .ToListAsync(ct)).ToHashSet();
+
+            var now = DateTime.UtcNow;
+            var addedAny = false;
+            foreach (var item in remoteTxs)
+            {
+                if (item.SePayId > 0 && existingIds.Contains(item.SePayId))
+                    continue;
+
+                db.SePayBankTransactions.Add(new SePayBankTransaction
+                {
+                    SePayId = item.SePayId,
+                    TransferType = item.TransferType,
+                    TransferAmount = item.TransferAmount,
+                    Gateway = item.Gateway,
+                    AccountNumber = item.AccountNumber,
+                    ReferenceCode = item.ReferenceCode,
+                    Content = item.Content,
+                    Code = item.Code,
+                    TransactionDateUtc = item.TransactionDateUtc,
+                    ReceivedAtUtc = now
+                });
+                if (item.SePayId > 0) existingIds.Add(item.SePayId);
+                addedAny = true;
+
+                if (string.Equals(item.TransferType, "out", StringComparison.OrdinalIgnoreCase))
+                {
+                    store.Record(new SePayOutgoingTransactionRecord(
+                        item.SePayId, item.Gateway, item.AccountNumber, item.ReferenceCode,
+                        item.TransferAmount, item.Content, item.Code, item.TransactionDateUtc, now));
+                }
+            }
+
+            if (addedAny)
+                await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "SePay User API fallback pull skipped due to transient error.");
+        }
     }
 
     private string? GetConfiguredApiKey()
@@ -234,18 +323,5 @@ public sealed class SePayWebhookController(
         var expectedBytes = Encoding.UTF8.GetBytes(expectedKey);
         return actualBytes.Length == expectedBytes.Length
             && CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes);
-    }
-
-    private static DateTime ParseSePayDateUtc(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return DateTime.UtcNow;
-        var formats = new[] { "yyyy-MM-dd HH:mm:ss", "yyyy-MM-ddTHH:mm:ss", "dd/MM/yyyy HH:mm:ss" };
-        if (DateTime.TryParseExact(raw.Trim(), formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var localVn))
-        {
-            return DateTime.SpecifyKind(localVn.AddHours(-7), DateTimeKind.Utc);
-        }
-        return DateTime.TryParse(raw.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
-            ? parsed
-            : DateTime.UtcNow;
     }
 }

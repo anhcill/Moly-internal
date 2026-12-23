@@ -112,16 +112,21 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
-                        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button x:Name="SyncSePayButton" Content="↻ Đồng bộ SePay API" Click="SyncSePay_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" FontSize="11.5" ToolTip="Kéo sao kê giao dịch trực tiếp từ SePay API (bổ sung cho Webhook thời gian thực)" />
                                 <Button Content="✓ Xác nhận khớp &amp; Gạch nợ" Click="ApplyBankMatch_Click" Style="{StaticResource PrimaryGradientButton}" Height="32" Padding="14,0" Margin="0,0,6,0" FontSize="11.5" />
                                 <Button Content="↻ Tải lại" Click="RefreshAll_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" FontSize="11.5" />
                             </StackPanel>
                             <TextBlock Text="Tự động khớp giao dịch ngân hàng SePay với Công nợ học viên &amp; Chi lương giáo viên" FontSize="13" FontWeight="Bold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" />
                         </DockPanel>
-                        <DataGrid Grid.Row="1" x:Name="BankReconGrid" MinHeight="280" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="38" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
+                        <Border x:Name="SePayStatusBanner" Grid.Row="1" Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,10">
+                            <TextBlock x:Name="SePayStatusText" Text="Đang kiểm tra trạng thái kết nối SePay Webhook &amp; API..." FontSize="11.5" Foreground="{DynamicResource SurfaceInfoTextBrush}" TextWrapping="Wrap" />
+                        </Border>
+                        <DataGrid Grid.Row="2" x:Name="BankReconGrid" MinHeight="280" AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource TableLinesBrush}" Background="{DynamicResource TableBgBrush}" BorderThickness="0" MinRowHeight="38" ScrollViewer.HorizontalScrollBarVisibility="Disabled" behaviors:DataGridColumnWidthPersistence.IsEnabled="False">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding DateDisplay}" Width="125" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="LOẠI" Binding="{Binding TypeLabel}" Width="96" ElementStyle="{StaticResource DataGridWrapBoldTextCellStyle}" />

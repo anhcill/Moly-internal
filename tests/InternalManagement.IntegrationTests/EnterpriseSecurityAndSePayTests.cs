@@ -60,6 +60,42 @@ public class EnterpriseSecurityAndSePayTests : IClassFixture<CustomWebApplicatio
     }
 
     [Fact]
+    public async Task SePaySyntheticTestPing_ReturnsOkWithoutPollutingReconciliation_AndStatusReportsConfigured()
+    {
+        var webhookClient = _factory.CreateClient();
+        webhookClient.DefaultRequestHeaders.TryAddWithoutValidation("Authorization", "Apikey TestSePayWebhookKey2026");
+
+        var pingRes = await webhookClient.PostAsJsonAsync("/api/v1/integrations/sepay/webhook", new
+        {
+            id = 0,
+            gateway = "SePay",
+            transactionDate = "2026-12-23 20:00:26",
+            accountNumber = "0000000000",
+            code = "SEPAYTEST",
+            content = "SEPAY TEST WEBHOOK",
+            transferType = "in",
+            transferAmount = 10_000m,
+            referenceCode = "TEST1798034426"
+        });
+        pingRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var pingBody = await pingRes.Content.ReadAsStringAsync();
+        pingBody.Should().Contain("\"testPing\":true");
+
+        var adminClient = await LoginAsync("admin", "Admin@123456");
+
+        var reconRes = await adminClient.GetAsync("/api/v1/bank-reconciliation");
+        reconRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var reconBody = await reconRes.Content.ReadAsStringAsync();
+        reconBody.Should().NotContain("SEPAY TEST WEBHOOK");
+
+        var statusRes = await adminClient.GetAsync("/api/v1/bank-reconciliation/sepay-status");
+        statusRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var statusBody = await statusRes.Content.ReadAsStringAsync();
+        statusBody.Should().Contain("\"webhookConfigured\":true");
+        statusBody.Should().Contain("/api/v1/integrations/sepay/webhook");
+    }
+
+    [Fact]
     public async Task TwoFactorTotp_SetupEnableVerifyLoginRecoveryAndSessions_ShouldWorkEndToEnd()
     {
         // Create an isolated test user so we never affect other tests using seeded accounts

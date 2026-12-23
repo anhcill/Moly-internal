@@ -153,6 +153,7 @@ public static class DependencyInjection
         services.AddScoped<ILmsIntegrationOperationsService, LmsIntegrationOperationsService>();
         services.AddScoped<IApplicationOrchestrationService, ApplicationOrchestrationService>();
         services.AddSingleton<SePayOutgoingPayoutStore>();
+        services.AddHttpClient<SePayUserApiClient>();
         if (!isInMemory)
         {
             services.AddHostedService<FinanceReportWorker>();

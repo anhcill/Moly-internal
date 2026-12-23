@@ -99,7 +99,8 @@ public sealed record SePayIncomingMatchResult(
     string? InvoiceNumber,
     Guid? CompanyId,
     string? ActivatedPlanCode,
-    string Message);
+    string Message,
+    Guid? InvoiceId = null);
 
 // ── SuperAdmin Control Plane DTOs ──
 

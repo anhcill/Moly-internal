@@ -298,6 +298,63 @@ public sealed class FinanceWorkspaceClientTests
         Assert.True(candidates[2].HasExistingPayroll);
     }
 
+    [Fact]
+    public async Task SePayStatusSyncAndOutgoingRefresh_UseExpectedEndpointsAndParseResponses()
+    {
+        var cscaBusinessUnitId = Guid.NewGuid();
+        var calls = new List<(HttpMethod Method, string PathAndQuery)>();
+
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            calls.Add((request.Method, request.RequestUri!.PathAndQuery));
+
+            if (request.RequestUri.AbsolutePath == "/api/v1/bank-reconciliation/sepay-status")
+            {
+                return Task.FromResult(Json("""
+                    {"success":true,"data":{"webhookConfigured":true,"userApiConfigured":true,"webhookEndpointPath":"/api/v1/integrations/sepay/webhook","connectedBankCount":1,"connectedBanks":[{"id":"1","bankBrandName":"MBBank","accountNumber":"99990001","accountHolderName":"MOLY","accumulated":5000000,"active":true}],"storedTransactionCount":12,"lastTransactionReceivedAtUtc":"2026-12-23T12:00:00Z","summaryMessage":"✓ Webhook sẵn sàng · ✓ SePay API sẵn sàng"}}
+                    """));
+            }
+
+            if (request.RequestUri.AbsolutePath == "/api/v1/bank-reconciliation/sync-sepay")
+            {
+                return Task.FromResult(Json("""
+                    {"success":true,"data":{"fetchedCount":5,"insertedCount":2,"skippedCount":3,"connectedBankCount":1,"message":"Đã đồng bộ +2 giao dịch mới"}}
+                    """));
+            }
+
+            if (request.RequestUri.AbsolutePath == "/api/v1/finance/workspace/sepay-outgoing-match")
+            {
+                return Task.FromResult(Json("""
+                    {"success":true,"data":{"webhookConfigured":true,"matched":true,"transaction":{"sePayId":42,"gateway":"MBBank","accountNumber":"99990001","referenceCode":"FT123","transferAmount":500000,"content":"LUONG MOLYPAY123456","code":"MOLYPAY123456","transactionDateUtc":"2026-12-23T12:00:00Z","receivedAtUtc":"2026-12-23T12:00:02Z"}}}
+                    """));
+            }
+
+            throw new InvalidOperationException("Unexpected call: " + request.RequestUri);
+        })) { BaseAddress = new Uri("http://localhost/") };
+
+        using var api = new ApiClient(http);
+        api.RestoreSession(Session(cscaBusinessUnitId));
+
+        var status = await api.GetSePayStatusAsync();
+        Assert.NotNull(status);
+        Assert.True(status!.WebhookConfigured);
+        Assert.True(status.UserApiConfigured);
+        Assert.Single(status.ConnectedBanks);
+
+        var synced = await api.SyncSePayTransactionsAsync(50);
+        Assert.NotNull(synced);
+        Assert.Equal(2, synced!.InsertedCount);
+
+        var outgoing = await api.CheckSePayOutgoingMatchAsync("MOLYPAY123456", 500_000m, refreshFromApi: true);
+        Assert.NotNull(outgoing);
+        Assert.True(outgoing!.Matched);
+        Assert.Equal("FT123", outgoing.Transaction!.ReferenceCode);
+
+        Assert.Equal((HttpMethod.Get, "/api/v1/bank-reconciliation/sepay-status"), calls[0]);
+        Assert.Equal((HttpMethod.Post, "/api/v1/bank-reconciliation/sync-sepay?limit=50"), calls[1]);
+        Assert.Equal((HttpMethod.Get, "/api/v1/finance/workspace/sepay-outgoing-match?trackingCode=MOLYPAY123456&expectedAmount=500000&refreshFromApi=true"), calls[2]);
+    }
+
     private static HttpResponseMessage Json(string json) => new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
     private static ApiClient.LoginResponse Session(Guid cscaBusinessUnitId, string accessToken = "access", string refreshToken = "refresh") =>
         new(accessToken, refreshToken, DateTime.UtcNow.AddHours(1),

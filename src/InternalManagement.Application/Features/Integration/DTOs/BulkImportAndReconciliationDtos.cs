@@ -52,3 +52,28 @@ public sealed record BankReconciliationApplyResultDto(
     string TargetEntityType,
     Guid TargetEntityId,
     string Message);
+
+public sealed record SePayBankAccountSummaryDto(
+    string Id,
+    string BankBrandName,
+    string AccountNumber,
+    string AccountHolderName,
+    decimal Accumulated,
+    bool Active);
+
+public sealed record SePayIntegrationStatusDto(
+    bool WebhookConfigured,
+    bool UserApiConfigured,
+    string WebhookEndpointPath,
+    int ConnectedBankCount,
+    IReadOnlyList<SePayBankAccountSummaryDto> ConnectedBanks,
+    int StoredTransactionCount,
+    DateTime? LastTransactionReceivedAtUtc,
+    string SummaryMessage);
+
+public sealed record SePaySyncResultDto(
+    int FetchedCount,
+    int InsertedCount,
+    int SkippedCount,
+    int ConnectedBankCount,
+    string Message);

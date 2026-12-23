@@ -189,7 +189,7 @@ public sealed partial class SaasBillingService : ISaasBillingService
                 return new SePayIncomingMatchResult(false, invoiceNumber, null, null, $"Không tìm thấy hóa đơn {invoiceNumber}.");
 
             if (string.Equals(invoice.Status, "Paid", StringComparison.OrdinalIgnoreCase))
-                return new SePayIncomingMatchResult(true, invoice.InvoiceNumber, invoice.CompanyId, invoice.TargetPlan.Code, "Hóa đơn đã được kích hoạt trước đó.");
+                return new SePayIncomingMatchResult(true, invoice.InvoiceNumber, invoice.CompanyId, invoice.TargetPlan.Code, "Hóa đơn đã được kích hoạt trước đó.", invoice.Id);
 
             if (transferAmount < invoice.Amount)
                 return new SePayIncomingMatchResult(false, invoice.InvoiceNumber, invoice.CompanyId, null, $"Số tiền nhận ({transferAmount:N0}) nhỏ hơn số tiền hóa đơn ({invoice.Amount:N0}).");
@@ -221,7 +221,7 @@ public sealed partial class SaasBillingService : ISaasBillingService
             });
 
             await _context.SaveChangesAsync(ct);
-            return new SePayIncomingMatchResult(true, invoice.InvoiceNumber, invoice.CompanyId, invoice.TargetPlan.Code, $"Đã tự động kích hoạt gói {invoice.TargetPlan.Name} cho hóa đơn {invoice.InvoiceNumber}.");
+            return new SePayIncomingMatchResult(true, invoice.InvoiceNumber, invoice.CompanyId, invoice.TargetPlan.Code, $"Đã tự động kích hoạt gói {invoice.TargetPlan.Name} cho hóa đơn {invoice.InvoiceNumber}.", invoice.Id);
         }
         finally
         {

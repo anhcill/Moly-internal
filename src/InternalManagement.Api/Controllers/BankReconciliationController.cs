@@ -38,4 +38,24 @@ public sealed class BankReconciliationController : BaseApiController
             ? Ok(ApiResponse<BankReconciliationApplyResultDto>.Ok(result.Value!, result.Value!.Message))
             : BadRequest(ApiResponse<BankReconciliationApplyResultDto>.Fail(result.Errors.FirstOrDefault() ?? "Đối soát giao dịch thất bại."));
     }
+
+    [HttpGet("sepay-status")]
+    [HasPermission(Permissions.FinanceReportsView)]
+    public async Task<IActionResult> GetSePayStatus(CancellationToken ct = default)
+    {
+        var result = await _reconciliationService.GetSePayStatusAsync(ct);
+        return result.Succeeded
+            ? Ok(ApiResponse<SePayIntegrationStatusDto>.Ok(result.Value!))
+            : BadRequest(ApiResponse<SePayIntegrationStatusDto>.Fail(result.Errors.FirstOrDefault() ?? "Không thể kiểm tra trạng thái SePay."));
+    }
+
+    [HttpPost("sync-sepay")]
+    [HasPermission(Permissions.FinanceTransactionsManage)]
+    public async Task<IActionResult> SyncFromSePay([FromQuery] int limit = 100, CancellationToken ct = default)
+    {
+        var result = await _reconciliationService.SyncFromSePayApiAsync(limit, ct);
+        return result.Succeeded
+            ? Ok(ApiResponse<SePaySyncResultDto>.Ok(result.Value!, result.Value!.Message))
+            : BadRequest(ApiResponse<SePaySyncResultDto>.Fail(result.Errors.FirstOrDefault() ?? "Đồng bộ giao dịch SePay thất bại."));
+    }
 }

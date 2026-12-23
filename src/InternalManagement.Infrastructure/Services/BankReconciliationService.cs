@@ -1,11 +1,14 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.Integration.DTOs;
 using InternalManagement.Application.Features.Integration.Services;
 using InternalManagement.Domain.Entities.Finance;
+using InternalManagement.Domain.Entities.Integration;
 using InternalManagement.Domain.Enums;
+using InternalManagement.Infrastructure.Integration;
 
 namespace InternalManagement.Infrastructure.Services;
 
@@ -15,16 +18,26 @@ public sealed class BankReconciliationService : IBankReconciliationService
     private readonly ICurrentUserService _currentUser;
     private readonly IAccountingService _accountingService;
     private readonly FinanceWorkspaceService _workspace;
+    private readonly SePayUserApiClient? _sePayUserApiClient;
+    private readonly SePayOutgoingPayoutStore? _outgoingStore;
+    private readonly IConfiguration? _configuration;
 
     public BankReconciliationService(
         IApplicationDbContext context,
         ICurrentUserService currentUser,
-        IAccountingService accountingService, FinanceWorkspaceService workspace)
+        IAccountingService accountingService,
+        FinanceWorkspaceService workspace,
+        SePayUserApiClient? sePayUserApiClient = null,
+        SePayOutgoingPayoutStore? outgoingStore = null,
+        IConfiguration? configuration = null)
     {
         _context = context;
         _currentUser = currentUser;
         _accountingService = accountingService;
         _workspace = workspace;
+        _sePayUserApiClient = sePayUserApiClient;
+        _outgoingStore = outgoingStore;
+        _configuration = configuration;
     }
 
     public async Task<Result<BankReconciliationOverviewDto>> GetReconciliationOverviewAsync(int limit = 100, CancellationToken ct = default)
@@ -212,5 +225,186 @@ public sealed class BankReconciliationService : IBankReconciliationService
         await _context.SaveChangesAsync(ct);
         return Result<BankReconciliationApplyResultDto>.Success(new BankReconciliationApplyResultDto(
             tx.Id, targetType, targetId, message));
+    }
+
+    public async Task<Result<SePayIntegrationStatusDto>> GetSePayStatusAsync(CancellationToken ct = default)
+    {
+        var companyId = _currentUser.CompanyId;
+        if (!companyId.HasValue)
+            return Result<SePayIntegrationStatusDto>.Failure("Không xác định được doanh nghiệp hiện tại.");
+
+        var webhookKey = _configuration?["Integrations:SePay:ApiKey"] ?? _configuration?["SEPAY_API_KEY"];
+        var webhookConfigured = !string.IsNullOrWhiteSpace(webhookKey);
+        var userApiConfigured = _sePayUserApiClient?.IsConfigured == true;
+
+        IReadOnlyList<SePayBankAccountSummaryDto> connectedBanks = [];
+        if (userApiConfigured)
+        {
+            try
+            {
+                connectedBanks = await _sePayUserApiClient!.GetBankAccountsAsync(ct);
+            }
+            catch
+            {
+                // Keep diagnostics resilient if my.sepay.vn is temporarily unreachable
+            }
+        }
+
+        var txStats = await _context.SePayBankTransactions
+            .AsNoTracking()
+            .Where(t => t.CompanyId == null || t.CompanyId == companyId.Value)
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                LastReceivedAtUtc = g.Max(x => (DateTime?)x.ReceivedAtUtc)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var storedCount = txStats?.Count ?? 0;
+        var lastReceivedAt = txStats?.LastReceivedAtUtc;
+        var summary = BuildSePayStatusMessage(webhookConfigured, userApiConfigured, connectedBanks, storedCount);
+
+        return Result<SePayIntegrationStatusDto>.Success(new SePayIntegrationStatusDto(
+            WebhookConfigured: webhookConfigured,
+            UserApiConfigured: userApiConfigured,
+            WebhookEndpointPath: "/api/v1/integrations/sepay/webhook",
+            ConnectedBankCount: connectedBanks.Count,
+            ConnectedBanks: connectedBanks,
+            StoredTransactionCount: storedCount,
+            LastTransactionReceivedAtUtc: lastReceivedAt,
+            SummaryMessage: summary));
+    }
+
+    public async Task<Result<SePaySyncResultDto>> SyncFromSePayApiAsync(int limit = 100, CancellationToken ct = default)
+    {
+        var companyId = _currentUser.CompanyId;
+        if (!companyId.HasValue)
+            return Result<SePaySyncResultDto>.Failure("Không xác định được doanh nghiệp hiện tại.");
+
+        if (_sePayUserApiClient is null || !_sePayUserApiClient.IsConfigured)
+            return Result<SePaySyncResultDto>.Failure("Chưa cấu hình SePay User API Token (Integrations:SePay:UserApiToken) trên máy chủ.");
+
+        IReadOnlyList<SePayBankAccountSummaryDto> banks;
+        IReadOnlyList<SePayApiTransactionRecord> remoteTxs;
+        try
+        {
+            banks = await _sePayUserApiClient.GetBankAccountsAsync(ct);
+            remoteTxs = await _sePayUserApiClient.GetTransactionsAsync(limit, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Result<SePaySyncResultDto>.Failure($"Không thể đồng bộ giao dịch từ SePay API: {ex.Message}");
+        }
+
+        var remoteIds = remoteTxs.Where(x => x.SePayId > 0).Select(x => x.SePayId).Distinct().ToList();
+        var existingIds = remoteIds.Count == 0
+            ? new HashSet<long>()
+            : (await _context.SePayBankTransactions.AsNoTracking()
+                .Where(x => remoteIds.Contains(x.SePayId))
+                .Select(x => x.SePayId)
+                .ToListAsync(ct)).ToHashSet();
+
+        var inserted = 0;
+        var skipped = 0;
+        var now = DateTime.UtcNow;
+
+        foreach (var item in remoteTxs)
+        {
+            if (item.SePayId > 0 && existingIds.Contains(item.SePayId))
+            {
+                skipped++;
+                continue;
+            }
+
+            if (item.SePayId <= 0 && !string.IsNullOrWhiteSpace(item.ReferenceCode))
+            {
+                var dupRef = await _context.SePayBankTransactions.AsNoTracking().AnyAsync(
+                    x => x.ReferenceCode == item.ReferenceCode
+                         && x.TransferAmount == item.TransferAmount
+                         && x.TransactionDateUtc == item.TransactionDateUtc,
+                    ct);
+                if (dupRef)
+                {
+                    skipped++;
+                    continue;
+                }
+            }
+
+            var entity = new SePayBankTransaction
+            {
+                SePayId = item.SePayId,
+                TransferType = item.TransferType,
+                TransferAmount = item.TransferAmount,
+                Gateway = item.Gateway,
+                AccountNumber = item.AccountNumber,
+                ReferenceCode = item.ReferenceCode,
+                Content = item.Content,
+                Code = item.Code,
+                TransactionDateUtc = item.TransactionDateUtc,
+                ReceivedAtUtc = now
+            };
+            _context.SePayBankTransactions.Add(entity);
+            if (item.SePayId > 0)
+                existingIds.Add(item.SePayId);
+            inserted++;
+
+            if (string.Equals(item.TransferType, "out", StringComparison.OrdinalIgnoreCase))
+            {
+                _outgoingStore?.Record(new SePayOutgoingTransactionRecord(
+                    item.SePayId,
+                    item.Gateway,
+                    item.AccountNumber,
+                    item.ReferenceCode,
+                    item.TransferAmount,
+                    item.Content,
+                    item.Code,
+                    item.TransactionDateUtc,
+                    now));
+            }
+        }
+
+        if (inserted > 0)
+            await _context.SaveChangesAsync(ct);
+
+        var message = banks.Count == 0
+            ? $"Kết nối SePay API thành công, nhưng tài khoản SePay hiện chưa liên kết ngân hàng nào (0 GD). Hãy vào my.sepay.vn → Ngân hàng để kết nối tài khoản."
+            : inserted > 0
+                ? $"Đã đồng bộ +{inserted} giao dịch mới từ SePay ({banks.Count} tài khoản ngân hàng · bỏ qua {skipped} GD đã có)."
+                : $"SePay đã đồng bộ mới nhất ({remoteTxs.Count} GD kiểm tra · {banks.Count} tài khoản ngân hàng).";
+
+        return Result<SePaySyncResultDto>.Success(new SePaySyncResultDto(
+            FetchedCount: remoteTxs.Count,
+            InsertedCount: inserted,
+            SkippedCount: skipped,
+            ConnectedBankCount: banks.Count,
+            Message: message));
+    }
+
+    private static string BuildSePayStatusMessage(
+        bool webhookConfigured,
+        bool userApiConfigured,
+        IReadOnlyList<SePayBankAccountSummaryDto> banks,
+        int storedCount)
+    {
+        if (!webhookConfigured && !userApiConfigured)
+            return "⚠ Chưa cấu hình SePay API Key / Webhook trên máy chủ.";
+
+        var parts = new List<string>();
+        if (webhookConfigured) parts.Add("✓ Webhook sẵn sàng");
+        if (userApiConfigured) parts.Add("✓ SePay API sẵn sàng");
+
+        if (userApiConfigured && banks.Count == 0)
+        {
+            parts.Add("⚠ Chưa liên kết tài khoản ngân hàng trên my.sepay.vn/bankaccount");
+        }
+        else if (banks.Count > 0)
+        {
+            var bankLabels = banks.Take(2).Select(b => $"{b.BankBrandName} · {b.AccountNumber}");
+            parts.Add($"Ngân hàng: {string.Join(", ", bankLabels)}" + (banks.Count > 2 ? $" (+{banks.Count - 2})" : string.Empty));
+        }
+
+        parts.Add($"{storedCount} giao dịch đã lưu");
+        return string.Join(" · ", parts);
     }
 }

@@ -389,7 +389,7 @@ public static partial class TeacherPayoutDialog
 
             try
             {
-                var match = await apiClient.CheckSePayOutgoingMatchAsync(trackingCode, amount);
+                var match = await apiClient.CheckSePayOutgoingMatchAsync(trackingCode, amount, refreshFromApi: manualTrigger);
                 if (disposed || match is null) return;
 
                 if (!match.WebhookConfigured)

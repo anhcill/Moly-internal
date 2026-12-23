@@ -130,6 +130,31 @@ public sealed partial class ApiClient
         decimal TotalOutgoingAmount,
         IReadOnlyList<BankReconciliationRowItem> Items);
 
+    public sealed record SePayBankAccountItem(
+        string Id,
+        string BankBrandName,
+        string AccountNumber,
+        string AccountHolderName,
+        decimal Accumulated,
+        bool Active);
+
+    public sealed record SePayIntegrationStatusItem(
+        bool WebhookConfigured,
+        bool UserApiConfigured,
+        string WebhookEndpointPath,
+        int ConnectedBankCount,
+        IReadOnlyList<SePayBankAccountItem> ConnectedBanks,
+        int StoredTransactionCount,
+        DateTime? LastTransactionReceivedAtUtc,
+        string SummaryMessage);
+
+    public sealed record SePaySyncResultItem(
+        int FetchedCount,
+        int InsertedCount,
+        int SkippedCount,
+        int ConnectedBankCount,
+        string Message);
+
     public sealed record BulkImportRowErrorItem(int RowNumber, string Column, string ErrorMessage, string? RawValue);
 
     public sealed record BulkImportPreviewItem(
@@ -235,6 +260,23 @@ public sealed partial class ApiClient
             _httpClient.PostAsJsonAsync($"api/v1/bank-reconciliation/{bankTxId:D}/apply-match",
                 new { TargetEntityType = targetType, TargetEntityId = targetId, Notes = notes }, _jsonOptions, ct), ct);
         return await CheckManagementResponseAsync(response, "Xác nhận khớp đối soát sao kê", ct);
+    }
+
+    public async Task<SePayIntegrationStatusItem?> GetSePayStatusAsync(CancellationToken ct = default)
+    {
+        using var response = await SendWithRefreshAsync(() => _httpClient.GetAsync("api/v1/bank-reconciliation/sepay-status", ct), ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (!response.IsSuccessStatusCode) return null;
+        var env = await response.Content.ReadFromJsonAsync<ApiEnvelope<SePayIntegrationStatusItem>>(_jsonOptions, ct);
+        return env?.Data;
+    }
+
+    public async Task<SePaySyncResultItem?> SyncSePayTransactionsAsync(int limit = 100, CancellationToken ct = default)
+    {
+        using var response = await SendWithRefreshAsync(() => _httpClient.PostAsync($"api/v1/bank-reconciliation/sync-sepay?limit={limit}", null, ct), ct);
+        if (!await CheckManagementResponseAsync(response, "Đồng bộ sao kê SePay API", ct)) return null;
+        var env = await response.Content.ReadFromJsonAsync<ApiEnvelope<SePaySyncResultItem>>(_jsonOptions, ct);
+        return env?.Data;
     }
 
     public async Task<byte[]?> DownloadBulkImportTemplateAsync(string importType, CancellationToken ct = default)

@@ -228,12 +228,15 @@ public sealed partial class ApiClient
     public async Task<SePayOutgoingMatchItem?> CheckSePayOutgoingMatchAsync(
         string trackingCode,
         decimal? expectedAmount = null,
+        bool refreshFromApi = false,
         CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(trackingCode)) return null;
         var query = $"trackingCode={Uri.EscapeDataString(trackingCode.Trim())}";
         if (expectedAmount.HasValue && expectedAmount.Value > 0m)
             query += FormattableString.Invariant($"&expectedAmount={Math.Round(expectedAmount.Value, 0)}");
+        if (refreshFromApi)
+            query += "&refreshFromApi=true";
 
         using var response = await SendFinanceWorkspaceAsync(HttpMethod.Get, $"api/v1/finance/workspace/sepay-outgoing-match?{query}", null, ct);
         if (!response.IsSuccessStatusCode) return null;
