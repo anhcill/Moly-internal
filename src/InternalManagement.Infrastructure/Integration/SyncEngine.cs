@@ -86,12 +86,15 @@ public sealed class SyncEngine : ISyncEngine
                 : await GetLastSuccessfulCursorAsync(sourceSystem, entityType, ct);
 
             _logger.LogInformation(
-                "Bắt đầu pull sync {SourceSystem}/{EntityType}, ForceFullSync={ForceFullSync}, Cursor={Cursor}",
-                sourceSystem, entityType, forceFullSync, cursor.Serialize());
+                "Bắt đầu pull sync {SourceSystem}/{EntityType}, ForceFullSync={ForceFullSync}",
+                sourceSystem, entityType, forceFullSync);
 
             // Resolve entity mapper (nếu có)
             var hasMapper = _mapperFactory.HasMapper(entityType);
             IEntityMapper? mapper = hasMapper ? _mapperFactory.GetMapper(entityType) : null;
+
+            if (IsManagedSource(sourceSystem) && (mapper == null || companyId == Guid.Empty || buId == Guid.Empty))
+                throw new InvalidOperationException("Thiếu bộ xử lý hoặc đơn vị đồng bộ. Không cập nhật mốc dữ liệu.");
 
             bool hasMore = true;
             while (hasMore)
@@ -109,7 +112,7 @@ public sealed class SyncEngine : ISyncEngine
                     {
                         try
                         {
-                            var mapResult = await mapper.MapAndUpsertAsync(
+                            var mapResult = await MapOneAsync(mapper, run,
                                 item, sourceSystem, companyId, buId, ct);
 
                             switch (mapResult.Status)
@@ -132,14 +135,14 @@ public sealed class SyncEngine : ISyncEngine
                                     break;
                             }
                         }
-                        catch (Exception ex)
+                        catch (Exception ex) when (ex is not OperationCanceledException)
                         {
                             result.RecordsFailed++;
                             await _deadLetterService.AddAsync(
                                 sourceSystem, entityType, "unknown",
-                                item.GetRawText(), "EXCEPTION", ex.Message, ct);
+                                item.GetRawText(), "EXCEPTION", "Không ghi được dữ liệu. Hãy kiểm tra nguồn và thử lại.", ct);
 
-                            _logger.LogError(ex, "Entity mapping exception for {EntityType}", entityType);
+                            _logger.LogWarning("Không ghi được {EntityType} ({ErrorType})", entityType, ex.GetType().Name);
                         }
                     }
                 }
@@ -185,15 +188,16 @@ public sealed class SyncEngine : ISyncEngine
         catch (Exception ex)
         {
             run.Status = IntegrationStatus.Failed;
-            run.ErrorMessage = ex.Message;
+            run.ErrorMessage = IsManagedSource(sourceSystem)
+                ? "Đồng bộ thất bại. Kiểm tra kết nối và cấu hình nguồn." : ex.Message;
             run.CompletedAt = DateTime.UtcNow;
             run.RecordsRead = result.RecordsRead;
             run.RecordsWritten = result.RecordsWritten;
             run.RecordsSkipped = result.RecordsSkipped;
             run.RecordsFailed = result.RecordsFailed;
-            result.ErrorMessage = ex.Message;
+            result.ErrorMessage = run.ErrorMessage;
 
-            _logger.LogError(ex, "Pull sync thất bại {SourceSystem}/{EntityType}", sourceSystem, entityType);
+            _logger.LogError("Pull sync thất bại {SourceSystem}/{EntityType} ({ErrorType})", sourceSystem, entityType, ex.GetType().Name);
         }
 
         await _db.SaveChangesAsync(ct);
@@ -233,8 +237,8 @@ public sealed class SyncEngine : ISyncEngine
                 RecordsWritten = r.RecordsWritten,
                 RecordsSkipped = r.RecordsSkipped,
                 RecordsFailed = r.RecordsFailed,
-                Cursor = r.Cursor,
-                ErrorMessage = r.ErrorMessage
+                Cursor = null,
+                ErrorMessage = r.ErrorMessage == null ? null : "Kiểm tra kết nối hoặc cấu hình nguồn."
             })
             .ToListAsync(ct);
 
@@ -256,7 +260,35 @@ public sealed class SyncEngine : ISyncEngine
         return SyncCursor.Deserialize(lastCursor);
     }
 
-    private static string ResolveBusinessUnitCode(string sourceSystem)
+    // Do not allow saving a dead letter to commit a partially tracked payment or report event.
+    private async Task<EntityMapResult> MapOneAsync(IEntityMapper mapper, IntegrationRun run,
+        System.Text.Json.JsonElement item, string source, Guid company, Guid unit, CancellationToken ct)
+    {
+        var db = (DbContext)_db;
+        try
+        {
+            return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                db.ChangeTracker.Clear();
+                await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(ct) : null;
+                var result = await mapper.MapAndUpsertAsync(item, source, company, unit, ct);
+                if (result.Status == MapResultStatus.Failed) return result;
+                await _db.SaveChangesAsync(ct);
+                if (tx != null) await tx.CommitAsync(ct);
+                return result;
+            });
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+            db.Attach(run);
+        }
+    }
+
+    internal static bool IsManagedSource(string source) => source.ToUpperInvariant() is
+        "WEBSITE_EDTECH" or "WEBSITE_INTERVIEW" or "CSCA_INTERVIEW" or "CSCA_MOLI_STUDIO" or "CSCA";
+
+    internal static string ResolveBusinessUnitCode(string sourceSystem)
         => sourceSystem.ToUpperInvariant() switch
         {
             "WEBSITE_INTERVIEW" or "CSCA_INTERVIEW" => "INTERVIEW",

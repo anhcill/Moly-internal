@@ -149,6 +149,7 @@ public sealed partial class PayrollService
 
         var paidAt = DateTime.UtcNow;
         period.Status = PayrollStatus.Paid;
+        period.PaidAt = paidAt;
         period.UpdatedAt = paidAt;
         period.UpdatedBy = _currentUser.Username ?? "system";
 
@@ -168,7 +169,7 @@ public sealed partial class PayrollService
         await SyncPayrollDocumentAsync(period, BusinessDocumentStatus.Settled, ct);
         if (_financePostingService is not null && period.TotalNetAmount > 0)
         {
-            await _financePostingService.PostAsync(new FinancePostingRequest(
+            var posting = await _financePostingService.PostAsync(new FinancePostingRequest(
                 period.CompanyId,
                 period.BusinessUnitId,
                 TransactionType.Expense,
@@ -178,6 +179,7 @@ public sealed partial class PayrollService
                 period.Id,
                 $"Chi lương kỳ {period.Name}",
                 period.BusinessDocumentId), ct);
+            period.DisbursementTransactionId = posting.FinanceTransactionId;
         }
 
         // Reconcile LMS teacher cost snapshots and open teacher advances covered by this payroll period

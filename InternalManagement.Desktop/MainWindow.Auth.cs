@@ -251,9 +251,34 @@ public partial class MainWindow
             ResultBanner.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7F1D1D"));
             ResultBanner.Visibility = Visibility.Visible;
         }
+        if (ResultIcon != null)
+        {
+            ResultIcon.Text = "⛔";
+            ResultIcon.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FCA5A5"));
+        }
         if (ResultText != null)
         {
             ResultText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FCA5A5"));
+            ResultText.Text = message;
+        }
+    }
+
+    private void ShowLoginSuccess(string message)
+    {
+        if (ResultBanner != null)
+        {
+            ResultBanner.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0B291B"));
+            ResultBanner.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#166534"));
+            ResultBanner.Visibility = Visibility.Visible;
+        }
+        if (ResultIcon != null)
+        {
+            ResultIcon.Text = "✓";
+            ResultIcon.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#4ADE80"));
+        }
+        if (ResultText != null)
+        {
+            ResultText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#86EFAC"));
             ResultText.Text = message;
         }
     }

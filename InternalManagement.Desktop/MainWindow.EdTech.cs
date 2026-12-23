@@ -271,7 +271,7 @@ public partial class MainWindow
         }
 
         var confirmation = MessageBox.Show(
-            $"Retry bản ghi '{deadLetter.SourceId}' từ {deadLetter.SourceSystem}?\nHệ thống sẽ ghi nhận lần thử lại mới.",
+            $"Retry bản ghi '{deadLetter.SourceId}' từ {deadLetter.SourceSystem}?\nHệ thống sẽ xử lý lại dữ liệu đã lưu.",
             "Xác nhận retry Dead-Letter",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
@@ -283,7 +283,8 @@ public partial class MainWindow
             var success = await _apiClient.RetryDeadLetterAsync(deadLetter.Id);
             if (!success)
             {
-                throw new InvalidOperationException("Retry thất bại hoặc bản ghi không còn tồn tại.");
+                await LoadSyncRunsAsync();
+                throw new InvalidOperationException("Chưa xử lý được bản ghi. Hãy kiểm tra lỗi và đồng bộ lại từ nguồn.");
             }
 
             ShowToast("Retry Dead-Letter thành công.");

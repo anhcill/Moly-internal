@@ -151,7 +151,7 @@ public sealed partial class InterviewCustomerMapper : IEntityMapper
             }
 
             await _db.SaveChangesAsync(ct);
-            _logger.LogInformation("Interview customer updated: {SourceId} → {Name}", dto.Id, dto.FullName);
+            _logger.LogInformation("Interview customer updated");
             return new EntityMapResult(MapResultStatus.Written, dto.Id);
         }
 
@@ -194,7 +194,7 @@ public sealed partial class InterviewCustomerMapper : IEntityMapper
         await PostFinanceIfRequiredAsync(customer, ct);
 
         await _db.SaveChangesAsync(ct);
-        _logger.LogInformation("Interview customer created: {SourceId} → {Name}", dto.Id, dto.FullName);
+        _logger.LogInformation("Interview customer created");
         return new EntityMapResult(MapResultStatus.Written, dto.Id);
     }
 

@@ -59,7 +59,9 @@ public sealed partial class ApiClient
         Guid UserId,
         string Username,
         string TemporaryPassword,
-        bool MustChangePassword);
+        bool MustChangePassword,
+        bool EmailSent = false,
+        string? EmailDeliveryNote = null);
 
     public sealed record RoleItem(
         Guid Id,
@@ -87,14 +89,30 @@ public sealed partial class ApiClient
         string? Note,
         string? IpAddress,
         DateTime RequestedAtUtc,
-        string Status)
+        string Status,
+        bool EmailCodeSent = false)
     {
         public string RequestedAtDisplay => RequestedAtUtc.AddHours(7).ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
         public string RequesterDisplay => !string.IsNullOrWhiteSpace(FullName)
             ? $"{FullName}{(string.IsNullOrWhiteSpace(PhoneNumber) ? "" : $" ({PhoneNumber})")}"
             : (MatchedUsername ?? "—");
-        public string StatusToneKey => MatchedUserId.HasValue ? "PENDING" : "FAILED";
-        public bool CanQuickReset => MatchedUserId.HasValue;
+        public string NoteDisplay
+        {
+            get
+            {
+                var prefix = EmailCodeSent ? "[Đã gửi mã Email] " : string.Empty;
+                return string.IsNullOrWhiteSpace(Note)
+                    ? (EmailCodeSent ? "Đã gửi mã xác nhận qua Email" : "—")
+                    : prefix + Note.Trim();
+            }
+        }
+        public bool IsResolved => string.Equals(Status, "Đã cấp lại", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Status, "Đã tự đặt lại", StringComparison.OrdinalIgnoreCase);
+        public bool IsPending => string.Equals(Status, "Chờ xử lý", StringComparison.OrdinalIgnoreCase);
+        public string StatusToneKey => IsResolved
+            ? "COMPLETED"
+            : (MatchedUserId.HasValue ? "PENDING" : "FAILED");
+        public bool CanQuickReset => MatchedUserId.HasValue && !IsResolved;
     }
 
     public async Task<PaginatedData<UserManagementItem>?> GetUsersAsync(
@@ -192,9 +210,10 @@ public sealed partial class ApiClient
         Guid userId,
         string? newPassword = null,
         bool mustChangePassword = true,
+        bool sendEmail = false,
         CancellationToken ct = default)
     {
-        var req = new { NewPassword = newPassword, MustChangePassword = mustChangePassword };
+        var req = new { NewPassword = newPassword, MustChangePassword = mustChangePassword, SendEmail = sendEmail };
         using var response = await SendWithRefreshAsync(() => _httpClient.PostAsJsonAsync($"api/v1/users/{userId:D}/reset-password", req, _jsonOptions, ct), ct);
         if (!await CheckManagementResponseAsync(response, "Đặt lại mật khẩu tài khoản", ct)) return null;
         var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<AdminResetPasswordResult>>(_jsonOptions, ct);

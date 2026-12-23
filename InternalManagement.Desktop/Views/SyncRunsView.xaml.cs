@@ -30,8 +30,16 @@ public partial class SyncRunsView : UserControl
     public void SetDeadLetters(IEnumerable<ApiClient.DeadLetterItem>? deadLetters) =>
         DeadLettersDataGrid.ItemsSource = deadLetters?.ToArray() ?? Array.Empty<ApiClient.DeadLetterItem>();
 
+    private ApiClient? _api;
+    private void Review_Click(object sender, RoutedEventArgs e)
+    {
+        if (_api == null) return;
+        new SyncReviewWindow(_api) { Owner = Window.GetWindow(this) }.ShowDialog();
+    }
+
     public void ConfigureAuditLog(ApiClient apiClient, Action<string, bool>? statusCallback = null)
     {
+        _api = apiClient;
         AuditLogTabView.Configure(apiClient, statusCallback);
     }
 

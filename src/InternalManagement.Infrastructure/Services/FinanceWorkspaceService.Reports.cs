@@ -140,8 +140,8 @@ public sealed partial class FinanceWorkspaceService
         var unmappedPayable = snapshots.Where(x => !x.EmployeeId.HasValue && !IsSettledLmsSession(x.PaymentStatus)
             && !IsCancelledSession(x.Status)).Sum(x => x.AccruedAmount);
         var snapshotAllocations = teacherDataset.AllocationSumsBySnapshot;
-        var sessionDetails = snapshots
-            .Where(x => !IsCancelledSession(x.Status))
+        var reviewSessions = snapshots
+            .Where(x => !IsManualSheetMarker(x))
             .OrderByDescending(x => x.StartTime)
             .ThenBy(x => x.TeacherName)
             .Select(x =>
@@ -211,7 +211,9 @@ public sealed partial class FinanceWorkspaceService
             AsOf = now,
             Warnings = warnings,
             CurrentCashIsReconciled = false,
-            TeacherSessionDetails = sessionDetails,
+            TeacherSessionDetails = reviewSessions.Where(x => !IsCancelledSession(x.Status)).ToList(),
+            CancelledTeacherSessions = reviewSessions.Where(x => IsCancelledSession(x.Status)).ToList(),
+            TeacherSettlementLinks = teacherDataset.Links,
             TeacherPaymentHistories = payoutHistories
         });
 

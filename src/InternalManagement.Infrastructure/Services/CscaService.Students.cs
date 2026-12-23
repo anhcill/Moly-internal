@@ -88,23 +88,9 @@ public sealed partial class CscaService
         {
             return Result<CscaStudentDto>.Failure("Tên học viên không được để trống.");
         }
-        if (request.PaidAmount < 0)
-        {
-            return Result<CscaStudentDto>.Failure("Số tiền đã thanh toán không được âm.");
-        }
-        if (request.DiscountAmount < 0 || request.DiscountAmount > cls.TuitionFee)
-        {
-            return Result<CscaStudentDto>.Failure($"Mức giảm giá phải từ 0 đến {cls.TuitionFee:N0} đ.");
-        }
-        var payableTuition = cls.IsTrial ? 0m : GetPayableTuition(cls.TuitionFee, request.DiscountAmount);
-        if (request.PaidAmount > payableTuition)
-        {
-            return Result<CscaStudentDto>.Failure($"Số tiền đã thanh toán ({request.PaidAmount:N0} đ) không được vượt quá học phí phải đóng ({payableTuition:N0} đ).");
-        }
-        if (request.PaidAmount > 0 && request.PaymentStatus == PaymentStatus.Cancelled)
-        {
-            return Result<CscaStudentDto>.Failure("Học viên đã hủy không thể có số tiền đã thanh toán lớn hơn 0.");
-        }
+        var paymentError = ValidateEnrollmentPayment(cls, request.PaidAmount, request.DiscountAmount, request.PaymentStatus);
+        if (paymentError is not null)
+            return Result<CscaStudentDto>.Failure(paymentError);
 
         var email = CleanStudentContact(request.Email);
         var phoneNumber = CleanStudentContact(request.PhoneNumber);
@@ -515,10 +501,33 @@ public sealed partial class CscaService
     private static string? CleanStudentContact(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static string? NormalizeStudentEmail(string? email) =>
+    internal static string? ValidateEnrollmentPayment(CscaClass cls, decimal paid, decimal discount, PaymentStatus status)
+    {
+        if (paid < 0)
+        {
+            return "Số tiền đã thanh toán không được âm.";
+        }
+        if (discount < 0 || discount > cls.TuitionFee)
+        {
+            return $"Mức giảm giá phải từ 0 đến {cls.TuitionFee:N0} đ.";
+        }
+        var payableTuition = cls.IsTrial ? 0m : GetPayableTuition(cls.TuitionFee, discount);
+        if (paid > payableTuition)
+        {
+            return $"Số tiền đã thanh toán ({paid:N0} đ) không được vượt quá học phí phải đóng ({payableTuition:N0} đ).";
+        }
+        if (paid > 0 && status == PaymentStatus.Cancelled)
+        {
+            return "Học viên đã hủy không thể có số tiền đã thanh toán lớn hơn 0.";
+        }
+
+        return null;
+    }
+
+    internal static string? NormalizeStudentEmail(string? email) =>
         CleanStudentContact(email)?.ToUpperInvariant();
 
-    private static string? NormalizeStudentPhone(string? phoneNumber)
+    internal static string? NormalizeStudentPhone(string? phoneNumber)
     {
         var cleaned = CleanStudentContact(phoneNumber);
         if (cleaned is null)

@@ -22,6 +22,12 @@ public record PasswordResetRequestDto(
     string? PhoneNumber,
     string? Note);
 
+public record PasswordResetRequestResult(
+    bool EmailSent,
+    string? MaskedEmail,
+    int ExpiresInMinutes,
+    string Message);
+
 public record TwoFactorSetupResponse(
     string SharedKey,
     string FormattedKey,

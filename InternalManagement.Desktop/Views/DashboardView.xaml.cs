@@ -25,6 +25,22 @@ public partial class DashboardView : UserControl
     public bool Wide => (bool)GetValue(WideProperty);
     public event Action<string>? NavigateRequested;
 
+    private void Forecast_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ViewModels.DashboardViewModel { CanForecast: true } model) return;
+        new CashForecastWindow(model) { Owner = Window.GetWindow(this) }.ShowDialog();
+    }
+
+    private void Today_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: ViewModels.TodayCard card }) return;
+        var window = new DashboardTodayWindow(card) { Owner = Window.GetWindow(this) };
+        var navigate = window.ShowDialog() == true;
+        if (DataContext is ViewModels.DashboardViewModel model)
+            model.RefreshReminders(card.Snapshot);
+        if (navigate) NavigateRequested?.Invoke(card.Group.Target);
+    }
+
     private void Action_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string target }) return;

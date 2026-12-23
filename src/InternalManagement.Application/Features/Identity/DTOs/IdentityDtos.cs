@@ -49,13 +49,16 @@ public sealed record ToggleUserActiveRequest(bool IsActive);
 
 public sealed record AdminResetPasswordRequest(
     string? NewPassword = null,
-    bool MustChangePassword = true);
+    bool MustChangePassword = true,
+    bool SendEmail = false);
 
 public sealed record AdminResetPasswordResponse(
     Guid UserId,
     string Username,
     string TemporaryPassword,
-    bool MustChangePassword);
+    bool MustChangePassword,
+    bool EmailSent = false,
+    string? EmailDeliveryNote = null);
 
 public sealed record RoleItemDto(
     Guid Id,
@@ -95,4 +98,5 @@ public sealed record PasswordResetRequestItemDto(
     string? Note,
     string? IpAddress,
     DateTime RequestedAtUtc,
-    string Status);
+    string Status,
+    bool EmailCodeSent = false);

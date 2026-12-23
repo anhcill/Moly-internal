@@ -1,3 +1,5 @@
+using InternalManagement.Application.Common.Interfaces;
+using InternalManagement.Application.Common.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -14,14 +16,27 @@ public sealed class BulkImportController : BaseApiController
 {
     private readonly IBulkImportService _bulkImportService;
 
-    public BulkImportController(IBulkImportService bulkImportService)
+    private readonly ICurrentUserService _user;
+
+    private bool CanImport(string type) => type.Trim().ToLowerInvariant() switch
     {
+        "employees" => _user.HasPermission(Permissions.EmployeesManage),
+        "csca-students" => _user.HasPermission(Permissions.CscaStudentsManage),
+        "products" => _user.HasPermission(Permissions.ProductsManage) && _user.HasPermission(Permissions.InventoryAdjust),
+        "bank-statement" => _user.HasPermission(Permissions.FinanceTransactionsManage),
+        _ => false
+    };
+
+    public BulkImportController(IBulkImportService bulkImportService, ICurrentUserService user)
+    {
+        _user = user;
         _bulkImportService = bulkImportService;
     }
 
     [HttpGet("templates/{importType}")]
     public async Task<IActionResult> DownloadTemplate(string importType, CancellationToken ct)
     {
+        if (!CanImport(importType)) return Forbid();
         var result = await _bulkImportService.GenerateTemplateXlsxAsync(importType, ct);
         if (!result.Succeeded)
             return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Không thể tạo file mẫu."));
@@ -41,6 +56,7 @@ public sealed class BulkImportController : BaseApiController
         [FromQuery] bool dryRun = true,
         CancellationToken ct = default)
     {
+        if (!CanImport(importType)) return Forbid();
         if (file is null || file.Length == 0)
             return BadRequest(ApiResponse<BulkImportPreviewResultDto>.Fail("Vui lòng đính kèm file Excel (.xlsx) hoặc CSV (.csv)."));
 

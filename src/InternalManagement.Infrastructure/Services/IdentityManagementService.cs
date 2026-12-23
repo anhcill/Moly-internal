@@ -18,17 +18,20 @@ public sealed class IdentityManagementService : IIdentityManagementService
     private readonly IPasswordHasher _passwordHasher;
     private readonly ICurrentUserService _currentUser;
     private readonly ITenantQuotaService? _quotaService;
+    private readonly ITransactionalEmailService? _emailService;
 
     public IdentityManagementService(
         IApplicationDbContext db,
         IPasswordHasher passwordHasher,
         ICurrentUserService currentUser,
-        ITenantQuotaService? quotaService = null)
+        ITenantQuotaService? quotaService = null,
+        ITransactionalEmailService? emailService = null)
     {
         _db = db;
         _passwordHasher = passwordHasher;
         _currentUser = currentUser;
         _quotaService = quotaService;
+        _emailService = emailService;
     }
 
     public async Task<Result<PaginatedResult<UserManagementItemDto>>> GetUsersAsync(
@@ -417,16 +420,65 @@ public sealed class IdentityManagementService : IIdentityManagementService
         foreach (var t in activeResetTokens)
             t.UsedAt = now;
 
+        // Auto-mark pending PasswordResets notifications for this user as read
+        var userIdTarget = user.Id.ToString("D");
+        var pendingNotifs = await _db.AppNotifications
+            .Where(n => n.CompanyId == companyId && !n.IsRead
+                && n.TargetType == "PasswordResets" && n.TargetId == userIdTarget)
+            .ToListAsync(ct);
+        foreach (var notif in pendingNotifs)
+        {
+            notif.IsRead = true;
+            notif.ReadAt = now;
+        }
+
         WriteAuditLog(companyId, "AdminPasswordReset", "User", user.Id.ToString(), null, new
         {
             user.Username,
             request.MustChangePassword,
+            request.SendEmail,
             ResetBy = _currentUser.Username
         });
 
+        // Commit the new password hash before emailing credentials to the user.
         await _db.SaveChangesAsync(ct);
+
+        var emailSent = false;
+        string? emailDeliveryNote = null;
+        if (request.SendEmail)
+        {
+            if (!EmailAddressHelper.IsDeliverableExternalEmail(user.Email))
+            {
+                emailDeliveryNote = "Tài khoản đang dùng email nội bộ, không thể gửi email ra ngoài.";
+            }
+            else if (_emailService is null || !_emailService.IsConfigured)
+            {
+                emailDeliveryNote = "Máy chủ chưa cấu hình dịch vụ email Brevo.";
+            }
+            else
+            {
+                var (subject, html, text) = PasswordResetEmailTemplates.BuildAdminResetPasswordEmail(
+                    user.FullName,
+                    user.Username,
+                    tempPassword,
+                    user.MustChangePassword,
+                    _currentUser.Username);
+                var delivery = await _emailService.SendHtmlAsync(user.Email, user.FullName, subject, html, text, ct);
+                emailSent = delivery.Sent;
+                emailDeliveryNote = delivery.Sent
+                    ? $"Đã gửi thông tin mật khẩu mới tới {EmailAddressHelper.MaskEmail(user.Email)}."
+                    : $"Chưa gửi được email ({delivery.Error ?? "lỗi Brevo"}).";
+            }
+        }
+
         return Result<AdminResetPasswordResponse>.Success(
-            new AdminResetPasswordResponse(user.Id, user.Username, tempPassword, user.MustChangePassword));
+            new AdminResetPasswordResponse(
+                user.Id,
+                user.Username,
+                tempPassword,
+                user.MustChangePassword,
+                emailSent,
+                emailDeliveryNote));
     }
 
     public async Task<Result> DeleteUserAsync(
@@ -520,11 +572,11 @@ public sealed class IdentityManagementService : IIdentityManagementService
             .Take(200)
             .ToListAsync(ct);
 
-        var resolvedAtByUser = new Dictionary<Guid, DateTime>();
+        var resolvedByUser = new Dictionary<Guid, (DateTime ResolvedAt, string Action)>();
         foreach (var log in resetLogs.Where(a => a.Action is "AdminPasswordReset" or "PasswordResetCompleted"))
         {
-            if (Guid.TryParse(log.EntityId, out var uid) && !resolvedAtByUser.ContainsKey(uid))
-                resolvedAtByUser[uid] = log.CreatedAt;
+            if (Guid.TryParse(log.EntityId, out var uid) && !resolvedByUser.ContainsKey(uid))
+                resolvedByUser[uid] = (log.CreatedAt, log.Action);
         }
 
         var items = new List<PasswordResetRequestItemDto>();
@@ -536,6 +588,7 @@ public sealed class IdentityManagementService : IIdentityManagementService
             string? fullName = null;
             string? phone = null;
             string? note = null;
+            var emailCodeSent = false;
 
             if (!string.IsNullOrWhiteSpace(log.NewValues))
             {
@@ -550,13 +603,28 @@ public sealed class IdentityManagementService : IIdentityManagementService
                     if (root.TryGetProperty("FullName", out var fn)) fullName = fn.GetString();
                     if (root.TryGetProperty("PhoneNumber", out var ph)) phone = ph.GetString();
                     if (root.TryGetProperty("Note", out var nt)) note = nt.GetString();
+                    if (root.TryGetProperty("EmailSent", out var es) && es.ValueKind == JsonValueKind.True) emailCodeSent = true;
                 }
                 catch (JsonException) { }
             }
 
-            var isResolved = matchedUserId.HasValue
-                && resolvedAtByUser.TryGetValue(matchedUserId.Value, out var resolvedAt)
-                && resolvedAt >= log.CreatedAt;
+            string status;
+            if (matchedUserId.HasValue
+                && resolvedByUser.TryGetValue(matchedUserId.Value, out var resolved)
+                && resolved.ResolvedAt >= log.CreatedAt)
+            {
+                status = string.Equals(resolved.Action, "PasswordResetCompleted", StringComparison.Ordinal)
+                    ? "Đã tự đặt lại"
+                    : "Đã cấp lại";
+            }
+            else if (matchedUserId.HasValue)
+            {
+                status = "Chờ xử lý";
+            }
+            else
+            {
+                status = "Không khớp tài khoản";
+            }
 
             items.Add(new PasswordResetRequestItemDto(
                 log.Id,
@@ -568,7 +636,8 @@ public sealed class IdentityManagementService : IIdentityManagementService
                 note,
                 log.IpAddress,
                 log.CreatedAt,
-                isResolved ? "Đã cấp lại" : (matchedUserId.HasValue ? "Chờ xử lý" : "Không khớp tài khoản")));
+                status,
+                emailCodeSent));
         }
 
         return Result<IReadOnlyList<PasswordResetRequestItemDto>>.Success(items);

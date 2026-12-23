@@ -108,6 +108,8 @@ public sealed record TeacherCostWorkspaceDto(Guid EmployeeId, string TeacherName
     public decimal PeriodCompletedHours { get; init; }
     public decimal PeriodEarnedAmount { get; init; }
     public decimal PeriodProjectedAmount { get; init; }
+    public bool HasManualSessions { get; init; }
+    public bool HasLmsSessions { get; init; }
     public Guid? LatestPaymentId { get; init; }
     public IReadOnlyList<TeacherPaymentHistoryDto>? Payments { get; init; }
 }
@@ -168,7 +170,10 @@ public sealed record UpdateTeacherSessionSalaryRequest(
     bool Reset = false,
     DateTime? StartTimeUtc = null,
     DateTime? EndTimeUtc = null,
-    bool Delete = false);
+    bool Delete = false,
+    string? ClassTitle = null,
+    string? SessionTitle = null,
+    string? TeachingRole = null);
 
 public sealed record AddTeacherManualSessionRequest(
     long ClassLmsId,
@@ -183,6 +188,22 @@ public sealed record AddTeacherManualSessionRequest(
     decimal? CustomAmount = null,
     bool IsPayable = true,
     string? Note = null);
+
+public sealed record CreateTeacherPayrollRequest(
+    Guid EmployeeId,
+    decimal? TeacherHourlyRate = null,
+    bool? SalaryVisibleToTeacher = null,
+    decimal BonusAmount = 0m,
+    decimal DeductionAmount = 0m,
+    string? SettlementNotes = null,
+    IReadOnlyList<AddTeacherManualSessionRequest>? InitialSessions = null);
+
+public sealed record DeleteTeacherPayrollResultDto(
+    Guid EmployeeId,
+    string TeacherName,
+    int RemovedManualSessions,
+    bool RemovedPayrollSheet,
+    string Message);
 
 public sealed record UpdateTeacherPayrollFullRequest(
     decimal? TeacherHourlyRate = null,
@@ -230,5 +251,7 @@ public sealed record FinanceWorkspaceReportDto(DateTime From, DateTime To, decim
     public bool CurrentCashIsReconciled { get; init; }
     public IReadOnlyList<string> Warnings { get; init; } = [];
     public IReadOnlyList<FinanceMolyTeacherSessionDto> TeacherSessionDetails { get; init; } = [];
+    public IReadOnlyList<FinanceMolyTeacherSessionDto> CancelledTeacherSessions { get; init; } = [];
+    public IReadOnlyList<TeacherSettlementLinkDto> TeacherSettlementLinks { get; init; } = [];
     public IReadOnlyList<TeacherPayoutHistoryDto> TeacherPaymentHistories { get; init; } = [];
 }

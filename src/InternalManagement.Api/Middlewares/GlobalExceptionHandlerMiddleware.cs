@@ -48,6 +48,20 @@ public class GlobalExceptionHandlerMiddleware
 
     private Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
+        if (exception.GetBaseException() is PostgresException { MessageText: "MOLY_MONTH_LOCKED" })
+            exception = new FinancePostingException("Tháng đã khóa. Hãy điều chỉnh trong kỳ mở tiếp theo.");
+
+        if (exception is FinancePostingException posting)
+        {
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            return context.Response.WriteAsJsonAsync(new
+            {
+                success = false,
+                message = posting.Message,
+                errorCode = "FINANCE_POSTING_REJECTED"
+            });
+        }
+
         if (exception is QuotaExceededException quotaEx)
         {
             context.Response.ContentType = "application/json";

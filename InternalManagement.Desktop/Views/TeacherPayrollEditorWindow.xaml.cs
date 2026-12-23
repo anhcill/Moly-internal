@@ -62,10 +62,12 @@ public partial class TeacherPayrollEditorWindow : Window
             SalaryVisibleCheck.IsEnabled = false;
             StatusCombo.IsEnabled = false;
             SelectedSessionQuickBar.IsEnabled = false;
+            BatchGenerateSessionsButton.IsEnabled = false;
             AddSessionToggleButton.IsEnabled = false;
             DuplicateSessionButton.IsEnabled = false;
             BulkEnableButton.IsEnabled = false;
             BulkDisableFutureButton.IsEnabled = false;
+            DeletePayrollButton.IsEnabled = false;
         }
 
         BindTeacherList(initialEmployeeId);
@@ -106,7 +108,8 @@ public partial class TeacherPayrollEditorWindow : Window
             _editedClassRates.Clear();
             _hasHeaderEdits = false;
             _allSessionRows = [];
-            _activeClassLmsId = null;
+            _activeClassScopeKey = null;
+            _activePaidClassScopeKey = null;
             _checkedClassLmsIds.Clear();
             _classOptions = [];
 
@@ -115,14 +118,37 @@ public partial class TeacherPayrollEditorWindow : Window
                 SessionsEditorGrid.ItemsSource = null;
                 ClassRateCombo.ItemsSource = null;
                 ClassScopeCardsPanel?.Children.Clear();
+                if (DeletePayrollButton is not null) DeletePayrollButton.Visibility = Visibility.Collapsed;
+                if (ManualEmptySessionsOverlay is not null) ManualEmptySessionsOverlay.Visibility = Visibility.Collapsed;
                 SubtitleText.Text = "Chưa có giáo viên nào trong báo cáo tài chính hiện tại.";
                 return;
             }
 
             Title = $"Bảng Lương Chi Tiết · {teacher.TeacherName} — MOLY";
+            var sourceSuffix = teacher.TeacherLmsId is > 0
+                ? $" · LMS #{teacher.TeacherLmsId}" + (teacher.HasManualSessions ? " + Thủ công" : string.Empty)
+                : " · Bảng lương thủ công";
             SubtitleText.Text = $"GV: {teacher.TeacherName}" +
                 (!string.IsNullOrWhiteSpace(teacher.EmployeeCode) ? $" ({teacher.EmployeeCode})" : string.Empty) +
-                (teacher.TeacherLmsId is > 0 ? $" · LMS #{teacher.TeacherLmsId}" : " · Chưa gắn LMS");
+                sourceSuffix;
+
+            if (SaveSyncButton is not null)
+            {
+                SaveSyncButton.Content = teacher.IsManualOnly ? "Lưu bảng lương" : "Lưu & Đồng bộ Course";
+                SaveSyncButton.ToolTip = teacher.IsManualOnly
+                    ? "Lưu mọi chỉnh sửa, thêm/xóa buổi, thời gian, đơn giá, thưởng/khấu trừ vào hệ thống"
+                    : "Lưu mọi chỉnh sửa, thêm/xóa buổi, thời gian, đơn giá, thưởng/khấu trừ và đẩy sang CSCA Course";
+            }
+
+            if (DeletePayrollButton is not null)
+            {
+                var showDelete = _canWrite && (teacher.IsManualOnly || teacher.HasManualSessions);
+                DeletePayrollButton.Visibility = showDelete ? Visibility.Visible : Visibility.Collapsed;
+                DeletePayrollButton.Content = teacher.IsManualOnly ? "Xóa bảng lương" : "Xóa buổi thủ công";
+                DeletePayrollButton.ToolTip = teacher.IsManualOnly
+                    ? "Xóa bảng lương thủ công của giáo viên này (chỉ xóa được khi chưa có giao dịch chi/ứng)"
+                    : "Xóa toàn bộ các buổi nhập thủ công chưa thanh toán của giáo viên này (giữ nguyên dữ liệu LMS)";
+            }
 
             var bankParts = new[] { teacher.BankName, teacher.BankAccountNumber, teacher.BankAccountHolder }
                 .Where(x => !string.IsNullOrWhiteSpace(x))
@@ -160,20 +186,25 @@ public partial class TeacherPayrollEditorWindow : Window
             }
 
             var classOptions = teacherSessions
-                .Where(x => x.ClassLmsId > 0)
-                .GroupBy(x => x.ClassLmsId)
-                .Select(g => new EditableTeacherClassOption(
-                    g.Key,
-                    g.First().ClassTitle,
-                    g.Select(s => s.EffectiveHourlyRate).FirstOrDefault(r => r > 0m)))
-                .OrderBy(x => x.ClassTitle)
+                .GroupBy(x => EditableTeacherSessionRow.BuildClassScopeKey(x.ClassLmsId, x.ClassTitle))
+                .Select(g =>
+                {
+                    var first = g.First();
+                    return new EditableTeacherClassOption(
+                        first.ClassLmsId,
+                        string.IsNullOrWhiteSpace(first.ClassTitle) ? "Lớp dạy bổ sung" : first.ClassTitle,
+                        g.Select(s => s.EffectiveHourlyRate).FirstOrDefault(r => r > 0m),
+                        ScopeKeyOverride: g.Key);
+                })
+                .OrderBy(x => x.IsManualClass ? 1 : 0)
+                .ThenBy(x => x.ClassTitle, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
             _classOptions = classOptions;
             ClassRateCombo.ItemsSource = classOptions;
             ClassRateCombo.SelectedItem = classOptions.FirstOrDefault();
             ClassRateOverrideBox.Text = classOptions.FirstOrDefault() is { } firstClass
                 ? FormatMoney(firstClass.CurrentRate)
-                : "0";
+                : FormatMoney(defaultRate);
 
             foreach (var session in teacherSessions)
             {
@@ -198,9 +229,65 @@ public partial class TeacherPayrollEditorWindow : Window
     private void OnSessionRowEdited()
     {
         if (_loadingTeacher) return;
+        SyncClassOptionsFromRows();
         RecalculateLiveKpis();
         RebuildClassScopeCards();
         RefreshPaidTab();
+    }
+
+    private void SyncClassOptionsFromRows()
+    {
+        var activeRows = _allSessionRows.Where(x => !x.IsDeleted).ToList();
+        var byKey = _classOptions.ToDictionary(x => x.ScopeKey, StringComparer.Ordinal);
+        var activeKeys = new HashSet<string>(StringComparer.Ordinal);
+        var changed = false;
+
+        foreach (var group in activeRows.GroupBy(x => x.ClassScopeKey))
+        {
+            activeKeys.Add(group.Key);
+            var first = group.First();
+            var rate = group.Select(r => r.ParsedHourlyRate).FirstOrDefault(r => r > 0m);
+            if (!byKey.TryGetValue(group.Key, out var existing))
+            {
+                byKey[group.Key] = new EditableTeacherClassOption(first.ClassLmsId, first.ClassTitle, rate, ScopeKeyOverride: group.Key);
+                changed = true;
+            }
+            else if (!string.Equals(existing.ClassTitle, first.ClassTitle, StringComparison.Ordinal))
+            {
+                byKey[group.Key] = existing with { ClassTitle = first.ClassTitle, CurrentRate = rate > 0m ? rate : existing.CurrentRate };
+                changed = true;
+            }
+        }
+
+        foreach (var key in byKey.Keys.Where(k => !activeKeys.Contains(k)).ToList())
+        {
+            byKey.Remove(key);
+            changed = true;
+        }
+
+        if (!changed) return;
+
+        var selectedKey = (ClassRateCombo.SelectedItem as EditableTeacherClassOption)?.ScopeKey;
+        _classOptions = byKey.Values
+            .OrderBy(x => x.IsManualClass ? 1 : 0)
+            .ThenBy(x => x.ClassTitle, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+
+        var prevLoading = _loadingTeacher;
+        _loadingTeacher = true;
+        try
+        {
+            ClassRateCombo.ItemsSource = _classOptions;
+            var restored = (!string.IsNullOrWhiteSpace(selectedKey)
+                ? _classOptions.FirstOrDefault(x => string.Equals(x.ScopeKey, selectedKey, StringComparison.Ordinal))
+                : null) ?? _classOptions.FirstOrDefault();
+            ClassRateCombo.SelectedItem = restored;
+        }
+        finally
+        {
+            _loadingTeacher = prevLoading;
+        }
+        UpdateActiveScopeBadge();
     }
 
     private void TeacherSettingChanged(object sender, RoutedEventArgs e)
@@ -229,11 +316,11 @@ public partial class TeacherPayrollEditorWindow : Window
         if (_loadingTeacher) return;
         if (ClassRateCombo.SelectedItem is EditableTeacherClassOption opt)
         {
-            var rate = _editedClassRates.TryGetValue(opt.ClassLmsId, out var edited) && edited.HasValue
+            var rate = opt.ClassLmsId > 0 && _editedClassRates.TryGetValue(opt.ClassLmsId, out var edited) && edited.HasValue
                 ? edited.Value
                 : opt.CurrentRate;
             ClassRateOverrideBox.Text = FormatMoney(rate);
-            SetActiveClassScope(opt.ClassLmsId, syncRateCombo: false);
+            SetActiveClassScope(opt.ScopeKey, syncRateCombo: false);
         }
     }
 
@@ -266,8 +353,9 @@ public partial class TeacherPayrollEditorWindow : Window
             return;
         }
 
-        _editedClassRates[opt.ClassLmsId] = rate;
-        foreach (var row in _allSessionRows.Where(x => x.ClassLmsId == opt.ClassLmsId && !x.IsPaidOut))
+        if (opt.ClassLmsId > 0)
+            _editedClassRates[opt.ClassLmsId] = rate;
+        foreach (var row in _allSessionRows.Where(x => string.Equals(x.ClassScopeKey, opt.ScopeKey, StringComparison.Ordinal) && !x.IsPaidOut))
             row.ApplyRateWithoutCustomAmount(rate);
         _hasHeaderEdits = true;
         RecalculateLiveKpis();
@@ -465,9 +553,9 @@ public partial class TeacherPayrollEditorWindow : Window
         var mode = (SessionFilterCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "All";
         // Paid-out sessions live exclusively in the dedicated "Đã thanh toán" tab.
         IEnumerable<EditableTeacherSessionRow> query = _allSessionRows.Where(x => !x.IsDeleted && !x.IsPaidOut);
-        if (_activeClassLmsId.HasValue)
+        if (!string.IsNullOrWhiteSpace(_activeClassScopeKey))
         {
-            query = query.Where(x => x.ClassLmsId == _activeClassLmsId.Value);
+            query = query.Where(x => string.Equals(x.ClassScopeKey, _activeClassScopeKey, StringComparison.Ordinal));
         }
         if (FilterFromDateBox is not null && EditableTeacherSessionRow.TryParseLocalDate(FilterFromDateBox.Text, out var filterFrom))
         {
@@ -512,8 +600,12 @@ public partial class TeacherPayrollEditorWindow : Window
     {
         if (_currentTeacher is null) return;
         var activeRows = _allSessionRows.Where(x => !x.IsDeleted).ToList();
-        var scopedRows = _activeClassLmsId.HasValue
-            ? activeRows.Where(x => x.ClassLmsId == _activeClassLmsId.Value).ToList()
+        if (ManualEmptySessionsOverlay is not null)
+            ManualEmptySessionsOverlay.Visibility = activeRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var isClassScoped = !string.IsNullOrWhiteSpace(_activeClassScopeKey);
+        var scopedRows = isClassScoped
+            ? activeRows.Where(x => string.Equals(x.ClassScopeKey, _activeClassScopeKey, StringComparison.Ordinal)).ToList()
             : activeRows;
         var payableRows = scopedRows.Where(x => x.CountForPay).ToList();
         var gross = payableRows.Sum(x => x.EffectiveEarnedAmount);
@@ -524,7 +616,7 @@ public partial class TeacherPayrollEditorWindow : Window
         decimal net;
         decimal settled;
         decimal remaining;
-        if (_activeClassLmsId.HasValue)
+        if (isClassScoped)
         {
             net = gross;
             settled = payableRows.Sum(x => x.EffectiveSettledAmount);
@@ -568,6 +660,7 @@ public partial class TeacherPayrollEditorWindow : Window
         var addedCount = _allSessionRows.Count(x => x.IsNewManual && !x.IsDeleted);
         var deletedCount = _allSessionRows.Count(x => !x.IsNewManual && x.IsDeleted);
         var editedCount = _allSessionRows.Count(x => !x.IsNewManual && !x.IsDeleted && x.IsDirty);
+        var saveLabel = _currentTeacher.IsManualOnly ? "Lưu bảng lương" : "Lưu & Đồng bộ Course";
         if (HasUnsavedChanges)
         {
             var parts = new List<string>();
@@ -575,11 +668,13 @@ public partial class TeacherPayrollEditorWindow : Window
             if (editedCount > 0) parts.Add($"{editedCount} sửa");
             if (deletedCount > 0) parts.Add($"{deletedCount} xóa");
             var detail = parts.Count > 0 ? string.Join(" · ", parts) : "thông tin chung";
-            FooterStatusText.Text = $"● Có thay đổi chưa lưu ({detail}) — bấm 'Lưu & Đồng bộ Course' để chốt.";
+            FooterStatusText.Text = $"● Có thay đổi chưa lưu ({detail}) — bấm '{saveLabel}' để chốt.";
         }
         else
         {
-            FooterStatusText.Text = "✓ Đã đồng bộ mới nhất. Chỉnh trực tiếp ngày/giờ/tiền, thêm hoặc xóa buổi rồi bấm 'Lưu & Đồng bộ Course'.";
+            FooterStatusText.Text = _currentTeacher.IsManualOnly
+                ? $"✓ Bảng lương thủ công đã lưu. Sửa trực tiếp từng ô, sinh nhanh nhiều buổi hoặc thêm/xóa buổi rồi bấm '{saveLabel}'."
+                : $"✓ Đã đồng bộ mới nhất. Chỉnh trực tiếp ngày/giờ/tiền, thêm hoặc xóa buổi rồi bấm '{saveLabel}'.";
         }
     }
 
@@ -664,7 +759,9 @@ public partial class TeacherPayrollEditorWindow : Window
         {
             _saving = true;
             SaveSyncButton.IsEnabled = false;
-            FooterStatusText.Text = "Đang lưu bảng lương và đồng bộ sang CSCA Course...";
+            FooterStatusText.Text = _currentTeacher.IsManualOnly
+                ? "Đang lưu bảng lương giáo viên..."
+                : "Đang lưu bảng lương và đồng bộ sang CSCA Course...";
 
             var result = await _apiClient.UpdateTeacherPayrollFullAsync(_currentTeacher.EmployeeId, payload);
             DidMutateData = true;
@@ -674,10 +771,10 @@ public partial class TeacherPayrollEditorWindow : Window
                 _report = reloaded;
 
             var employeeId = _currentTeacher.EmployeeId;
-            var previousClassId = _activeClassLmsId;
+            var previousClassKey = _activeClassScopeKey;
             BindTeacherList(employeeId);
-            if (previousClassId.HasValue && _classOptions.Any(x => x.ClassLmsId == previousClassId.Value))
-                SetActiveClassScope(previousClassId.Value, syncRateCombo: true);
+            if (!string.IsNullOrWhiteSpace(previousClassKey) && _classOptions.Any(x => string.Equals(x.ScopeKey, previousClassKey, StringComparison.Ordinal)))
+                SetActiveClassScope(previousClassKey, syncRateCombo: true);
 
             if (showSuccessMessage)
             {
@@ -690,11 +787,20 @@ public partial class TeacherPayrollEditorWindow : Window
                         MessageBoxButton.OK,
                         MessageBoxImage.Information);
                 }
+                else if (string.IsNullOrWhiteSpace(result?.LmsSyncWarning))
+                {
+                    MessageBox.Show(
+                        this,
+                        $"Đã lưu toàn bộ bảng lương thủ công của {_currentTeacher?.TeacherName} thành công!",
+                        "Lưu bảng lương thành công",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
                 else
                 {
                     MessageBox.Show(
                         this,
-                        result?.LmsSyncWarning ?? "Đã lưu trên Internal, nhưng chưa đồng bộ được sang CSCA Course.",
+                        result.LmsSyncWarning,
                         "Đã lưu nội bộ · Cảnh báo đồng bộ Course",
                         MessageBoxButton.OK,
                         MessageBoxImage.Warning);
@@ -719,8 +825,8 @@ public partial class TeacherPayrollEditorWindow : Window
     {
         IReadOnlyCollection<long>? preselected = _checkedClassLmsIds.Count > 0
             ? _checkedClassLmsIds.ToList()
-            : _activeClassLmsId.HasValue
-                ? new[] { _activeClassLmsId.Value }
+            : ActiveClassOption is { IsManualClass: false } activeOpt
+                ? new[] { activeOpt.ClassLmsId }
                 : null;
         await OpenPayTeacherFlowAsync(preselected);
     }
@@ -730,9 +836,10 @@ public partial class TeacherPayrollEditorWindow : Window
         if (!_canWrite || _currentTeacher is null) return;
         if (HasUnsavedChanges)
         {
+            var saveActionText = _currentTeacher.IsManualOnly ? "lưu bảng lương" : "lưu & đồng bộ sang Course";
             var saveFirst = MessageBox.Show(
                 this,
-                "Bảng lương đang có chỉnh sửa chưa lưu. Bạn có muốn lưu & đồng bộ sang Course trước khi chuyển lương không?",
+                $"Bảng lương đang có chỉnh sửa chưa lưu. Bạn có muốn {saveActionText} trước khi chuyển lương không?",
                 "Lưu trước khi chuyển lương",
                 MessageBoxButton.YesNoCancel,
                 MessageBoxImage.Question);
@@ -787,10 +894,10 @@ public partial class TeacherPayrollEditorWindow : Window
             if (reloaded is not null)
                 _report = reloaded;
 
-            var previousClassId = _activeClassLmsId;
+            var previousClassKey = _activeClassScopeKey;
             BindTeacherList(teacher.EmployeeId);
-            if (previousClassId.HasValue && _classOptions.Any(x => x.ClassLmsId == previousClassId.Value))
-                SetActiveClassScope(previousClassId.Value, syncRateCombo: true);
+            if (!string.IsNullOrWhiteSpace(previousClassKey) && _classOptions.Any(x => string.Equals(x.ScopeKey, previousClassKey, StringComparison.Ordinal)))
+                SetActiveClassScope(previousClassKey, syncRateCombo: true);
 
             if (!string.IsNullOrWhiteSpace(proofWarning))
                 MessageBox.Show(this, proofWarning, "Cảnh báo chứng từ", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -816,72 +923,6 @@ public partial class TeacherPayrollEditorWindow : Window
         {
             _saving = false;
             PayTeacherButton.IsEnabled = _canWrite;
-        }
-    }
-
-    private async void PrintPayslip_Click(object sender, RoutedEventArgs e)
-    {
-        if (_currentTeacher is null) return;
-        try
-        {
-            var (liveTeacher, liveSessions, _) = BuildLiveExportSnapshot();
-            var monthStart = new DateTime(_selectedMonth.Year, _selectedMonth.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
-            var html = FinanceReportExporter.BuildTeacherStatementHtml(
-                liveTeacher,
-                DateTime.UtcNow,
-                liveSessions,
-                monthStart,
-                monthStart.AddMonths(1));
-            await FinanceReportExporter.SaveAndOpenHtmlReportAsync($"phieu-luong-{SanitizeFileName(liveTeacher.TeacherName)}", html);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Không thể in phiếu lương", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-    }
-
-    private async void ExportExcel_Click(object sender, RoutedEventArgs e)
-    {
-        if (_currentTeacher is null) return;
-        try
-        {
-            var (liveTeacher, liveSessions, scopeSuffix) = BuildLiveExportSnapshot();
-            var fileScope = string.IsNullOrWhiteSpace(scopeSuffix) ? string.Empty : $"_{SanitizeFileName(scopeSuffix)}";
-            var dialog = new SaveFileDialog
-            {
-                Title = "Xuất bảng lương giáo viên (.xlsx)",
-                Filter = "Excel Workbook (*.xlsx)|*.xlsx",
-                DefaultExt = ".xlsx",
-                AddExtension = true,
-                OverwritePrompt = true,
-                FileName = $"BangLuong_{SanitizeFileName(_currentTeacher.TeacherName)}{fileScope}_{_selectedMonth:yyyyMM}.xlsx"
-            };
-            if (dialog.ShowDialog(this) != true) return;
-
-            var monthStart = new DateTime(_selectedMonth.Year, _selectedMonth.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
-            var bytes = FinanceExcelExporter.BuildTeacherDetailedPayrollWorkbook(
-                [liveTeacher],
-                liveSessions,
-                monthStart,
-                monthStart.AddMonths(1));
-            await File.WriteAllBytesAsync(dialog.FileName, bytes);
-
-            var unsavedHint = HasUnsavedChanges
-                ? "\n\n(Tệp đã xuất đúng số liệu mới bạn vừa chỉnh trên màn hình — nhớ bấm 'Lưu & Đồng bộ Course' để lưu vào hệ thống.)"
-                : string.Empty;
-            if (MessageBox.Show(
-                this,
-                $"Đã xuất bảng lương Excel thành công:\n{dialog.FileName}{unsavedHint}\n\nBạn có muốn mở tệp ngay không?",
-                "Xuất Excel thành công",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Information) == MessageBoxResult.Yes)
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dialog.FileName) { UseShellExecute = true });
-            }
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, ex.Message, "Không thể xuất Excel", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

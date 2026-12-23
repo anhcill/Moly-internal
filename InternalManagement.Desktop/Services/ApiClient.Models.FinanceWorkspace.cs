@@ -26,6 +26,8 @@ public sealed partial class ApiClient
         public IReadOnlyList<string> Warnings { get; init; } = [];
         public bool CurrentCashIsReconciled { get; init; }
         public IReadOnlyList<FinanceMolyTeacherSessionItem> TeacherSessionDetails { get; init; } = [];
+        public IReadOnlyList<FinanceMolyTeacherSessionItem> CancelledTeacherSessions { get; init; } = [];
+        public IReadOnlyList<TeacherSettlementLink> TeacherSettlementLinks { get; init; } = [];
         public IReadOnlyList<FinanceTeacherPayoutHistoryItem> TeacherPaymentHistories { get; init; } = [];
 
         public decimal PeriodTotalInflow => Months.Sum(x => x.TotalInflow);
@@ -77,10 +79,10 @@ public sealed partial class ApiClient
         string StatusLabel)
     {
         public DateTime? LocalDueDate => DueDate?.AddHours(7);
-        public decimal OverpaidAmount => Math.Max(0, PaidAmount - RefundedAmount - PayableAmount);
+        public decimal OverpaidAmount => Math.Max(0, PaidAmount - PayableAmount);
         public string CollectionAlert => Status == "Cancelled" ? "" : OverpaidAmount > 0
             ? $"Thu thừa {OverpaidAmount:N0} đ"
-            : OutstandingAmount > 0 && DueDate.HasValue && DueDate.Value < DateTime.UtcNow ? "Quá hạn" : "";
+            : OutstandingAmount > 0 && LocalDueDate < DateTime.UtcNow.AddHours(7).Date ? "Quá hạn" : "";
     }
 
     public sealed record FinanceTeacherCostItem(
@@ -127,7 +129,16 @@ public sealed partial class ApiClient
         public decimal PeriodCompletedHours { get; init; }
         public decimal PeriodEarnedAmount { get; init; }
         public decimal PeriodProjectedAmount { get; init; }
+        public bool HasManualSessions { get; init; }
+        public bool HasLmsSessions { get; init; }
         public IReadOnlyList<FinanceTeacherPaymentHistoryItem>? Payments { get; init; }
+
+        public bool IsManualOnly => !HasLmsSessions && (TeacherLmsId is null or <= 0);
+        public string SourceTagDisplay => HasLmsSessions && HasManualSessions
+            ? "LMS + Thủ công"
+            : IsManualOnly
+                ? "Thủ công"
+                : "LMS";
 
         public decimal TotalNetProjection => EarnedAmount + FutureProjectedAmount;
         public string SessionsSummaryDisplay => TotalSessionCount == 0
@@ -376,10 +387,15 @@ public sealed partial class ApiClient
                 return IsCompleted ? "Chưa có log" : "—";
             }
         }
+        public bool IsManualSession =>
+            !string.IsNullOrWhiteSpace(SessionSourceId) &&
+            SessionSourceId.StartsWith("manual:", StringComparison.OrdinalIgnoreCase);
         public string AttendanceStatusDisplay
         {
             get
             {
+                if (IsManualSession)
+                    return "Nhập thủ công";
                 if (!string.IsNullOrWhiteSpace(AdminOverrideStatus))
                 {
                     return AdminOverrideStatus.ToLowerInvariant() switch
@@ -440,7 +456,10 @@ public sealed partial class ApiClient
         bool Reset = false,
         DateTime? StartTimeUtc = null,
         DateTime? EndTimeUtc = null,
-        bool Delete = false);
+        bool Delete = false,
+        string? ClassTitle = null,
+        string? SessionTitle = null,
+        string? TeachingRole = null);
 
     public sealed record AddTeacherManualSessionPayload(
         long ClassLmsId,
@@ -455,6 +474,22 @@ public sealed partial class ApiClient
         decimal? CustomAmount = null,
         bool IsPayable = true,
         string? Note = null);
+
+    public sealed record CreateTeacherPayrollPayload(
+        Guid EmployeeId,
+        decimal? TeacherHourlyRate = null,
+        bool? SalaryVisibleToTeacher = null,
+        decimal BonusAmount = 0m,
+        decimal DeductionAmount = 0m,
+        string? SettlementNotes = null,
+        IReadOnlyList<AddTeacherManualSessionPayload>? InitialSessions = null);
+
+    public sealed record DeleteTeacherPayrollResultItem(
+        Guid EmployeeId,
+        string TeacherName,
+        int RemovedManualSessions,
+        bool RemovedPayrollSheet,
+        string Message);
 
     public sealed record UpdateTeacherPayrollFullPayload(
         decimal? TeacherHourlyRate = null,

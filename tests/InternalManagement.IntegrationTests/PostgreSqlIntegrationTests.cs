@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.Fashion.DTOs;
+using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Domain.Entities.Fashion;
 using InternalManagement.Domain.Entities.Finance;
 using InternalManagement.Domain.Entities.Identity;
@@ -22,6 +23,44 @@ public sealed class PostgreSqlIntegrationTests
     public PostgreSqlIntegrationTests(PostgreSqlContainerFixture fixture)
     {
         _fixture = fixture;
+    }
+
+    private sealed record ClosingOwner(Guid Company) : ICurrentUserService, IDateTimeProvider
+    {
+        public Guid? UserId => null;
+        public string Username => "closing-test";
+        public Guid? CompanyId => Company;
+        public Guid? BusinessUnitId => null;
+        public IReadOnlyList<string> Permissions => [];
+        public bool HasPermission(string permission) => true;
+        public DateTime UtcNow => new(2025, 4, 1, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    [Fact]
+    public async Task ClosingProtectsLedgerAndPostsCorrectionInLaterMonth()
+    {
+        if (!_fixture.Enabled) return;
+        await using var db = _fixture.CreateDbContext();
+        await db.Database.MigrateAsync();
+        var company = new Company { Code = $"CL-{Guid.NewGuid():N}"[..12], Name = "Closing test" };
+        db.Companies.Add(company);
+        await db.SaveChangesAsync();
+        var owner = new ClosingOwner(company.Id);
+        var accounting = new AccountingAndApService(db, owner, []);
+        var service = new MonthEndService(db, owner, accounting, owner);
+        var view = await service.ReviewAsync(2025, 2, default);
+        var closed = await service.CloseAsync(2025, 2, new(view.Revision), default);
+        closed.Locked.Should().BeTrue();
+        var correction = await service.AdjustAsync(2025, 2,
+            new(Guid.NewGuid(), new(2025, 3, 1), "642", "112", 500, "Test"), default);
+        var journal = await db.JournalEntries.SingleAsync(x => x.Id == correction.JournalId);
+        journal.EntryDate = new DateTime(2025, 2, 28, 16, 59, 59, DateTimeKind.Utc);
+        var failure = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        failure.GetBaseException().Message.Should().Contain("MOLY_MONTH_LOCKED");
+        db.ChangeTracker.Clear();
+        (await service.ReviewAsync(2025, 2, default)).Adjustments.Should().HaveCount(1);
+        (await accounting.GetPnlStatementAsync(2025, 2)).Value!.NetProfit.Should().Be(0);
+        (await accounting.GetPnlStatementAsync(2025, 3)).Value!.NetProfit.Should().Be(-500);
     }
 
     [Fact]
@@ -165,6 +204,42 @@ public sealed class PostgreSqlIntegrationTests
         public Guid? BusinessUnitId => Unit;
         public IReadOnlyList<string> Permissions => [];
         public bool HasPermission(string permission) => false;
+    }
+
+    [Fact]
+    public async Task Posting_CorrectsOneJournal_AndRollsBackWhenSaveFails()
+    {
+        if (!_fixture.Enabled) return;
+        await using var db = _fixture.CreateDbContext();
+        await db.Database.MigrateAsync();
+        var company = new Company { Code = $"FIN-{Guid.NewGuid():N}"[..12], Name = "Posting test" };
+        db.Companies.Add(company);
+        await db.SaveChangesAsync();
+        var user = new CurrentUserService(null!);
+        var posting = new FinancePostingService(db, new BusinessDocumentRegistry(db), user,
+            new AccountingAndApService(db, user, []));
+        var request = new FinancePostingRequest(company.Id, null, TransactionType.Income,
+            500_000m, DateTime.UtcNow, "Receipt", Guid.NewGuid(), "Test");
+        foreach (var amount in new[] { 500_000m, 500_000m, 650_000m })
+        {
+            await posting.PostAsync(request with { Amount = amount }, default);
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
+
+        await posting.PostAsync(request with { Amount = 700_000m }, default);
+        // Force a PostgreSQL constraint failure in the same SaveChanges call.
+        var journal = db.JournalEntries.Local.Single();
+        journal.EntryNumber = new string('X', 100);
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        db.ChangeTracker.Clear();
+        var saved = await db.JournalEntries.Include(j => j.Lines).SingleAsync(j => j.CompanyId == company.Id);
+        saved.TotalDebit.Should().Be(650_000m);
+        saved.TotalCredit.Should().Be(650_000m);
+        saved.Lines.Sum(l => l.DebitAmount).Should().Be(650_000m);
+        saved.Lines.Sum(l => l.CreditAmount).Should().Be(650_000m);
+        (await db.FinanceTransactions.SingleAsync(t => t.CompanyId == company.Id)).Amount.Should().Be(650_000m);
+        (await db.BusinessDocuments.SingleAsync(d => d.CompanyId == company.Id)).TotalAmount.Should().Be(650_000m);
     }
 
     [Fact]

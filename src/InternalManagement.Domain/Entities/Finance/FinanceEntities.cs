@@ -75,6 +75,7 @@ public class MonthlyClosing : BaseEntity, ITenantScoped
     public bool IsLocked { get; set; } = false;
     public string? ClosedBy { get; set; }
     public DateTime? ClosedAt { get; set; }
+    public string? SnapshotJson { get; set; }
 }
 
 /// <summary>Future cash movement used by the finance workspace forecast.</summary>

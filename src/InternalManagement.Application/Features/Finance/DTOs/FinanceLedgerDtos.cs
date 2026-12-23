@@ -51,7 +51,11 @@ public sealed record CreateFinanceTransactionRequest(
     string? ReferenceType,
     Guid? ReferenceId,
     string Description,
-    Guid? CashAccountId = null);
+    Guid? CashAccountId = null,
+    Guid? ClientTransactionId = null);
+
+public sealed record CashCheckRequest(string Kind, string Key);
+public sealed record CashCheckDto(bool Recorded);
 
 public sealed record CashAccountDto(
     Guid Id,

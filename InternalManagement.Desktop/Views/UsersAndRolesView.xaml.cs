@@ -64,6 +64,14 @@ public partial class UsersAndRolesView : UserControl
         await LoadAllAsync();
     }
 
+    public void SelectPasswordResetsTab()
+    {
+        if (IamTabControl is not null && TabPasswordResets is not null)
+        {
+            IamTabControl.SelectedItem = TabPasswordResets;
+        }
+    }
+
     private async Task LoadAllAsync()
     {
         if (_apiClient is null) return;
@@ -119,13 +127,17 @@ public partial class UsersAndRolesView : UserControl
     {
         var activeCount = _allUsers.Count(u => u.IsActive && !u.IsLockedOut);
         var lockedCount = _allUsers.Count(u => !u.IsActive || u.IsLockedOut);
+        var pendingResetCount = _resetRequests.Count(r => r.IsPending);
 
         KpiTotalUsersText.Text = _allUsers.Count.ToString(CultureInfo.InvariantCulture);
         KpiActiveUsersText.Text = activeCount.ToString(CultureInfo.InvariantCulture);
         KpiLockedUsersText.Text = lockedCount.ToString(CultureInfo.InvariantCulture);
         KpiRolesCountText.Text = _roles.Count.ToString(CultureInfo.InvariantCulture);
         KpiPermissionsCountText.Text = $"{_permissions.Count.ToString(CultureInfo.InvariantCulture)} quyền hệ thống";
-        KpiPendingResetsText.Text = _resetRequests.Count.ToString(CultureInfo.InvariantCulture);
+        KpiPendingResetsText.Text = pendingResetCount.ToString(CultureInfo.InvariantCulture);
+        TabPasswordResets.Header = pendingResetCount > 0
+            ? $"Yêu cầu cấp lại mật khẩu ({pendingResetCount.ToString(CultureInfo.InvariantCulture)})"
+            : "Yêu cầu cấp lại mật khẩu";
     }
 
     private void PopulateRoleFilter()
@@ -659,7 +671,8 @@ public partial class UsersAndRolesView : UserControl
         var result = await _apiClient.AdminResetPasswordAsync(
             userId,
             newPassword: input.CustomPassword,
-            mustChangePassword: input.MustChangePassword);
+            mustChangePassword: input.MustChangePassword,
+            sendEmail: input.SendEmail);
         if (result is null)
         {
             ShowOperationError("Đặt lại mật khẩu thất bại");
@@ -671,10 +684,15 @@ public partial class UsersAndRolesView : UserControl
             input.CustomPassword is null ? "Đã cấp mật khẩu ngẫu nhiên mới" : "Đã đặt lại mật khẩu thành công",
             result.Username,
             result.TemporaryPassword,
-            result.MustChangePassword);
+            result.MustChangePassword,
+            result.EmailDeliveryNote,
+            result.EmailSent);
 
         await LoadAllAsync();
-        SetStatus($"Đã đặt lại mật khẩu cho {result.Username}");
+        var statusMsg = result.EmailSent
+            ? $"Đã đặt lại mật khẩu và gửi email cho {result.Username}"
+            : $"Đã đặt lại mật khẩu cho {result.Username}";
+        SetStatus(statusMsg);
     }
 
     // ── Role & Permission Matrix Actions ──

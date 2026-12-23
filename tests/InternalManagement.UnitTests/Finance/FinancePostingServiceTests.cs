@@ -1,5 +1,8 @@
 using System.Text.Json;
 using FluentAssertions;
+using InternalManagement.Application.Common.Exceptions;
+using Microsoft.Extensions.Hosting;
+using Moq;
 using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.MasterData.Services;
 using InternalManagement.Domain.Entities.Documents;
@@ -16,6 +19,19 @@ namespace InternalManagement.UnitTests.Finance;
 
 public sealed class FinancePostingServiceTests
 {
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Development")]
+    public async Task InvoiceSimulation_CannotIssueOrCancelOutsideTests(string environment)
+    {
+        var host = new Mock<IHostEnvironment>();
+        host.SetupGet(x => x.EnvironmentName).Returns(environment);
+        var provider = new ViettelSInvoiceProvider(host.Object);
+        var doc = new EInvoiceDocument();
+        (await provider.IssueAsync(doc)).Succeeded.Should().BeFalse();
+        (await provider.CancelAsync(doc, "Test")).Succeeded.Should().BeFalse();
+    }
+
     [Fact]
     public async Task PostAsync_RetryAndCorrection_UsesOneFinanceEntryAndOneSettlementLink()
     {
@@ -29,16 +45,19 @@ public sealed class FinancePostingServiceTests
             "PAY-001", 500_000m, DateTime.UtcNow), CancellationToken.None);
         await db.SaveChangesAsync();
 
-        var postingService = new FinancePostingService(db, registry);
+        var accounting = new AccountingAndApService(db, new CurrentUserService(null!), []);
+        var postingService = new FinancePostingService(db, registry, accountingService: accounting);
         var request = new FinancePostingRequest(
             companyId, businessUnitId, TransactionType.Income, 500_000m, DateTime.UtcNow,
             nameof(Payment), paymentId, "Thu học phí", sourceDocument.Id);
 
         var first = await postingService.PostAsync(request, CancellationToken.None);
+        (await db.FinanceTransactions.CountAsync()).Should().Be(0, "staging the chart must not commit the transaction");
         await db.SaveChangesAsync();
         var retry = await postingService.PostAsync(request, CancellationToken.None);
         await db.SaveChangesAsync();
 
+        (await db.IntegrationOutboxes.CountAsync(x => x.SourceSystem == InternalManagement.Infrastructure.Integration.FinanceReportQueue.Source)).Should().Be(1);
         first.Outcome.Should().Be(FinancePostingOutcome.Created);
         retry.Outcome.Should().Be(FinancePostingOutcome.Unchanged);
         (await db.FinanceTransactions.CountAsync()).Should().Be(1);
@@ -51,6 +70,24 @@ public sealed class FinancePostingServiceTests
         (await db.FinanceTransactions.SingleAsync()).Amount.Should().Be(650_000m);
         (await db.BusinessDocuments.SingleAsync(x => x.Id == corrected.BusinessDocumentId)).TotalAmount.Should().Be(650_000m);
         (await db.BusinessDocumentLinks.CountAsync()).Should().Be(1);
+        db.ChangeTracker.Clear();
+        var journal = await db.JournalEntries.Include(j => j.Lines).SingleAsync();
+        journal.TotalDebit.Should().Be(650_000m);
+        journal.TotalCredit.Should().Be(650_000m);
+        journal.Lines.Sum(l => l.DebitAmount).Should().Be(650_000m);
+        journal.Lines.Sum(l => l.CreditAmount).Should().Be(650_000m);
+
+        var local = journal.EntryDate.AddHours(7);
+        db.MonthlyClosings.Add(new MonthlyClosing
+        {
+            CompanyId = companyId, Year = local.Year, Month = local.Month, IsLocked = true
+        });
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<FinancePostingException>(() =>
+            postingService.PostAsync(request with { Amount = 750_000m, OccurredAt = journal.EntryDate.AddMonths(1) }, default));
+        await db.SaveChangesAsync();
+        (await db.FinanceTransactions.SingleAsync()).Amount.Should().Be(650_000m);
+        (await db.JournalEntries.SingleAsync()).TotalCredit.Should().Be(650_000m);
     }
 
     [Fact]

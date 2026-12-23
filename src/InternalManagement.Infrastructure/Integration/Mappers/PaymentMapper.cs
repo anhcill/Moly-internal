@@ -152,7 +152,7 @@ public sealed class PaymentMapper : IEntityMapper
 
         if (isNew)
         {
-            _logger.LogInformation("Payment created: {SourceId} → {Amount} {Currency}", dto.Id, dto.Amount, dto.Currency);
+            _logger.LogInformation("Payment created");
             return new EntityMapResult(MapResultStatus.Written, dto.Id);
         }
 

@@ -102,6 +102,8 @@ public class PayrollPeriod : BaseEntity, IAuditableEntity, ITenantScoped
 
     public decimal TotalGrossAmount { get; set; }
     public decimal TotalNetAmount { get; set; }
+    public Guid? DisbursementTransactionId { get; set; }
+    public DateTime? PaidAt { get; set; }
     public DateTime? CalculatedAt { get; set; }
     public DateTime? ApprovedAt { get; set; }
 

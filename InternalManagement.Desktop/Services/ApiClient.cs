@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -366,7 +367,11 @@ public sealed partial class ApiClient : IDisposable
         }
     }
 
-    public async Task<(bool Succeeded, string Message)> RequestPasswordResetAsync(
+    public sealed record PasswordResetSubmitResult(
+        bool Succeeded,
+        string Message);
+
+    public async Task<PasswordResetSubmitResult> RequestPasswordResetAsync(
         string usernameOrEmail,
         string? fullName,
         string? phoneNumber,
@@ -389,19 +394,80 @@ public sealed partial class ApiClient : IDisposable
                 _jsonOptions,
                 ct);
 
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                return new PasswordResetSubmitResult(
+                    false,
+                    "Bạn vừa gửi quá nhiều yêu cầu liên tiếp. Vui lòng chờ 1 phút rồi thử lại.");
+            }
+
             var body = await response.Content.ReadAsStringAsync(ct);
-            var envelope = JsonSerializer.Deserialize<ApiEnvelope<string>>(body, _jsonOptions);
+            ApiEnvelope<string>? envelope = null;
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                try { envelope = JsonSerializer.Deserialize<ApiEnvelope<string>>(body, _jsonOptions); }
+                catch (JsonException) { }
+            }
 
             if (!response.IsSuccessStatusCode || envelope?.Success != true)
             {
-                return (false, envelope?.Message ?? "Yêu cầu cấp lại mật khẩu chưa hoàn tất. Vui lòng thử lại sau.");
+                return new PasswordResetSubmitResult(
+                    false,
+                    envelope?.Message ?? "Yêu cầu cấp lại mật khẩu chưa hoàn tất. Vui lòng thử lại sau.");
             }
 
-            return (true, envelope.Message ?? "Yêu cầu cấp lại mật khẩu đã được gửi thành công đến Quản trị viên Tổng công ty.");
+            return new PasswordResetSubmitResult(true, envelope.Message ?? "Đã nhận yêu cầu đặt lại mật khẩu.");
         }
         catch (Exception ex)
         {
-            return (false, "Không thể gửi yêu cầu cấp lại mật khẩu: " + ex.Message);
+            return new PasswordResetSubmitResult(
+                false,
+                "Không thể gửi yêu cầu cấp lại mật khẩu: " + ex.Message);
+        }
+    }
+
+    public async Task<(bool Succeeded, string Message)> CompletePasswordResetAsync(
+        string token,
+        string newPassword,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var payload = new
+            {
+                Token = token,
+                NewPassword = newPassword
+            };
+
+            using var response = await _httpClient.PostAsJsonAsync(
+                "api/v1/auth/reset-password",
+                payload,
+                _jsonOptions,
+                ct);
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                return (false, "Bạn vừa thử quá nhiều lần. Vui lòng chờ 1 phút rồi thử lại.");
+            }
+
+            var body = await response.Content.ReadAsStringAsync(ct);
+            ApiEnvelope<string>? envelope = null;
+            if (!string.IsNullOrWhiteSpace(body))
+            {
+                try { envelope = JsonSerializer.Deserialize<ApiEnvelope<string>>(body, _jsonOptions); }
+                catch (JsonException) { }
+            }
+
+            if (!response.IsSuccessStatusCode || envelope?.Success != true)
+            {
+                return (false, envelope?.Message ?? "Mã xác nhận không hợp lệ hoặc đã hết hạn.");
+            }
+
+            return (true, envelope.Message ?? "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.");
+        }
+        catch (Exception ex)
+        {
+            return (false, "Không thể đặt lại mật khẩu: " + ex.Message);
         }
     }
 

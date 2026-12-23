@@ -144,6 +144,7 @@ public interface IApplicationDbContext
     DbSet<ChartOfAccount> ChartOfAccounts { get; }
     DbSet<JournalEntry> JournalEntries { get; }
     DbSet<JournalLine> JournalLines { get; }
+    DbSet<PlannedCashMovement> PlannedCashMovements { get; }
     DbSet<SupplierPayable> SupplierPayables { get; }
     DbSet<EInvoiceDocument> EInvoiceDocuments { get; }
     DbSet<TeacherPayment> TeacherPayments { get; }

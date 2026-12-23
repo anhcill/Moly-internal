@@ -413,6 +413,229 @@ public partial class FinanceWorkspaceView
         TeacherPayrollEmailDialog.Show(DialogOwner, teacher, sessions, FromMonth);
     }
 
+    private async void CreateTeacherPayroll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_working || _apiClient is null) return;
+        if (!_canManage)
+        {
+            ShowError("Bạn không có quyền tạo hoặc chỉnh sửa bảng lương giáo viên.");
+            return;
+        }
+
+        _working = true;
+        WorkspaceTabs.IsEnabled = false;
+        IReadOnlyList<ApiClient.EmployeeItem>? employees = null;
+        IReadOnlyList<ApiClient.CscaClassItem>? systemClasses = null;
+        try
+        {
+            var employeesTask = LoadActiveEmployeesSafeAsync(_apiClient);
+            var classesTask = LoadSystemClassesSafeAsync(_apiClient);
+            await Task.WhenAll(employeesTask, classesTask);
+            employees = employeesTask.Result;
+            systemClasses = classesTask.Result;
+        }
+        finally
+        {
+            _working = false;
+            WorkspaceTabs.IsEnabled = true;
+        }
+
+        var candidates = TeacherSessionGenerator.BuildCandidates(employees, _report?.TeacherCosts);
+        if (candidates.Count == 0)
+        {
+            ShowError("Chưa có hồ sơ giáo viên/nhân sự đang làm việc trong hệ thống để tạo bảng lương.");
+            return;
+        }
+
+        var classSuggestions = BuildWorkspaceClassSuggestions(systemClasses);
+        if (!CreateTeacherPayrollDialog.TryShowCreatePayroll(
+                DialogOwner,
+                candidates,
+                classSuggestions,
+                FromMonth,
+                out var draft) || draft is null)
+        {
+            return;
+        }
+
+        _working = true;
+        WorkspaceTabs.IsEnabled = false;
+        try
+        {
+            var payload = new ApiClient.CreateTeacherPayrollPayload(
+                EmployeeId: draft.EmployeeId,
+                TeacherHourlyRate: draft.HourlyRate > 0m ? draft.HourlyRate : null,
+                SalaryVisibleToTeacher: null,
+                BonusAmount: draft.BonusAmount,
+                DeductionAmount: draft.DeductionAmount,
+                SettlementNotes: draft.SettlementNotes,
+                InitialSessions: draft.GeneratedSessions.Select(x => x.ToAddPayload()).ToList());
+
+            var created = await _apiClient.CreateTeacherPayrollAsync(payload);
+            _selectedTeacherEmployeeId = draft.EmployeeId;
+
+            await LoadAsync(_apiClient);
+            FinancialDataChanged?.Invoke(this, new RoutedEventArgs());
+
+            var createdTeacher = _report?.TeacherCosts.FirstOrDefault(x => x.EmployeeId == draft.EmployeeId)
+                ?? created?.Teacher;
+
+            if (createdTeacher is not null)
+            {
+                TeacherCostsGrid.SelectedItem = createdTeacher;
+                TeacherCostsGrid.ScrollIntoView(createdTeacher);
+            }
+
+            if (draft.OpenFullEditorAfterCreate && createdTeacher is not null)
+            {
+                _working = false;
+                WorkspaceTabs.IsEnabled = true;
+                OpenFullTeacherPayrollWindow(createdTeacher);
+                return;
+            }
+
+            var countMsg = draft.GeneratedSessions.Count > 0
+                ? $" với {draft.GeneratedSessions.Count} buổi dạy"
+                : " (bảng lương trống — nhấp đúp để thêm buổi)";
+            MessageBox.Show(
+                DialogOwner,
+                $"Đã tạo bảng lương cho {draft.TeacherName}{countMsg} thành công!",
+                "Tạo bảng lương thành công",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            _working = false;
+            WorkspaceTabs.IsEnabled = true;
+        }
+    }
+
+    private async void DeleteTeacherPayroll_Click(object sender, RoutedEventArgs e)
+    {
+        if (_working || _apiClient is null) return;
+        if (!_canManage)
+        {
+            ShowError("Bạn không có quyền xóa bảng lương giáo viên.");
+            return;
+        }
+
+        var teacher = SelectedTeacher();
+        if (teacher is null) return;
+
+        if (!teacher.IsManualOnly && !teacher.HasManualSessions)
+        {
+            ShowError($"Bảng lương của {teacher.TeacherName} đang đồng bộ trực tiếp từ CSCA LMS (không có buổi thủ công để xóa). Hãy bấm 'Mở Bảng lương Full' để bật/tắt tính công từng buổi.");
+            return;
+        }
+
+        var manualOnly = !teacher.IsManualOnly;
+        var confirmText = manualOnly
+            ? $"Xóa toàn bộ các buổi dạy thủ công chưa thanh toán của {teacher.TeacherName}?\n\nCác buổi đồng bộ từ LMS và buổi đã thanh toán sẽ được giữ nguyên."
+            : $"Xóa toàn bộ bảng lương thủ công của {teacher.TeacherName}?\n\nCác buổi thủ công chưa thanh toán sẽ bị xóa và giáo viên sẽ được gỡ khỏi danh sách bảng lương (chỉ xóa được khi chưa có giao dịch chi/ứng).";
+
+        if (MessageBox.Show(
+                DialogOwner,
+                confirmText,
+                manualOnly ? "Xóa buổi thủ công" : "Xóa bảng lương thủ công",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _working = true;
+        WorkspaceTabs.IsEnabled = false;
+        try
+        {
+            var result = await _apiClient.DeleteTeacherPayrollAsync(teacher.EmployeeId, manualOnly);
+            if (!manualOnly)
+                ClearTeacherSelectionState();
+
+            await LoadAsync(_apiClient);
+            FinancialDataChanged?.Invoke(this, new RoutedEventArgs());
+
+            MessageBox.Show(
+                DialogOwner,
+                result?.Message ?? $"Đã xóa bảng lương thủ công của {teacher.TeacherName}.",
+                "Xóa thành công",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex.Message);
+        }
+        finally
+        {
+            _working = false;
+            WorkspaceTabs.IsEnabled = true;
+        }
+    }
+
+    private static async Task<IReadOnlyList<ApiClient.EmployeeItem>> LoadActiveEmployeesSafeAsync(ApiClient apiClient)
+    {
+        try
+        {
+            var page = await apiClient.GetEmployeesAsync(status: "WORKING", pageIndex: 1, pageSize: 200);
+            return page?.Items ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<ApiClient.CscaClassItem>> LoadSystemClassesSafeAsync(ApiClient apiClient)
+    {
+        try
+        {
+            return await apiClient.GetAllCscaClassesAsync() ?? [];
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    private List<ClassSuggestionOption> BuildWorkspaceClassSuggestions(IReadOnlyList<ApiClient.CscaClassItem>? systemClasses)
+    {
+        var results = new List<ClassSuggestionOption>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (_report?.TeacherSessionDetails is { Count: > 0 } details)
+        {
+            foreach (var group in details
+                         .Where(x => !string.IsNullOrWhiteSpace(x.ClassTitle))
+                         .GroupBy(x => x.ClassTitle.Trim(), StringComparer.OrdinalIgnoreCase)
+                         .OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var sample = group.First();
+                if (seen.Add(group.Key))
+                    results.Add(new ClassSuggestionOption(sample.ClassLmsId, group.Key, sample.CourseTitle));
+            }
+        }
+
+        if (systemClasses is { Count: > 0 })
+        {
+            foreach (var cls in systemClasses.OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase))
+            {
+                var label = string.IsNullOrWhiteSpace(cls.Name) ? cls.Code : cls.Name.Trim();
+                if (!string.IsNullOrWhiteSpace(label) && seen.Add(label))
+                    results.Add(new ClassSuggestionOption(0, label, cls.CourseTitle));
+            }
+        }
+
+        if (seen.Add("Lớp dạy bổ sung"))
+            results.Add(new ClassSuggestionOption(0, "Lớp dạy bổ sung"));
+
+        return results;
+    }
+
     private async void ExportTeacherDetailsExcel_Click(object sender, RoutedEventArgs e)
     {
         if (_report is null)

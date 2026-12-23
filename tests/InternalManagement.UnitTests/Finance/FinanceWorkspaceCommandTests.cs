@@ -19,6 +19,50 @@ namespace InternalManagement.UnitTests.Finance;
 public sealed class FinanceWorkspaceCommandTests
 {
     [Fact]
+    public async Task TuitionReview_GroupsLinkedEnrollments_SeparatesNames_AndReconcilesBankReceipts()
+    {
+        await using var db = NewDb();
+        var (company, student) = await SeedStudent(db);
+        var profile = Guid.NewGuid();
+        student.PartyId = profile;
+        var other = new CscaClass { CompanyId = company.Id, Course = student.Class.Course, Code = "B", Name = "Second", TuitionFee = 700 };
+        db.AddRange(other,
+            new CscaClassStudent { Class = other, StudentName = student.StudentName, PartyId = profile, DiscountAmount = 100 },
+            new CscaClassStudent { Class = other, StudentName = student.StudentName, PartyId = Guid.NewGuid() },
+            new CscaClassStudent { Class = other, StudentName = "Cancelled", PaymentStatus = PaymentStatus.Cancelled });
+        var bank = new InternalManagement.Domain.Entities.Integration.SePayBankTransaction
+        {
+            CompanyId = company.Id, TransferType = "in", TransferAmount = 200,
+            TransactionDateUtc = DateTime.UtcNow, ReferenceCode = "FT-42"
+        };
+        db.SePayBankTransactions.Add(bank);
+        await db.SaveChangesAsync();
+        var service = Service(db, company.Id);
+        (await service.RecordReceiptAsync(student.Id, new(300, IdempotencyKey: "r1"), default)).Succeeded.Should().BeTrue();
+        (await service.RecordReceiptAsync(student.Id, new(100, IdempotencyKey: "r2"), default)).Succeeded.Should().BeTrue();
+        (await service.RecordRefundAsync(student.Id, new(50, IdempotencyKey: "refund"), default)).Succeeded.Should().BeTrue();
+        var user = Mock.Of<ICurrentUserService>(u => u.CompanyId == company.Id);
+        var reconcile = new BankReconciliationService(db, user, new AccountingAndApService(db, user, []), service);
+        (await reconcile.ApplyMatchAsync(bank.Id, new("CscaClassStudent", student.Id))).Succeeded.Should().BeTrue();
+        (await reconcile.ApplyMatchAsync(bank.Id, new("CscaClassStudent", student.Id))).Succeeded.Should().BeFalse();
+        var rows = (await service.GetTuitionReviewAsync(default)).Value!.Enrollments;
+        rows.Should().HaveCount(3);
+        rows.Select(x => x.ProfileId).Distinct().Should().HaveCount(2);
+        rows.Should().OnlyContain(x => x.NeedsReview);
+        rows.Where(x => x.ProfileId == profile).Sum(x => x.Balance.OutstandingAmount).Should().Be(850);
+        var a = rows.Single(x => x.Balance.StudentId == student.Id);
+        a.Entries.Should().HaveCount(5);
+        a.Entries.Sum(e => e.Amount).Should().Be(750);
+        a.Balance.PaidAmount.Should().Be(750);
+        (await db.StudentReceipts.CountAsync()).Should().Be(3);
+        (await db.FinanceTransactions.CountAsync()).Should().Be(4);
+        (await service.RecordReceiptAsync(student.Id, new(250, IdempotencyKey: "r3"), default)).Succeeded.Should().BeTrue();
+        (await service.GetTuitionReviewAsync(default)).Value!.Enrollments
+            .Single(x => x.Balance.StudentId == student.Id).Balance.OutstandingAmount.Should().Be(0);
+        (await Service(db, company.Id, Guid.NewGuid()).GetTuitionReviewAsync(default)).Value!.Enrollments.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Receivable_ReadIsPure_AndReceiptsAndRefundsKeepNetDebtAndLedgerHistory()
     {
         await using var db = NewDb();
@@ -34,6 +78,8 @@ public sealed class FinanceWorkspaceCommandTests
         var first = await service.RecordReceiptAsync(student.Id, receipt, default);
         var retry = await service.RecordReceiptAsync(student.Id, receipt, default);
         first.Succeeded.Should().BeTrue(); retry.Succeeded.Should().BeTrue();
+        (await service.CheckCashAsync(new("receipt", receipt.IdempotencyKey!), default)).Value!.Recorded.Should().BeTrue();
+        (await service.CheckCashAsync(new("receipt", "missing"), default)).Value!.Recorded.Should().BeFalse();
         first.Value!.PaidAmount.Should().Be(500);
         first.Value.OutstandingAmount.Should().Be(500);
         (await db.StudentReceipts.CountAsync()).Should().Be(1);

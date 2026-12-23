@@ -13,6 +13,8 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     private bool _countForPay;
     private DateTime _localStartTime;
     private DateTime _localEndTime;
+    private string _classTitle;
+    private string _sessionTitle;
     private string _teachingDateText;
     private string _timeRangeText;
     private string _durationText;
@@ -20,6 +22,7 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     private string _customAmountText;
     private string _note;
     private bool _timeEdited;
+    private bool _metaEdited;
     private bool _isResetRequested;
     private bool _isDirty;
     private bool _isDeleted;
@@ -35,6 +38,8 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
         OriginalCustomAmount = source.CustomAmount;
         OriginalNote = source.SessionOverrideNote ?? string.Empty;
 
+        _classTitle = string.IsNullOrWhiteSpace(source.ClassTitle) ? "Lớp dạy bổ sung" : source.ClassTitle;
+        _sessionTitle = source.SessionTitle ?? string.Empty;
         _localStartTime = source.LocalStartTime;
         _localEndTime = source.LocalEndTime > source.LocalStartTime
             ? source.LocalEndTime
@@ -53,7 +58,17 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     }
 
     public bool IsNewManual { get; }
+    public bool IsManualSession => IsNewManual || Source.IsManualSession;
+    public Visibility ManualInlineEditVisibility => IsManualSession ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility SyncedReadOnlyVisibility => IsManualSession ? Visibility.Collapsed : Visibility.Visible;
     public bool IsDeleted => _isDeleted;
+
+    public static string BuildClassScopeKey(long classLmsId, string? classTitle)
+        => classLmsId > 0
+            ? $"lms:{classLmsId}"
+            : $"manual:{(string.IsNullOrWhiteSpace(classTitle) ? "buoi-bo-sung" : classTitle.Trim().ToLowerInvariant())}";
+
+    public string ClassScopeKey => BuildClassScopeKey(ClassLmsId, _classTitle);
 
     public static EditableTeacherSessionRow CreateManual(
         ApiClient.FinanceTeacherCostItem teacher,
@@ -66,13 +81,15 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
         decimal durationHours,
         decimal hourlyRate,
         decimal? customAmount = null,
-        string? note = null)
+        string? note = null,
+        bool isPayable = true)
     {
         var clampedHours = Math.Clamp(Math.Round(durationHours, 2), 0.25m, 16m);
         var localEnd = localStart.AddHours((double)clampedHours);
         var startUtc = DateTime.SpecifyKind(localStart.AddHours(-7), DateTimeKind.Utc);
         var endUtc = DateTime.SpecifyKind(localEnd.AddHours(-7), DateTimeKind.Utc);
-        var amount = customAmount ?? Math.Round(clampedHours * Math.Max(0m, hourlyRate), 0);
+        var baseAmount = customAmount ?? Math.Round(clampedHours * Math.Max(0m, hourlyRate), 0);
+        var accrued = isPayable ? baseAmount : 0m;
         var item = new ApiClient.FinanceMolyTeacherSessionItem(
             SnapshotId: Guid.Empty,
             EmployeeId: teacher.EmployeeId,
@@ -89,18 +106,18 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
             SessionTitle: string.IsNullOrWhiteSpace(sessionTitle) ? "Buổi dạy bổ sung" : sessionTitle.Trim(),
             StartTime: startUtc,
             EndTime: endUtc,
-            Status: "completed",
-            IsCompleted: true,
+            Status: isPayable ? "completed" : "scheduled",
+            IsCompleted: isPayable,
             DurationHours: clampedHours,
             EffectiveHourlyRate: Math.Max(0m, hourlyRate),
-            AccruedAmount: amount,
-            ProjectedAmount: amount,
+            AccruedAmount: accrued,
+            ProjectedAmount: baseAmount,
             BonusAmount: teacher.BonusAmount,
             DeductionAmount: teacher.DeductionAmount,
             PaymentStatus: "pending",
             PaidAt: null,
             SyncedAt: DateTime.UtcNow,
-            IsPayable: true,
+            IsPayable: isPayable,
             CustomAmount: customAmount,
             SessionOverrideNote: string.IsNullOrWhiteSpace(note) ? "Thêm thủ công" : note.Trim());
         return new EditableTeacherSessionRow(item, isNewManual: true);
@@ -117,9 +134,9 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
 
     public ApiClient.AddTeacherManualSessionPayload ToAddedPayload() => new(
         ClassLmsId: ClassLmsId,
-        ClassTitle: ClassTitle,
+        ClassTitle: _classTitle,
         CourseTitle: Source.CourseTitle,
-        SessionTitle: Source.SessionTitle ?? "Buổi dạy bổ sung",
+        SessionTitle: string.IsNullOrWhiteSpace(_sessionTitle) ? "Buổi dạy bổ sung" : _sessionTitle.Trim(),
         TeachingRole: Source.TeachingRole,
         StartTimeUtc: StartTime,
         EndTimeUtc: EndTime,
@@ -133,7 +150,32 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     public Guid SnapshotId => Source.SnapshotId;
     public long SessionLmsId => Source.SessionLmsId;
     public long ClassLmsId => Source.ClassLmsId;
-    public string ClassTitle => Source.ClassTitle;
+    public string ClassTitle
+    {
+        get => _classTitle;
+        set
+        {
+            var next = string.IsNullOrWhiteSpace(value) ? "Lớp dạy bổ sung" : value.Trim();
+            if (string.Equals(_classTitle, next, StringComparison.Ordinal)) return;
+            _classTitle = next;
+            _metaEdited = true;
+            _isResetRequested = false;
+            MarkEdited();
+        }
+    }
+    public string SessionTitle
+    {
+        get => _sessionTitle;
+        set
+        {
+            var next = (value ?? string.Empty).Trim();
+            if (string.Equals(_sessionTitle, next, StringComparison.Ordinal)) return;
+            _sessionTitle = next;
+            _metaEdited = true;
+            _isResetRequested = false;
+            MarkEdited();
+        }
+    }
     public DateTime StartTime => _timeEdited
         ? DateTime.SpecifyKind(_localStartTime.AddHours(-7), DateTimeKind.Utc)
         : Source.StartTime;
@@ -143,8 +185,12 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     public DateTime LocalStartTime => _localStartTime;
     public string TeachingDateDisplay => _teachingDateText;
     public string ScheduleTimeDisplay => _timeRangeText;
-    public string AttendanceSummaryDisplay => $"{Source.AttendanceTimeDisplay} · {Source.AttendanceStatusDisplay}";
-    public string ClassAndSessionDisplay => Source.ClassAndSessionDisplay;
+    public string AttendanceSummaryDisplay => IsManualSession
+        ? $"Thủ công · {RoleLabel}"
+        : $"{Source.AttendanceTimeDisplay} · {Source.AttendanceStatusDisplay}";
+    public string ClassAndSessionDisplay => string.IsNullOrWhiteSpace(_sessionTitle)
+        ? _classTitle
+        : $"{_classTitle} · {_sessionTitle}";
     public string RoleLabel => Source.RoleLabel;
 
     public bool OriginalCountForPay { get; }
@@ -505,7 +551,9 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
             Reset: false,
             StartTimeUtc: _timeEdited ? StartTime : null,
             EndTimeUtc: _timeEdited ? EndTime : null,
-            Delete: false);
+            Delete: false,
+            ClassTitle: IsManualSession && _metaEdited ? _classTitle : null,
+            SessionTitle: IsManualSession && _metaEdited ? _sessionTitle : null);
     }
 
     public static bool TryParseTimeRange(string input, out TimeSpan start, out TimeSpan end)
@@ -546,6 +594,9 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
 
     private void NotifyCalculated()
     {
+        OnPropertyChanged(nameof(ClassTitle));
+        OnPropertyChanged(nameof(SessionTitle));
+        OnPropertyChanged(nameof(ClassAndSessionDisplay));
         OnPropertyChanged(nameof(CountForPay));
         OnPropertyChanged(nameof(TeachingDateText));
         OnPropertyChanged(nameof(TeachingDateDisplay));
@@ -572,7 +623,15 @@ public sealed class EditableTeacherSessionRow : INotifyPropertyChanged
     private static string FormatMoney(decimal value) => string.Format(Vi, "{0:N0}", Math.Round(value, 0));
 }
 
-public sealed record EditableTeacherClassOption(long ClassLmsId, string ClassTitle, decimal CurrentRate)
+public sealed record EditableTeacherClassOption(
+    long ClassLmsId,
+    string ClassTitle,
+    decimal CurrentRate,
+    string? ScopeKeyOverride = null)
 {
-    public string DisplayLabel => $"{ClassTitle} ({string.Format(CultureInfo.GetCultureInfo("vi-VN"), "{0:N0}", CurrentRate)} đ/h)";
+    public string ScopeKey => ScopeKeyOverride ?? EditableTeacherSessionRow.BuildClassScopeKey(ClassLmsId, ClassTitle);
+    public bool IsManualClass => ClassLmsId <= 0;
+    public string DisplayLabel => IsManualClass
+        ? $"{ClassTitle} [Thủ công] ({string.Format(CultureInfo.GetCultureInfo("vi-VN"), "{0:N0}", CurrentRate)} đ/h)"
+        : $"{ClassTitle} ({string.Format(CultureInfo.GetCultureInfo("vi-VN"), "{0:N0}", CurrentRate)} đ/h)";
 }

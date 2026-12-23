@@ -1,3 +1,4 @@
+using InternalManagement.Application.Common.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using InternalManagement.Application.Common.Models;
@@ -15,6 +16,27 @@ public sealed class DashboardController : BaseApiController
     public DashboardController(IDashboardSummaryService dashboardService)
     {
         _dashboardService = dashboardService;
+    }
+
+    [HttpPost("forecast")]
+    [HasPermission(Permissions.FinanceReportsView)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Forecast([FromBody] CashForecastRequest request, CancellationToken ct)
+    {
+        var result = await _dashboardService.ForecastAsync(request, ct);
+        return result.Succeeded && result.Value != null
+            ? Ok(ApiResponse<CashForecastDto>.Ok(result.Value))
+            : BadRequest(ApiResponse<CashForecastDto>.Fail(result.Errors.FirstOrDefault() ?? "Không thể lập dự báo."));
+    }
+
+    [HttpGet("today")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> GetToday([FromQuery] string? scope = "company", CancellationToken ct = default)
+    {
+        var result = await _dashboardService.GetTodayAsync(scope, ct);
+        if (!result.Succeeded || result.Value is null)
+            return BadRequest(ApiResponse<DashboardTodayDto>.Fail(result.Errors.FirstOrDefault() ?? "Không thể tải dữ liệu hôm nay."));
+        return Ok(ApiResponse<DashboardTodayDto>.Ok(result.Value, "Đã cập nhật dữ liệu hôm nay."));
     }
 
     /// <summary>

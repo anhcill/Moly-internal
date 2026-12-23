@@ -22,6 +22,12 @@ public partial class MainWindow
             case nameof(PasswordVisibilityButton_Click): PasswordVisibilityButton_Click(action.Sender, action.Args); break;
             case nameof(RememberMeCheckBox_Click): RememberMeCheckBox_Click(action.Sender, action.Args); break;
             case nameof(SubmitForgotPassword_Click): SubmitForgotPassword_Click(action.Sender, action.Args); break;
+            case nameof(ForgotTabRequest_Click): ForgotTabRequest_Click(action.Sender, action.Args); break;
+            case nameof(ForgotTabReset_Click): ForgotTabReset_Click(action.Sender, action.Args); break;
+            case nameof(ConfirmResetPassword_Click): ConfirmResetPassword_Click(action.Sender, action.Args); break;
+            case nameof(ForgotNewPasswordToggle_Click): ForgotNewPasswordToggle_Click(action.Sender, action.Args); break;
+            case nameof(ForgotConfirmPasswordToggle_Click): ForgotConfirmPasswordToggle_Click(action.Sender, action.Args); break;
+            case nameof(ForgotResetPasswordInput_Changed): ForgotResetPasswordInput_Changed(action.Sender, action.Args); break;
             case nameof(InputBox_KeyDown): InputBox_KeyDown(action.Sender, (KeyEventArgs)action.Args); break;
             case nameof(PasswordBox_LostFocus): PasswordBox_LostFocus(action.Sender, action.Args); break;
             case nameof(UsernameTextBox_LostFocus): UsernameTextBox_LostFocus(action.Sender, action.Args); break;

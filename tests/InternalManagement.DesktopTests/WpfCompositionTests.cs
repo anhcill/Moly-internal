@@ -18,18 +18,35 @@ public sealed class WpfCompositionTests
     public void MainWindow_LoadsMergedStylesAndFeatureViews()
     {
         Exception? failure = null;
+        var stage = "init";
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var thread = new Thread(() =>
         {
             try
             {
+                stage = "App.InitializeComponent";
                 var app = new App();
                 app.InitializeComponent();
                 Assert.NotNull(app.TryFindResource("ModernPrimaryButton"));
                 Assert.NotNull(app.TryFindResource("DataGridTextCellStyle"));
 
+                stage = "new MainWindow";
                 var window = new MainWindow();
-                Assert.IsType<LoginView>(window.FindName("LoginContainer"));
+                var loginView = Assert.IsType<LoginView>(window.FindName("LoginContainer"));
+                Assert.NotNull(loginView.FindName("ResultIcon"));
+                Assert.NotNull(loginView.FindName("ForgotRequestPanel"));
+                Assert.NotNull(loginView.FindName("ForgotResetPanel"));
+                Assert.NotNull(loginView.FindName("ForgotResetTokenBox"));
+                Assert.NotNull(loginView.FindName("ForgotNewPasswordBox"));
+                Assert.NotNull(loginView.FindName("ConfirmResetPasswordButton"));
                 Assert.NotNull(window.FindName("ViewDashboardContainer"));
+                var sample = new ApiClient.TodayGroup("in", "cash", "Thực thu", "Finance", true,
+                    [new ApiClient.TodayRow(Guid.NewGuid(), "Học phí", "CSCA", DateTime.UtcNow, 500000m, null)], 1, 500000m);
+                var snapshot = new ApiClient.TodaySnapshot(Guid.NewGuid(), null, "company", DateTime.UtcNow, [sample]);
+                var today = new DashboardTodayWindow(new InternalManagement.Desktop.ViewModels.TodayCard(sample, snapshot));
+                var details = Assert.IsType<InternalManagement.Desktop.ViewModels.DashboardTodayDetails>(today.DataContext);
+                Assert.Equal("Học phí", details.Selected!.Item.Title);
+                today.Close();
                 Assert.NotNull(window.FindName("ViewQuestionsContainer"));
                 Assert.NotNull(window.FindName("ViewInterviewContainer"));
                 Assert.NotNull(window.FindName("ViewCustomersContainer"));
@@ -43,7 +60,9 @@ public sealed class WpfCompositionTests
                     RoutedEvent = Control.MouseDoubleClickEvent
                 });
                 Assert.True(openCourseClassesRaised);
+                stage = "VerifyColumnWidthPersistence";
                 VerifyColumnWidthPersistence();
+                stage = "after VerifyColumnWidthPersistence";
                 var employeesView = Assert.IsType<EmployeesView>(window.FindName("ViewEmployeesContainer"));
                 Assert.NotNull(employeesView.ViewModel);
                 var attendanceView = Assert.IsType<AttendanceView>(window.FindName("ViewAttendanceContainer"));
@@ -98,11 +117,99 @@ public sealed class WpfCompositionTests
                     Guid.NewGuid(), Guid.NewGuid(), null, "Kỳ lương kiểm thử",
                     new DateOnly(2026, 10, 1), new DateOnly(2026, 10, 31),
                     0, 0m, 0m, 0, null, null, DateTime.UtcNow);
+                stage = "PayrollWorkEntriesWindow";
                 var workWindow = new PayrollWorkEntriesWindow(api, period, "TECHNOLOGY_EDUCATION");
                 Assert.NotNull(workWindow.FindName("EntriesGrid"));
                 workWindow.Close();
+
+                stage = "TeacherPayrollEditorWindow";
+                var manualTeacherId = Guid.NewGuid();
+                var manualReport = new ApiClient.FinanceWorkspaceReportItem(
+                    From: new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc),
+                    To: new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc),
+                    CurrentCash: 0, StudentDebt: 0, TeacherPayable: 0, ForecastClosingCash: 0,
+                    Months: [], Receivables: [],
+                    TeacherCosts:
+                    [
+                        new ApiClient.FinanceTeacherCostItem(manualTeacherId, "GV Thủ Công", 0, 0, 0, 0, 0, 0, 0)
+                        {
+                            HourlyRate = 250_000m,
+                            HasManualSessions = false,
+                            HasLmsSessions = false
+                        }
+                    ],
+                    PlannedMovements: []);
+                stage = "SyncReviewWindow";
+                var syncReview = new SyncReviewWindow(api);
+                var sampleDate = new DateTime(2026, 12, 23, 3, 25, 0, DateTimeKind.Utc);
+                syncReview.Render(new(sampleDate, sampleDate.AddMinutes(-5), 2, 0, 46, 48, 4, 95, 3, 112, null,
+                    [new("Lớp CSCA", Guid.NewGuid(), "Lệch số tiền", 2400000, 2100000),
+                     new("Website", Guid.NewGuid(), "Chưa ghi giao dịch", 580000, 0),
+                     new("Mock Interview", Guid.NewGuid(), "Kiểm tra bút toán", 900000, 900000)]));
+                CheckReviewLayout(syncReview, "Discrepancies");
+                syncReview.Close();
+
+                stage = "MonthEndWindow";
+                var closing = new MonthEndWindow(api);
+                var review = new InternalManagement.Desktop.Services.ApiClient.MonthReport(2026, 11, false, null, null, "preview",
+                    new(185000000, 63800000, 121200000, 45200000, 76000000, 41.1m),
+                    [new("missing-journal", "Thiếu bút toán", Guid.NewGuid(), "Chi phí văn phòng", "Kiểm tra chứng từ rồi lập bút toán.", 3200000),
+                     new("bank", "Ngân hàng", Guid.NewGuid(), "MB-241126", "Chưa ghép giao dịch SePay với chứng từ.", 1500000),
+                     new("order", "Chưa giao", Guid.NewGuid(), "DH-1108", "Kiểm tra trạng thái giao hàng.", 980000),
+                     new("cost", "Giá vốn", Guid.NewGuid(), "DH-1127", "Cập nhật chi phí thực tế.", null)],
+                    [new(Guid.NewGuid(), "Tháng 11", new DateTime(2026,11,25), Guid.NewGuid(), Guid.NewGuid(), 8500000,
+                        [new(Guid.NewGuid(), Guid.NewGuid(), "Nguyễn Minh Anh", 8500000, "Overhead", null, "Chi phí chung")])],
+                    false, false, [new("Overhead", null, "Chi phí chung")], 8500000, []);
+                closing.Render(review);
+                CheckReviewLayout(closing, "Issues");
+                closing.Render(review with { CanClose = true, Issues = [] });
+                ((Button)closing.FindName("Salary")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                CheckReviewLayout(closing, "Lines");
+                closing.Render(review with { Locked = true, CanAdjust = true, Issues = [], ClosedBy = "MOLY",
+                    ClosedAt = new DateTime(2026,12,1), Adjustments = [new(Guid.NewGuid(), "DC-01", new DateTime(2026,12,2), 550000, "Điều chỉnh phí giao hàng")] });
+                CheckReviewLayout(closing, "Breakdown");
+                ((Button)closing.FindName("Changes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                CheckReviewLayout(closing, "History");
+                closing.Close();
+
+                stage = "CashForecastWindow";
+                var forecast = new CashForecastWindow(new InternalManagement.Desktop.ViewModels.DashboardViewModel(api));
+                var startDay = new DateOnly(2026, 12, 20);
+                var days = Enumerable.Range(0, 30).Select(i => new ApiClient.ForecastDay(startDay.AddDays(i),
+                    i == 1 ? 8000000 : 0, i == 5 ? 25000000 : 0, i < 5 ? 20000000 : -5000000,
+                    i == 0 ? 20000000 : i < 5 ? 28000000 : 3000000,
+                    i == 5 ? [new ApiClient.ForecastItem(Guid.NewGuid(), "payroll", "Lương tháng 12", "Ngày chi giả định", -25000000, startDay.AddDays(5), null)] : [])).ToArray();
+                Assert.IsType<TextBox>(forecast.FindName("Threshold")).Text = "4000000";
+                Assert.IsType<DatePicker>(forecast.FindName("Payday")).SelectedDate = startDay.AddDays(5).ToDateTime(TimeOnly.MinValue);
+                forecast.RenderForecast(new("company", new DateTime(2026, 12, 20, 2, 0, 0, DateTimeKind.Utc),
+                    20000000, false, 4000000, startDay.AddDays(5), startDay.AddDays(5), days, [], []));
+                CheckReviewLayout(forecast, "Days");
+                Assert.Single(Assert.IsType<DataGrid>(forecast.FindName("Details")).Items.Cast<object>());
+                forecast.Close();
+                stage = "TuitionReviewWindow";
+                var tuitionWindow = new TuitionReviewWindow(api, EducationReviewTests.TuitionSample(), null);
+                CheckReviewLayout(tuitionWindow, "Enrollments");
+                tuitionWindow.Close();
+                stage = "TeacherReviewWindow";
+                var teacherWindow = new TeacherReviewWindow(EducationReviewTests.TeacherSample());
+                CheckReviewLayout(teacherWindow, "Payments");
+                teacherWindow.Close();
+                stage = "TeacherPayrollEditorWindow";
+                var payrollEditor = new TeacherPayrollEditorWindow(
+                    api, manualReport, manualTeacherId, new DateTime(2026, 8, 1), canWrite: true,
+                    () => Task.FromResult<ApiClient.FinanceWorkspaceReportItem?>(manualReport));
+                Assert.NotNull(payrollEditor.FindName("BatchGenerateSessionsButton"));
+                Assert.Equal(Visibility.Visible, Assert.IsType<Button>(payrollEditor.FindName("DeletePayrollButton")).Visibility);
+                Assert.Equal(Visibility.Visible, Assert.IsType<Border>(payrollEditor.FindName("ManualEmptySessionsOverlay")).Visibility);
+                Assert.True(Assert.IsType<ComboBox>(payrollEditor.FindName("AddSessionClassCombo")).IsEditable);
+                stage = "payrollEditor.Close";
+                payrollEditor.Close();
+
+                stage = "window.Close";
                 window.Close();
+                stage = "app.Shutdown";
                 app.Shutdown();
+                stage = "done";
             }
             catch (Exception ex)
             {
@@ -113,7 +220,7 @@ public sealed class WpfCompositionTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
 
-        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "WPF composition did not finish loading.");
+        Assert.True(thread.Join(TimeSpan.FromSeconds(30)), $"WPF composition did not finish loading (stuck at '{stage}' after {sw.ElapsedMilliseconds}ms).");
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
 
@@ -147,6 +254,33 @@ public sealed class WpfCompositionTests
             {
                 Directory.Delete(directory, recursive: true);
             }
+        }
+    }
+
+    private static void CheckReviewLayout(Window window, string gridName)
+    {
+        var root = Assert.IsType<Grid>(window.Content);
+        var grid = Assert.IsType<DataGrid>(window.FindName(gridName));
+        foreach (var size in new[] { new Size(840, 536), new Size(1220, 752) })
+        {
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+            root.Dispatcher.Invoke(() => { }, DispatcherPriority.Loaded);
+            root.UpdateLayout();
+            Assert.True(grid.ActualHeight >= 84, $"{gridName} height {grid.ActualHeight}");
+            Assert.True(grid.HasItems);
+            if (Environment.GetEnvironmentVariable("MOLY_UI_PREVIEW") != "1") continue;
+            var bmp = new System.Windows.Media.Imaging.RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            var background = new System.Windows.Media.DrawingVisual();
+            using (var drawing = background.RenderOpen())
+                drawing.DrawRectangle(window.Background, null, new Rect(size));
+            bmp.Render(background);
+            bmp.Render(root);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+            using var stream = File.Create(Path.Combine(Path.GetTempPath(), $"MolyReview-{gridName}-{size.Width}.png"));
+            encoder.Save(stream);
         }
     }
 

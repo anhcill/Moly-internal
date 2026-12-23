@@ -220,7 +220,11 @@ public sealed class Day1EducationPayrollSyncTests
         var paid = await payroll.MarkAsPaidAsync(period.Value.Id, new MarkPayrollPaidRequest(null), default);
         paid.Succeeded.Should().BeTrue();
         (await db.FinanceTransactions.CountAsync()).Should().Be(1);
-        (await db.FinanceTransactions.SingleAsync()).Amount.Should().Be(700_000m);
+        var salaryTransaction = await db.FinanceTransactions.SingleAsync();
+        salaryTransaction.Amount.Should().Be(700_000m);
+        var paidPeriod = await db.PayrollPeriods.AsNoTracking().SingleAsync(p => p.Id == period.Value.Id);
+        paidPeriod.DisbursementTransactionId.Should().Be(salaryTransaction.Id);
+        paidPeriod.PaidAt.Should().Be(salaryTransaction.TransactionDate);
         (await db.CscaTeacherCostSnapshots.SingleAsync()).PaymentStatus.Should().Be("paid");
         (await db.TeacherAdvances.SingleAsync()).Status.Should().Be("Settled");
         lmsClient.Verify(x => x.UpdateTeacherSettlementAsync(

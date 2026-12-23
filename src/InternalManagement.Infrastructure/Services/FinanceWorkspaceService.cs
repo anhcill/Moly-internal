@@ -268,6 +268,7 @@ public sealed partial class FinanceWorkspaceService(
         List<TeacherAdvance> Advances,
         List<TeacherPayment> Payments,
         Dictionary<Guid, decimal> AllocationSumsBySnapshot,
+        List<TeacherSettlementLinkDto> Links,
         Dictionary<Guid, TeacherEmployeeSummary> Employees);
 
     private async Task<TeacherWorkspaceDataset> LoadTeacherWorkspaceDatasetAsync(
@@ -285,10 +286,10 @@ public sealed partial class FinanceWorkspaceService(
         var allSnapshots = await snapshotQuery.ToListAsync(ct);
         var advances = await Scope(db.TeacherAdvances.AsNoTracking(), company).ToListAsync(ct);
         var payments = await Scope(db.TeacherPayments.AsNoTracking(), company).ToListAsync(ct);
-        var allocationSums = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company)
-            .GroupBy(a => a.TeacherCostSnapshotId)
-            .Select(g => new { SnapshotId = g.Key, Amount = g.Sum(a => a.Amount) })
-            .ToDictionaryAsync(x => x.SnapshotId, x => x.Amount, ct);
+        var links = await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company)
+            .Select(a => new TeacherSettlementLinkDto(a.TeacherPaymentId, a.TeacherCostSnapshotId, a.Amount))
+            .ToListAsync(ct);
+        var allocationSums = links.GroupBy(a => a.SnapshotId).ToDictionary(g => g.Key, g => g.Sum(a => a.Amount));
 
         var ids = allSnapshots
             .Where(x => x.EmployeeId.HasValue)
@@ -317,7 +318,7 @@ public sealed partial class FinanceWorkspaceService(
                     x.PartTimeUnitRate))
                 .ToDictionaryAsync(x => x.Id, ct);
 
-        return new TeacherWorkspaceDataset(allSnapshots, advances, payments, allocationSums, employees);
+        return new TeacherWorkspaceDataset(allSnapshots, advances, payments, allocationSums, links, employees);
     }
 
     private async Task<List<TeacherCostWorkspaceDto>> GetTeacherCostsForCompany(
@@ -330,13 +331,30 @@ public sealed partial class FinanceWorkspaceService(
         return BuildTeacherCostsFromDataset(dataset, periodStart, periodEnd);
     }
 
+    private const string ManualSheetKeyPrefix = "manual:sheet:";
+    private static bool IsManualKey(string? sourceKey) =>
+        !string.IsNullOrWhiteSpace(sourceKey) && sourceKey.StartsWith("manual:", StringComparison.OrdinalIgnoreCase);
+    private static bool IsManualSheetMarker(Domain.Entities.HrPayroll.CscaTeacherCostSnapshot snap) =>
+        snap.SourceKey.StartsWith(ManualSheetKeyPrefix, StringComparison.OrdinalIgnoreCase);
+    private static bool IsManualSessionSnapshot(Domain.Entities.HrPayroll.CscaTeacherCostSnapshot snap) =>
+        IsManualKey(snap.SourceKey) && !IsManualSheetMarker(snap);
+    private static string BuildManualSheetKey(Guid employeeId) => $"{ManualSheetKeyPrefix}{employeeId:N}";
+
     private static List<TeacherCostWorkspaceDto> BuildTeacherCostsFromDataset(
         TeacherWorkspaceDataset dataset,
         DateTime? periodStart = null,
         DateTime? periodEnd = null)
     {
+        var manualSheetsByEmployee = dataset.AllSnapshots
+            .Where(x => x.EmployeeId.HasValue && IsManualSheetMarker(x))
+            .GroupBy(x => x.EmployeeId!.Value)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(row => row.SourceUpdatedAt ?? row.SourceCalculatedAt).First());
+
         var snapshots = dataset.AllSnapshots
             .Where(x => x.EmployeeId.HasValue
+                && !IsManualSheetMarker(x)
                 && !string.Equals(x.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(x.Status, "canceled", StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -347,6 +365,7 @@ public sealed partial class FinanceWorkspaceService(
         var paymentsByEmployee = dataset.Payments.ToLookup(x => x.EmployeeId);
 
         var ids = snapshots.Select(x => x.EmployeeId!.Value)
+            .Concat(manualSheetsByEmployee.Keys)
             .Concat(dataset.Advances.Select(x => x.EmployeeId))
             .Concat(dataset.Payments.Select(x => x.EmployeeId))
             .Distinct()
@@ -355,6 +374,8 @@ public sealed partial class FinanceWorkspaceService(
         var snapshotNames = snapshotsByEmployee.ToDictionary(
             g => g.Key,
             g => g.OrderByDescending(row => row.SourceUpdatedAt ?? row.SourceCalculatedAt).First().TeacherName);
+        foreach (var kv in manualSheetsByEmployee)
+            snapshotNames.TryAdd(kv.Key, kv.Value.TeacherName);
 
         var employees = dataset.Employees;
         var allocationSums = dataset.AllocationSumsBySnapshot;
@@ -362,9 +383,13 @@ public sealed partial class FinanceWorkspaceService(
         return ids.Where(id => employees.ContainsKey(id) || snapshotNames.ContainsKey(id)).Select(id =>
         {
             var facts = snapshotsByEmployee[id].ToList();
+            manualSheetsByEmployee.TryGetValue(id, out var sheetMarker);
             var issued = issuedAdvancesByEmployee[id].ToList();
             var teacherPayments = paymentsByEmployee[id].ToList();
-            var latest = facts.OrderByDescending(x => x.SourceUpdatedAt ?? x.SourceCalculatedAt).FirstOrDefault();
+            var latest = facts
+                .Concat(sheetMarker is not null ? new[] { sheetMarker } : Array.Empty<Domain.Entities.HrPayroll.CscaTeacherCostSnapshot>())
+                .OrderByDescending(x => x.SourceUpdatedAt ?? x.SourceCalculatedAt)
+                .FirstOrDefault();
             var grossEarned = facts.Sum(x => x.AccruedAmount);
             var bonus = latest?.BonusAmount ?? 0;
             var deduction = latest?.DeductionAmount ?? 0;
@@ -425,6 +450,10 @@ public sealed partial class FinanceWorkspaceService(
                 : facts;
             var hasEmployee = employees.TryGetValue(id, out var employee);
             var teacherName = hasEmployee ? employee!.FullName : snapshotNames[id];
+            var teacherLmsId = facts.Where(x => x.TeacherLmsId > 0).Select(x => (long?)x.TeacherLmsId).FirstOrDefault()
+                ?? (latest?.TeacherLmsId is > 0 ? latest.TeacherLmsId : null);
+            var hasManualSessions = facts.Any(IsManualSessionSnapshot);
+            var hasLmsSessions = facts.Any(x => !IsManualKey(x.SourceKey));
             return new TeacherCostWorkspaceDto(id, teacherName, earned, Math.Max(0, totalProjected - grossEarned), settled,
                 issued.Sum(x => x.Amount), issued.Sum(x => x.ReturnedAmount), remainingAdvance, unpaidEarned,
                 advanceRows, issued.Sum(x => x.AppliedAmount) + automaticAdvanceOffset)
@@ -439,14 +468,17 @@ public sealed partial class FinanceWorkspaceService(
                 ProofUrl = orderedPayments.Select(x => x.ProofUrl).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u)),
                 ProofFileName = orderedPayments.Select(x => x.ProofFileName).FirstOrDefault(f => !string.IsNullOrWhiteSpace(f)),
                 LatestPaymentId = latestPayment?.Id,
-                TeacherLmsId = latest?.TeacherLmsId,
+                TeacherLmsId = teacherLmsId,
                 HourlyRate = employee?.PartTimeUnitRate is > 0m
                     ? employee.PartTimeUnitRate
-                    : facts.Where(x => x.EffectiveHourlyRate > 0m).Select(x => (decimal?)x.EffectiveHourlyRate).FirstOrDefault(),
-                SalaryVisibleToTeacher = facts.Select(x => x.SalaryVisibleToTeacher).FirstOrDefault(v => v.HasValue),
+                    : facts.Where(x => x.EffectiveHourlyRate > 0m).Select(x => (decimal?)x.EffectiveHourlyRate).FirstOrDefault()
+                        ?? (sheetMarker?.EffectiveHourlyRate is > 0m ? sheetMarker.EffectiveHourlyRate : null),
+                SalaryVisibleToTeacher = facts.Select(x => x.SalaryVisibleToTeacher).FirstOrDefault(v => v.HasValue)
+                    ?? sheetMarker?.SalaryVisibleToTeacher,
                 SettlementNotes = latest?.SettlementNotes,
                 EmployeeCode = employee?.EmployeeCode,
-                TeacherUsername = latest?.TeacherUsername,
+                TeacherUsername = facts.Select(x => x.TeacherUsername).FirstOrDefault(u => !string.IsNullOrWhiteSpace(u))
+                    ?? latest?.TeacherUsername,
                 Email = employee?.Email,
                 Phone = employee?.Phone,
                 Position = employee?.Position,
@@ -462,6 +494,8 @@ public sealed partial class FinanceWorkspaceService(
                 PeriodCompletedHours = periodFacts.Where(x => x.IsCompleted).Sum(x => x.DurationHours),
                 PeriodEarnedAmount = periodFacts.Sum(x => x.AccruedAmount),
                 PeriodProjectedAmount = periodFacts.Sum(x => Math.Max(0, (x.ProjectedAmount ?? x.AccruedAmount) - x.AccruedAmount)),
+                HasManualSessions = hasManualSessions,
+                HasLmsSessions = hasLmsSessions,
                 Payments = paymentHistory
             };
         }).OrderBy(x => x.TeacherName).ToList();
@@ -549,6 +583,14 @@ public sealed partial class FinanceWorkspaceService(
                 && advanceMatches
                 ? Result<TeacherCostWorkspaceDto>.Success(await Teacher(company.Value, employee.Id, ct))
                 : Result<TeacherCostWorkspaceDto>.Failure("IdempotencyKey đã dùng cho giao dịch khác.");
+        }
+        // The same bank event can be delivered again with a different client operation key.
+        if (request.Amount > 0 && !string.IsNullOrWhiteSpace(request.TransferReference))
+        {
+            var reference = request.TransferReference.Trim().ToUpperInvariant();
+            if (await db.TeacherPayments.AsNoTracking().AnyAsync(p => p.CompanyId == company.Value
+                && p.TransferReference != null && p.TransferReference.Trim().ToUpper() == reference, ct))
+                return Result<TeacherCostWorkspaceDto>.Failure("Mã giao dịch ngân hàng đã được ghi nhận. Kiểm tra lịch sử chuyển lương.");
         }
         var costs = (await GetTeacherCostsForCompany(company.Value, ct)).FirstOrDefault(x => x.EmployeeId == employee.Id);
         if (costs is null) return Result<TeacherCostWorkspaceDto>.Failure("Chưa có dữ liệu công giảng dạy cho giáo viên này.");

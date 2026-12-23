@@ -209,17 +209,18 @@ public class AuthController : BaseApiController
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ForgotPassword([FromBody] PasswordResetRequestDto request, CancellationToken ct)
     {
+        PreventTokenCaching();
         var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
         var result = await _authService.RequestPasswordResetAsync(request, ipAddress, ct);
 
-        if (!result.Succeeded)
+        if (!result.Succeeded || result.Value is null)
         {
             return BadRequest(ApiResponse<string>.Fail(result.Errors.FirstOrDefault() ?? "Yêu cầu cấp lại mật khẩu không hợp lệ."));
         }
 
-        return Ok(ApiResponse<string>.Ok(
-            "Yêu cầu cấp lại mật khẩu đã được gửi đến Quản trị viên Tổng công ty.",
-            "Yêu cầu cấp lại mật khẩu đã được gửi thành công đến Quản trị viên Tổng công ty. Vui lòng liên hệ Admin để nhận mật khẩu mới."));
+        // The anonymous response must not reveal whether the login exists or its destination.
+        const string message = "Đã nhận yêu cầu. Nếu tài khoản có email phù hợp, hãy kiểm tra hộp thư và nhập mã. Nếu không nhận được mã, hãy liên hệ quản trị viên.";
+        return Ok(ApiResponse<string>.Ok(message, message));
     }
 
     [HttpPost("reset-password")]

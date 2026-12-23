@@ -5,6 +5,21 @@ using InternalManagement.Application.Features.Integration.DTOs;
 
 namespace InternalManagement.Application.Features.Dashboard.DTOs;
 
+public sealed record DashboardTodayDto(
+    Guid CompanyId, Guid? UserId, string Scope, DateTime GeneratedAtUtc,
+    IReadOnlyList<DashboardTodayGroupDto> Groups);
+
+public sealed record DashboardTodayGroupDto(
+    string Key, string Section, string Label, string Target, bool IsMoney,
+    IReadOnlyList<DashboardTodayRowDto> Rows)
+{
+    public int Count => Rows.Count;
+    public decimal Total => Rows.Sum(x => x.Amount ?? 0m);
+}
+
+public sealed record DashboardTodayRowDto(
+    Guid Id, string Title, string Detail, DateTime? AtUtc = null, decimal? Amount = null, Guid? AccountId = null);
+
 public sealed record DashboardSummaryDto(
     string Scope,
     int Year,

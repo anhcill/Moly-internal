@@ -344,7 +344,14 @@ public static class UserAccountDialog
         return accepted;
     }
 
-    public static void ShowCredentialsDialog(Window owner, string title, string username, string temporaryPassword, bool mustChangePassword)
+    public static void ShowCredentialsDialog(
+        Window owner,
+        string title,
+        string username,
+        string temporaryPassword,
+        bool mustChangePassword,
+        string? emailDeliveryNote = null,
+        bool emailSent = false)
     {
         var dialog = new Window
         {
@@ -359,6 +366,28 @@ public static class UserAccountDialog
 
         var pwdLabel = mustChangePassword ? "Mật khẩu tạm" : "Mật khẩu mới";
         var root = new StackPanel();
+        if (!string.IsNullOrWhiteSpace(emailDeliveryNote))
+        {
+            var deliveryBanner = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 0, 0, 10),
+                Background = new SolidColorBrush(emailSent ? Color.FromArgb(30, 16, 185, 129) : Color.FromArgb(30, 245, 158, 11)),
+                BorderBrush = new SolidColorBrush(emailSent ? Color.FromRgb(16, 185, 129) : Color.FromRgb(245, 158, 11))
+            };
+            deliveryBanner.Child = new TextBlock
+            {
+                Text = (emailSent ? "✓ " : "⚠ ") + emailDeliveryNote,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(emailSent ? Color.FromRgb(16, 185, 129) : Color.FromRgb(217, 119, 6)),
+                TextWrapping = TextWrapping.Wrap
+            };
+            root.Children.Add(deliveryBanner);
+        }
+
         var note = new TextBlock
         {
             Text = mustChangePassword

@@ -476,6 +476,82 @@ public sealed class ApiClientTests
         Assert.True(json.RootElement.GetProperty("extendCourse").GetBoolean());
     }
 
+    [Fact]
+    public async Task RequestPasswordResetAsync_AcceptsGenericMessageAndHandlesRateLimit()
+    {
+        var callIndex = 0;
+        using var httpClient = new HttpClient(new StubHandler((_, _) =>
+        {
+            callIndex++;
+            if (callIndex == 1)
+            {
+                var ok = JsonResponse(new ApiClient.ApiEnvelope<string>(
+                    true,
+                    "Đã nhận yêu cầu.",
+                    "Đã nhận yêu cầu."));
+                return Task.FromResult(ok);
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests));
+        })) { BaseAddress = new Uri("http://localhost/") };
+        using var apiClient = new ApiClient(httpClient);
+
+        var sent = await apiClient.RequestPasswordResetAsync("admin", null, null, null);
+        Assert.True(sent.Succeeded);
+        Assert.Equal("Đã nhận yêu cầu.", sent.Message);
+
+        var rateLimited = await apiClient.RequestPasswordResetAsync("admin", null, null, null);
+        Assert.False(rateLimited.Succeeded);
+        Assert.Contains("quá nhiều yêu cầu", rateLimited.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task CompletePasswordResetAsync_PostsTokenAndNewPassword()
+    {
+        string? capturedBody = null;
+        string? capturedPath = null;
+        using var httpClient = new HttpClient(new StubHandler(async (request, ct) =>
+        {
+            capturedPath = request.RequestUri!.AbsolutePath;
+            capturedBody = await request.Content!.ReadAsStringAsync(ct);
+            return JsonResponse(new ApiClient.ApiEnvelope<string>(true, "OK", "Đặt lại mật khẩu thành công."));
+        })) { BaseAddress = new Uri("http://localhost/") };
+        using var apiClient = new ApiClient(httpClient);
+
+        var (ok, message) = await apiClient.CompletePasswordResetAsync("ABCD-EFGH", "StrongPass#2026!");
+
+        Assert.True(ok);
+        Assert.Equal("/api/v1/auth/reset-password", capturedPath);
+        Assert.Contains("ABCD-EFGH", capturedBody);
+        Assert.Contains("Đặt lại mật khẩu thành công", message);
+    }
+
+    [Fact]
+    public void PasswordResetRequestItem_MapsStatusToneAndQuickResetCorrectly()
+    {
+        var uid = Guid.NewGuid();
+        var pending = new ApiClient.PasswordResetRequestItem(Guid.NewGuid(), uid, "user1", "user1", "User 1", null, null, null, DateTime.UtcNow, "Chờ xử lý", true);
+        var adminDone = pending with { Status = "Đã cấp lại" };
+        var selfDone = pending with { Status = "Đã tự đặt lại" };
+        var unmatched = pending with { MatchedUserId = null, Status = "Không khớp tài khoản" };
+
+        Assert.Equal("PENDING", pending.StatusToneKey);
+        Assert.True(pending.IsPending);
+        Assert.True(pending.CanQuickReset);
+        Assert.Contains("Email", pending.NoteDisplay);
+
+        Assert.Equal("COMPLETED", adminDone.StatusToneKey);
+        Assert.True(adminDone.IsResolved);
+        Assert.False(adminDone.CanQuickReset);
+
+        Assert.Equal("COMPLETED", selfDone.StatusToneKey);
+        Assert.True(selfDone.IsResolved);
+        Assert.False(selfDone.CanQuickReset);
+
+        Assert.Equal("FAILED", unmatched.StatusToneKey);
+        Assert.False(unmatched.CanQuickReset);
+    }
+
     private const string EmptyPage = "{\"success\":true,\"data\":{\"items\":[],\"totalCount\":0,\"pageIndex\":1,\"pageSize\":50}}";
 
     private static ApiClient.LoginResponse Session(string accessToken, string refreshToken) =>

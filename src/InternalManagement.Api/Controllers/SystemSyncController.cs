@@ -116,14 +116,14 @@ public class SystemSyncController : BaseApiController
     [HttpPost("dead-letters/{id:guid}/retry")]
     [HasPermission(Permissions.DeadLettersManage)]
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RetryDeadLetter(Guid id, CancellationToken ct)
     {
         var success = await _deadLetterService.RetryAsync(id, ct);
 
         if (!success)
         {
-            return NotFound(ApiResponse<string>.Fail("Dead letter không tồn tại."));
+            return Conflict(ApiResponse<string>.Fail("Không xử lý được bản ghi. Kiểm tra dữ liệu và đồng bộ lại từ nguồn."));
         }
 
         return Ok(ApiResponse<string>.Ok("Retry thành công.", "Retry dead letter thành công."));

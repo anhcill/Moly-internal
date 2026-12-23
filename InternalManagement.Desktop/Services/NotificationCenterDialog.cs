@@ -56,6 +56,7 @@ public static class NotificationCenterDialog
 
         AddFilterChip("Tất cả", null, false);
         AddFilterChip("Chưa đọc", null, true);
+        AddFilterChip("Bảo mật", "Security", false);
         AddFilterChip("Công nợ", "Debt", false);
         AddFilterChip("Tồn kho", "Inventory", false);
         AddFilterChip("Bảng lương", "Payroll", false);

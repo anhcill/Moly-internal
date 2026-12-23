@@ -78,7 +78,7 @@ public partial class DatabaseSeeder
                 p.StartsWith("Permissions.Orders") || p == Permissions.ProductsView || p == Permissions.ReturnsManage ||
                 p == Permissions.InternalCustomersView || p == Permissions.InternalCustomersManage),
             ["PaymentAccountant"] = ("Kế Toán Thu Chi", "Phiếu thu chi và dòng tiền", false, p =>
-                p == Permissions.PaymentsView || p.StartsWith("Permissions.Finance") || p == Permissions.PricingSimulator || p == Permissions.ChannelFeePolicyManage),
+                p == Permissions.PaymentsView || (p.StartsWith("Permissions.Finance") && p != Permissions.FinanceMonthClose) || p == Permissions.PricingSimulator || p == Permissions.ChannelFeePolicyManage),
             ["Employee"] = ("Nhân Viên Chuẩn", "Xem phiếu lương cá nhân", false, p =>
                 p == Permissions.PayrollViewPersonal)
         };

@@ -729,7 +729,7 @@
                                 <DataGridTextColumn Header="THỜI GIAN" Binding="{Binding RequestedAtDisplay}" Width="128" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="TÀI KHOẢN / EMAIL" Binding="{Binding UsernameOrEmail}" Width="*" FontWeight="SemiBold" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="NGƯỜI YÊU CẦU" Binding="{Binding RequesterDisplay}" Width="1.2*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
-                                <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding Note}" Width="1.3*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
+                                <DataGridTextColumn Header="GHI CHÚ" Binding="{Binding NoteDisplay}" Width="1.3*" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTextColumn Header="IP" Binding="{Binding IpAddress}" Width="106" ElementStyle="{StaticResource DataGridWrapTextCellStyle}" />
                                 <DataGridTemplateColumn Header="TRẠNG THÁI" Width="172">
                                     <DataGridTemplateColumn.CellTemplate>

@@ -61,8 +61,12 @@ public sealed partial class CscaService
         var teacherAccrued = scopedSnapshots.Sum(x => x.AccruedAmount);
         var teacherProjectedRaw = scopedSnapshots.Sum(x => x.ProjectedAmount ?? x.AccruedAmount);
         var teacherLastSyncedAt = scopedSnapshots.Count == 0 ? (DateTime?)null : scopedSnapshots.Max(x => x.SyncedAt);
-        var totalSessionsCount = scopedSnapshots.Count;
-        var completedSessionsCount = scopedSnapshots.Count(x => x.IsCompleted);
+        // Assistants and substitutes have separate costs but can share one lesson.
+        var sessions = scopedSnapshots.GroupBy(x => x.SessionLmsId > 0
+            ? $"lms:{x.ClassLmsId}:{x.SessionLmsId}"
+            : string.IsNullOrWhiteSpace(x.SessionSourceId) ? x.Id.ToString("N") : x.SessionSourceId).ToList();
+        var totalSessionsCount = sessions.Count;
+        var completedSessionsCount = sessions.Count(g => g.Any(x => x.IsCompleted));
         var plannedHours = scopedSnapshots.Sum(x => x.DurationHours);
         var completedHours = scopedSnapshots.Where(x => x.IsCompleted).Sum(x => x.DurationHours);
         var projectedTeacherCost = Math.Max(teacherAccrued, teacherProjectedRaw);
@@ -122,7 +126,7 @@ public sealed partial class CscaService
             }
 
             if (unclassifiedExpense > 0)
-                warnings.Add("Có chi phí trong Finance ledger chưa được phân loại cố định/biến đổi; chưa đưa vào công thức hòa vốn.");
+                warnings.Add("Có chi phí trong Finance ledger chưa được phân loại cố định/biến đổi; đã tính vào chi phí cam kết.");
 
             var unallocatedSharedFixedCost = transactions
                 .Where(x => x.ReferenceId == null && !IsPayrollReference(x))
@@ -136,7 +140,7 @@ public sealed partial class CscaService
         var enrolledStudents = activeStudents.Count;
         var paidStudents = activeStudents.Count(x => x.PaymentStatus == PaymentStatus.Paid);
         var totalDiscountAmount = activeStudents.Sum(x => x.DiscountAmount);
-        var actualRevenue = cls.Students.Sum(x => x.PaidAmount);
+        var actualRevenue = activeStudents.Sum(x => x.PaidAmount);
         var potentialRevenue = activeStudents.Sum(x => GetPayableTuition(cls.TuitionFee, x.DiscountAmount));
         var averageRevenue = enrolledStudents > 0 ? potentialRevenue / enrolledStudents : cls.TuitionFee;
         // Session-based teacher pay is committed per class, not proportional to enrolment.
@@ -155,6 +159,9 @@ public sealed partial class CscaService
             warnings.Add("Lớp chưa có học viên; chưa thể tính chi phí biến đổi bình quân trên học viên.");
         if (teacherLastSyncedAt is null)
             warnings.Add("Chưa có snapshot chi phí giảng viên từ CSCA Course trong phạm vi lớp này.");
+        if (scopedSnapshots.Any(s => s.IsPayable && s.EffectiveHourlyRate <= 0 && s.CustomAmount is null
+                && s.AccruedAmount == 0 && s.ProjectedAmount.GetValueOrDefault() == 0))
+            warnings.Add("Có buổi chưa có đơn giá. Lãi lỗ và hòa vốn chỉ là tạm tính.");
         if (contribution <= 0)
             warnings.Add("Biên đóng góp trên mỗi học viên không dương; lớp chưa có điểm hòa vốn hữu hạn.");
         warnings.Add("Hòa vốn dùng chi phí lịch dạy dự kiến trong kỳ như chi phí cố định của lớp; khoản chi chưa phân loại được tính vào chi phí cam kết. Học phí và số đã đóng là lũy kế toàn lớp, không phải dòng tiền riêng của kỳ.");

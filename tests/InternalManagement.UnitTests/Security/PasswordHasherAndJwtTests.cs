@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Infrastructure.Security;
 
 namespace InternalManagement.UnitTests.Security;
@@ -79,5 +80,18 @@ public class PasswordHasherAndJwtTests
         jwt.Claims.Should().Contain(c => c.Type == "company_id" && c.Value == companyId.ToString());
         jwt.Claims.Should().Contain(c => c.Type == "bu_id" && c.Value == buId.ToString());
         jwt.Claims.Where(c => c.Type == "permission").Select(c => c.Value).Should().BeEquivalentTo(permissions);
+    }
+
+    [Fact]
+    public void EmailAddressHelper_ShouldFilterInternalDomainsAndMaskEmails()
+    {
+        EmailAddressHelper.IsDeliverableExternalEmail("ducanhle28072003@gmail.com").Should().BeTrue();
+        EmailAddressHelper.IsDeliverableExternalEmail("notification@molystudio.online").Should().BeTrue();
+        EmailAddressHelper.IsDeliverableExternalEmail("admin@moly.internal").Should().BeFalse();
+        EmailAddressHelper.IsDeliverableExternalEmail("test@company.local").Should().BeFalse();
+        EmailAddressHelper.IsDeliverableExternalEmail("not-an-email").Should().BeFalse();
+
+        EmailAddressHelper.MaskEmail("ducanhle28072003@gmail.com").Should().Be("du***03@gmail.com");
+        EmailAddressHelper.MaskEmail("ab@gmail.com").Should().Be("a***@gmail.com");
     }
 }

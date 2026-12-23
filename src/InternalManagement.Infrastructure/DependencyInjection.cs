@@ -104,6 +104,7 @@ public static class DependencyInjection
         // Security & Auth services
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddSingleton<IJwtTokenGenerator, JwtTokenGenerator>();
+        services.AddHttpClient<ITransactionalEmailService, BrevoEmailService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IIdentityManagementService, IdentityManagementService>();
         services.AddScoped<IDatabaseSeeder, DatabaseSeeder>();
@@ -143,6 +144,8 @@ public static class DependencyInjection
 
         // Integration — Sync Engine & Services
         services.AddScoped<ISyncEngine, SyncEngine>();
+        services.AddScoped<FinanceReportQueue>();
+        services.AddScoped<ISyncOperationsService, SyncOperationsService>();
         services.AddScoped<IWebhookProcessor, WebhookProcessor>();
         services.AddScoped<IDeadLetterService, DeadLetterService>();
         services.AddScoped<ILmsAccessLifecycleService, LmsAccessLifecycleService>();
@@ -152,6 +155,7 @@ public static class DependencyInjection
         services.AddSingleton<SePayOutgoingPayoutStore>();
         if (!isInMemory)
         {
+            services.AddHostedService<FinanceReportWorker>();
             services.AddHostedService<LmsOutboxWorker>();
             services.AddHostedService<CscaAttendanceInboxReplayWorker>();
             services.AddHostedService<CscaTeacherCostSyncWorker>();
@@ -168,9 +172,11 @@ public static class DependencyInjection
         services.AddScoped<IProfitAllocationService, ProfitAllocationService>();
         services.AddScoped<IFinancePostingService, FinancePostingService>();
         services.AddScoped<IFinanceLedgerService, FinanceLedgerService>();
-        services.AddScoped<IFinanceWorkspaceService, FinanceWorkspaceService>();
+        services.AddScoped<FinanceWorkspaceService>();
+        services.AddScoped<IFinanceWorkspaceService>(sp => sp.GetRequiredService<FinanceWorkspaceService>());
         services.AddScoped<IEInvoiceProvider, ViettelSInvoiceProvider>();
         services.AddScoped<AccountingAndApService>();
+        services.AddScoped<IMonthEndService, MonthEndService>();
         services.AddScoped<IAccountingService>(sp => sp.GetRequiredService<AccountingAndApService>());
         services.AddScoped<ISupplierPayableService>(sp => sp.GetRequiredService<AccountingAndApService>());
         services.AddScoped<IEInvoiceService>(sp => sp.GetRequiredService<AccountingAndApService>());

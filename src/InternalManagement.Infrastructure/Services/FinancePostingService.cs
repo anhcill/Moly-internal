@@ -1,4 +1,5 @@
 using InternalManagement.Application.Common.Interfaces;
+using InternalManagement.Application.Common.Exceptions;
 using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Application.Features.MasterData.Services;
 using InternalManagement.Domain.Entities.Documents;
@@ -50,6 +51,7 @@ public sealed class FinancePostingService(
                 Description = description,
                 CreatedBy = currentUser?.Username ?? "system-posting"
             };
+            await StageJournalAsync(transaction, ct);
             db.FinanceTransactions.Add(transaction);
             outcome = FinancePostingOutcome.Created;
         }
@@ -59,6 +61,17 @@ public sealed class FinancePostingService(
                  || transaction.TransactionDate != occurredAt
                  || transaction.Description != description)
         {
+            // Validate against both periods before mutating the tracked transaction.
+            var original = transaction.TransactionDate.AddHours(7);
+            if (await db.MonthlyClosings.AnyAsync(c => c.CompanyId == request.CompanyId
+                && c.Year == original.Year && c.Month == original.Month && c.IsLocked, ct))
+                throw new FinancePostingException("Kỳ kế toán gốc đã khóa sổ.");
+            await StageJournalAsync(new FinanceTransaction
+            {
+                Id = transaction.Id, CompanyId = transaction.CompanyId, BusinessUnitId = request.BusinessUnitId,
+                TransactionType = transaction.TransactionType, ReferenceType = transaction.ReferenceType,
+                Amount = request.Amount, TransactionDate = occurredAt, Description = description
+            }, ct);
             transaction.BusinessUnitId = request.BusinessUnitId;
             transaction.CategoryId = request.CategoryId;
             transaction.Amount = request.Amount;
@@ -112,12 +125,16 @@ public sealed class FinancePostingService(
             }
         }
 
-        if (accountingService is not null && transaction.Amount > 0m)
-        {
-            await accountingService.PostAutoJournalForTransactionAsync(transaction, ct);
-        }
-
+        if (outcome != FinancePostingOutcome.Unchanged)
+            Integration.FinanceReportQueue.Stage(db, transaction);
         return new FinancePostingResult(transaction.Id, financeDocument.Id, outcome);
+    }
+
+    private async Task StageJournalAsync(FinanceTransaction transaction, CancellationToken ct)
+    {
+        if (accountingService is null) return;
+        var result = await accountingService.PostAutoJournalForTransactionAsync(transaction, ct);
+        if (!result.Succeeded) throw new FinancePostingException(result.Errors.First());
     }
 
     private static void Validate(FinancePostingRequest request)

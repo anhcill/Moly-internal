@@ -30,6 +30,24 @@ public partial class LoginView : UserControl
     private void SubmitForgotPassword_Click(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(SubmitForgotPassword_Click), sender, e));
 
+    private void ForgotTabRequest_Click(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ForgotTabRequest_Click), sender, e));
+
+    private void ForgotTabReset_Click(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ForgotTabReset_Click), sender, e));
+
+    private void ConfirmResetPassword_Click(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ConfirmResetPassword_Click), sender, e));
+
+    private void ForgotNewPasswordToggle_Click(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ForgotNewPasswordToggle_Click), sender, e));
+
+    private void ForgotConfirmPasswordToggle_Click(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ForgotConfirmPasswordToggle_Click), sender, e));
+
+    private void ForgotResetPasswordInput_Changed(object sender, RoutedEventArgs e) =>
+        ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(ForgotResetPasswordInput_Changed), sender, e));
+
     private void InputBox_KeyDown(object sender, RoutedEventArgs e) =>
         ActionRequested?.Invoke(this, new FeatureViewActionEventArgs(nameof(InputBox_KeyDown), sender, e));
 

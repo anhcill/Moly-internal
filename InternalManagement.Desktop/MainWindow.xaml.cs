@@ -137,6 +137,12 @@ public partial class MainWindow : Window, IDisposable
         ViewAttendanceContainer.SyncFaceAttendanceRequested += SyncFaceAttendance_Click;
         ViewAttendanceContainer.ExportExcelRequested += ExportAttendanceExcel_Click;
         ViewCompanyFinanceContainer.RefreshRequested += RefreshCompanyFinance_Click;
+        ViewCompanyFinanceContainer.MonthEndRequested += (_, _) =>
+        {
+            var window = new InternalManagement.Desktop.Views.MonthEndWindow(_apiClient) { Owner = this };
+            window.ShowDialog();
+            if (window.Changed) RefreshCompanyFinance_Click(this, new RoutedEventArgs());
+        };
         ViewFinanceWorkspaceContainer.SetApiClient(_apiClient);
         ViewFinanceWorkspaceContainer.RefreshRequested += RefreshFinanceWorkspace_Click;
         ViewFinanceWorkspaceContainer.FinancialDataChanged += FinanceWorkspaceDataChanged;
@@ -619,109 +625,8 @@ public partial class MainWindow : Window, IDisposable
                    $"• Trạng thái máy chủ: {(isHealthy ? "Đang hoạt động (Trực tuyến)" : "Chưa kết nối / Đang kiểm tra")}\n" +
                    "• Giao thức bảo mật: JWT Bearer Token + AES-256 GCM\n" +
                    "• Phân hệ: EdTech, Fashion, HRM, Finance\n" +
-                   "• Phiên bản: v3.0.5 (Windows x64 Enterprise Edition)";
+                   "• Phiên bản: v3.1.0 (Windows x64 Enterprise Edition)";
         MessageBox.Show(info, "Thông tin hệ thống MOLY", MessageBoxButton.OK, MessageBoxImage.Information);
-    }
-
-    private void ForgotPasswordButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (ForgotPasswordOverlay == null) return;
-
-        if (ForgotUsernameOrEmailBox != null)
-        {
-            ForgotUsernameOrEmailBox.Text = UsernameTextBox?.Text?.Trim() ?? string.Empty;
-        }
-        if (ForgotFullNameBox != null) ForgotFullNameBox.Text = string.Empty;
-        if (ForgotPhoneBox != null) ForgotPhoneBox.Text = string.Empty;
-        if (ForgotNoteBox != null) ForgotNoteBox.Text = string.Empty;
-        if (ForgotStatusBanner != null) ForgotStatusBanner.Visibility = Visibility.Collapsed;
-
-        ForgotPasswordOverlay.Visibility = Visibility.Visible;
-        ForgotUsernameOrEmailBox?.Focus();
-    }
-
-    private void CancelForgotPassword_Click(object sender, RoutedEventArgs e)
-    {
-        if (ForgotPasswordOverlay != null)
-        {
-            ForgotPasswordOverlay.Visibility = Visibility.Collapsed;
-        }
-    }
-
-    private async void SubmitForgotPassword_Click(object sender, RoutedEventArgs e)
-    {
-        var usernameOrEmail = ForgotUsernameOrEmailBox?.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(usernameOrEmail))
-        {
-            ShowForgotStatus("Vui lòng nhập tên đăng nhập hoặc email tài khoản của bạn.", isError: true);
-            ForgotUsernameOrEmailBox?.Focus();
-            return;
-        }
-
-        var fullName = ForgotFullNameBox?.Text?.Trim();
-        var phone = ForgotPhoneBox?.Text?.Trim();
-        var note = ForgotNoteBox?.Text?.Trim();
-
-        if (SubmitForgotPasswordButton != null)
-        {
-            SubmitForgotPasswordButton.IsEnabled = false;
-            SubmitForgotPasswordButton.Content = "Đang gửi yêu cầu...";
-        }
-
-        try
-        {
-            var (succeeded, message) = await _apiClient.RequestPasswordResetAsync(usernameOrEmail, fullName, phone, note);
-            if (succeeded)
-            {
-                ShowForgotStatus(message, isError: false);
-                await Task.Delay(2000);
-                if (ForgotPasswordOverlay != null)
-                {
-                    ForgotPasswordOverlay.Visibility = Visibility.Collapsed;
-                }
-                ShowLoginError("Yêu cầu cấp lại mật khẩu đã được gửi đến Admin tổng.");
-                if (ResultBanner != null)
-                {
-                    ResultBanner.Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0B291B"));
-                    ResultBanner.BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#166534"));
-                }
-                if (ResultText != null)
-                {
-                    ResultText.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#86EFAC"));
-                    ResultText.Text = "Yêu cầu cấp lại mật khẩu đã được gửi thành công đến Admin tổng.";
-                }
-            }
-            else
-            {
-                ShowForgotStatus(message, isError: true);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowForgotStatus("Lỗi kết nối khi gửi yêu cầu: " + ex.Message, isError: true);
-        }
-        finally
-        {
-            if (SubmitForgotPasswordButton != null)
-            {
-                SubmitForgotPasswordButton.IsEnabled = true;
-                SubmitForgotPasswordButton.Content = "Gửi đến Admin tổng";
-            }
-        }
-    }
-
-    private void ShowForgotStatus(string message, bool isError)
-    {
-        if (ForgotStatusBanner == null || ForgotStatusText == null) return;
-
-        ForgotStatusBanner.Background = new SolidColorBrush(
-            (Color)ColorConverter.ConvertFromString(isError ? "#2D1515" : "#0B291B"));
-        ForgotStatusBanner.BorderBrush = new SolidColorBrush(
-            (Color)ColorConverter.ConvertFromString(isError ? "#7F1D1D" : "#166534"));
-        ForgotStatusText.Foreground = new SolidColorBrush(
-            (Color)ColorConverter.ConvertFromString(isError ? "#FCA5A5" : "#86EFAC"));
-        ForgotStatusText.Text = (isError ? "⛔ " : "✓ ") + message;
-        ForgotStatusBanner.Visibility = Visibility.Visible;
     }
 
     public void Dispose()

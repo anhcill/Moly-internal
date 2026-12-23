@@ -160,10 +160,10 @@ public sealed class FinanceExtrasTests
         var items = new[]
         {
             MakeReceivable("Quá hạn 1", 2_000_000m, now.AddDays(-5), "Open"),
-            MakeReceivable("Quá hạn 2", 1_500_000m, now.AddMinutes(-1), "Partial"),
-            MakeReceivable("Sắp hạn hôm nay", 3_000_000m, now, "Open"),
+            MakeReceivable("Quá hạn 2", 1_500_000m, now.Date.AddHours(-7).AddMinutes(-1), "Partial"),
+            MakeReceivable("Sắp hạn hôm nay", 3_000_000m, now.AddMinutes(-1), "Open"),
             MakeReceivable("Sắp hạn 3 ngày", 2_500_000m, now.AddDays(3), "Open"),
-            MakeReceivable("Tương lai xa", 4_000_000m, now.AddDays(4), "Open"),
+            MakeReceivable("Tương lai xa", 4_000_000m, now.AddDays(7), "Open"),
             MakeReceivable("Không hạn", 1_000_000m, null, "Open"),
             MakeReceivable("Đã hủy", 9_000_000m, now.AddDays(-2), "Cancelled"),
             MakeReceivable("Đã đóng đủ", 0m, now.AddDays(-3), "Paid")

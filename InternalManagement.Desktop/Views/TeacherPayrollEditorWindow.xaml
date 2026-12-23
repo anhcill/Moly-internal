@@ -178,6 +178,7 @@
                 <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                     <Button x:Name="SaveSyncButton" Content="Lưu &amp; Đồng bộ Course" Click="SaveAndSync_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Lưu mọi chỉnh sửa, thêm/xóa buổi, thời gian, đơn giá, thưởng/khấu trừ và đẩy sang CSCA Course" />
                     <Button x:Name="PayTeacherButton" Content="Chuyển lương" Click="PayTeacher_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ chuyển lương lẻ / gộp nhiều khóa kèm ảnh bill Cloudinary" />
+                    <Button x:Name="DeletePayrollButton" Content="Xóa bảng lương" Click="DeleteCurrentPayroll_Click" Style="{StaticResource DangerOutlineButton}" Height="32" Padding="10,0" Margin="0,0,6,0" Visibility="Collapsed" ToolTip="Xóa bảng lương thủ công hoặc xóa toàn bộ buổi thủ công chưa thanh toán của giáo viên này" />
                     <Button Content="Gửi Gmail GV" Click="SendPayrollGmail_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Gửi bảng lương chi tiết + file Excel (.xlsx) thẳng tới Gmail giảng viên" />
                     <Button Content="In phiếu (A4)" Click="PrintPayslip_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
                     <Button Content="Xuất Excel" Click="ExportExcel_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
@@ -418,8 +419,9 @@
                     </WrapPanel>
 
                     <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                        <Button x:Name="AddSessionToggleButton" Content="+ Thêm buổi" Click="ToggleAddSessionStrip_Click" Style="{StaticResource ModernPrimaryButton}" Height="27" Padding="10,0" FontSize="10.5" Margin="0,0,5,0" ToolTip="Thêm nhanh buổi dạy bù / dạy thay / phát sinh ngay trên màn hình" />
-                        <Button x:Name="DuplicateSessionButton" Content="+1 Nhân bản" Click="DuplicateSelectedSession_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Nhân bản nhanh +1 buổi từ buổi đang chọn (+1 ngày)" />
+                        <Button x:Name="BatchGenerateSessionsButton" Content="+ Sinh nhiều buổi" Click="OpenBatchGenerateSessions_Click" Style="{StaticResource ModernPrimaryButton}" Height="27" Padding="10,0" FontSize="10.5" Margin="0,0,5,0" ToolTip="Sinh hàng loạt buổi dạy theo lịch tuần (T2-T4-T6, T3-T5-T7, cả tháng...) chỉ với vài cú bấm" />
+                        <Button x:Name="AddSessionToggleButton" Content="+ Thêm 1 buổi" Click="ToggleAddSessionStrip_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" Padding="9,0" FontSize="10.5" Margin="0,0,5,0" ToolTip="Thêm nhanh 1 buổi dạy bù / dạy thay / phát sinh ngay trên màn hình" />
+                        <Button x:Name="DuplicateSessionButton" Content="+1 Nhân bản" Click="DuplicateSelectedSession_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Nhân bản nhanh +1 buổi từ buổi đang chọn (+1 ngày, tự tăng số buổi)" />
                         <Button x:Name="BulkEnableButton" Content="✓ Tính hết đang lọc" Click="BulkEnableVisibleSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Bật tính công cho toàn bộ buổi đang hiển thị" />
                         <Button x:Name="BulkDisableFutureButton" Content="✕ Tắt dự kiến" Click="BulkDisableFutureSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" ToolTip="Tắt tính công các buổi tương lai chưa diễn ra" />
                         <Button x:Name="UndoDeleteSessionsButton" Content="↺ Hoàn tác xóa" Click="UndoDeletedSessions_Click" Style="{StaticResource QuickChipButtonStyle}" Height="27" Foreground="#F59E0B" Visibility="Collapsed" Margin="0" />
@@ -479,25 +481,25 @@
                         Margin="0,0,0,6">
                     <WrapPanel VerticalAlignment="Center">
                         <TextBlock Text="THÊM BUỔI MỚI:" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource SurfaceInfoTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                        <ComboBox x:Name="AddSessionClassCombo" Width="175" Height="28" Margin="0,0,6,0" VerticalContentAlignment="Center" DisplayMemberPath="ClassTitle" />
-                        <TextBox x:Name="AddSessionDateBox" Style="{StaticResource InlineGridInputStyle}" Width="84" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Ngày dạy (dd/MM/yyyy)" />
-                        <TextBox x:Name="AddSessionTimeBox" Style="{StaticResource InlineGridInputStyle}" Width="96" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Khung giờ (VD: 20:00–22:00)" />
-                        <TextBox x:Name="AddSessionHoursBox" Style="{StaticResource InlineGridInputStyle}" Width="44" HorizontalContentAlignment="Center" Margin="0,0,5,0" ToolTip="Số giờ tính" />
-                        <TextBox x:Name="AddSessionRateBox" Style="{StaticResource InlineGridInputStyle}" Width="92" HorizontalContentAlignment="Right" Margin="0,0,5,0" ToolTip="Đơn giá / giờ (VNĐ)" />
+                        <ComboBox x:Name="AddSessionClassCombo" Width="185" Height="28" Margin="0,0,6,0" VerticalContentAlignment="Center" IsEditable="True" ToolTip="Chọn lớp có sẵn từ hệ thống hoặc gõ trực tiếp tên lớp mới" />
+                        <TextBox x:Name="AddSessionDateBox" Style="{StaticResource InlineGridInputStyle}" Width="84" HorizontalContentAlignment="Center" Margin="0,0,5,0" KeyDown="AddSessionInlineInput_KeyDown" ToolTip="Ngày dạy (dd/MM/yyyy)" />
+                        <TextBox x:Name="AddSessionTimeBox" Style="{StaticResource InlineGridInputStyle}" Width="96" HorizontalContentAlignment="Center" Margin="0,0,5,0" TextChanged="AddSessionTimeBox_TextChanged" KeyDown="AddSessionInlineInput_KeyDown" ToolTip="Khung giờ (VD: 20:00–22:00) — tự tính số giờ" />
+                        <TextBox x:Name="AddSessionHoursBox" Style="{StaticResource InlineGridInputStyle}" Width="44" HorizontalContentAlignment="Center" Margin="0,0,5,0" KeyDown="AddSessionInlineInput_KeyDown" ToolTip="Số giờ tính" />
+                        <TextBox x:Name="AddSessionRateBox" Style="{StaticResource InlineGridInputStyle}" Width="92" HorizontalContentAlignment="Right" Margin="0,0,5,0" KeyDown="AddSessionInlineInput_KeyDown" ToolTip="Đơn giá / giờ (VNĐ)" />
                         <ComboBox x:Name="AddSessionRoleCombo" Width="105" Height="28" Margin="0,0,5,0" VerticalContentAlignment="Center">
                             <ComboBoxItem Content="Giảng viên" Tag="lead" IsSelected="True" />
                             <ComboBoxItem Content="Dạy thay" Tag="substitute" />
                             <ComboBoxItem Content="Trợ giảng" Tag="assistant" />
                         </ComboBox>
-                        <TextBox x:Name="AddSessionTitleBox" Style="{StaticResource InlineGridInputStyle}" Width="190" Margin="0,0,6,0" ToolTip="Tên buổi / nội dung dạy bổ sung" />
+                        <TextBox x:Name="AddSessionTitleBox" Style="{StaticResource InlineGridInputStyle}" Width="190" Margin="0,0,6,0" KeyDown="AddSessionInlineInput_KeyDown" ToolTip="Tên buổi / nội dung dạy bổ sung (Enter để thêm ngay)" />
                         <Button Content="✓ Thêm ngay" Click="ConfirmAddSessionInline_Click" Style="{StaticResource ModernPrimaryButton}" Height="28" Padding="11,0" FontSize="10.5" Margin="0,0,4,0" />
                         <Button Content="Hủy" Click="CancelAddSessionInline_Click" Style="{StaticResource QuickChipButtonStyle}" Height="28" Margin="0" />
                     </WrapPanel>
                 </Border>
 
-                <!-- MODERN INLINE-EDITABLE DATAGRID (IsReadOnly=True disables WPF's ugly white cell-edit overlay) -->
+                <!-- MODERN INLINE-EDITABLE DATAGRID + FRIENDLY EMPTY-SHEET OVERLAY -->
+                <Grid Grid.Row="3">
                 <DataGrid x:Name="SessionsEditorGrid"
-                          Grid.Row="3"
                           ColumnHeaderStyle="{StaticResource EditorGridHeaderStyle}"
                           AutoGenerateColumns="False"
                           IsReadOnly="True"
@@ -539,23 +541,49 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
 
-                        <!-- 2. LỚP, BUỔI HỌC & CHẤM CÔNG (2 CLEAN LINES) -->
-                        <DataGridTemplateColumn Header="LỚP &amp; BUỔI HỌC" Width="1.5*" MinWidth="205">
+                        <!-- 2. LỚP, BUỔI HỌC & CHẤM CÔNG (READ-ONLY CHO LMS, INLINE-EDITABLE CHO BUỔI THỦ CÔNG) -->
+                        <DataGridTemplateColumn Header="LỚP &amp; BUỔI HỌC" Width="1.55*" MinWidth="230">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <StackPanel VerticalAlignment="Center" Margin="4,0">
-                                        <TextBlock Text="{Binding ClassAndSessionDisplay}"
-                                                   FontSize="11.5"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextDarkBrush}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   ToolTip="{Binding ClassAndSessionDisplay}" />
-                                        <TextBlock Text="{Binding AttendanceSummaryDisplay}"
-                                                   FontSize="10"
-                                                   Foreground="{DynamicResource TextSubtleBrush}"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   Margin="0,1,0,0" />
-                                    </StackPanel>
+                                    <Grid VerticalAlignment="Center" Margin="4,0">
+                                        <StackPanel Visibility="{Binding SyncedReadOnlyVisibility}" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding ClassAndSessionDisplay}"
+                                                       FontSize="11.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextDarkBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip="{Binding ClassAndSessionDisplay}" />
+                                            <TextBlock Text="{Binding AttendanceSummaryDisplay}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource TextSubtleBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,1,0,0" />
+                                        </StackPanel>
+                                        <Grid Visibility="{Binding ManualInlineEditVisibility}" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="0.95*" />
+                                                <ColumnDefinition Width="4" />
+                                                <ColumnDefinition Width="1.05*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox Grid.Column="0"
+                                                     Style="{StaticResource InlineGridInputStyle}"
+                                                     FontSize="11"
+                                                     FontWeight="SemiBold"
+                                                     Text="{Binding ClassTitle, UpdateSourceTrigger=LostFocus}"
+                                                     IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                     GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                     KeyDown="InlineCellInput_KeyDown"
+                                                     ToolTip="Tên lớp / khóa học (buổi thủ công — chỉnh trực tiếp rồi Enter)" />
+                                            <TextBox Grid.Column="2"
+                                                     Style="{StaticResource InlineGridInputStyle}"
+                                                     FontSize="11"
+                                                     Text="{Binding SessionTitle, UpdateSourceTrigger=LostFocus}"
+                                                     IsReadOnly="{Binding ElementName=EditorRoot, Path=IsReadOnlyMode}"
+                                                     GotKeyboardFocus="InlineCellInput_GotFocus"
+                                                     KeyDown="InlineCellInput_KeyDown"
+                                                     ToolTip="Tên buổi dạy (VD: Buổi 1, Dạy bù... — chỉnh trực tiếp rồi Enter)" />
+                                        </Grid>
+                                    </Grid>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
@@ -755,6 +783,46 @@
                         </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
+                <Border x:Name="ManualEmptySessionsOverlay"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Background="{DynamicResource CardAltBgBrush}"
+                        BorderBrush="{DynamicResource BorderLightBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="24,18"
+                        MaxWidth="500">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="Bảng lương chưa có buổi dạy nào"
+                                   FontSize="14"
+                                   FontWeight="Bold"
+                                   Foreground="{DynamicResource TextDarkBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="Giáo viên này chưa có dữ liệu buổi dạy. Bấm 'Sinh nhiều buổi' để tạo cả lịch theo thứ trong tuần, hoặc 'Thêm 1 buổi' để nhập nhanh."
+                                   FontSize="11.5"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   Margin="0,6,0,12" />
+                        <WrapPanel HorizontalAlignment="Center">
+                            <Button Content="+ Sinh nhiều buổi theo lịch tuần"
+                                    Click="OpenBatchGenerateSessions_Click"
+                                    Style="{StaticResource ModernPrimaryButton}"
+                                    IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                    Height="32"
+                                    Padding="14,0"
+                                    Margin="0,0,8,0" />
+                            <Button Content="+ Thêm 1 buổi nhanh"
+                                    Click="ToggleAddSessionStrip_Click"
+                                    Style="{StaticResource OutlineButton}"
+                                    IsEnabled="{Binding ElementName=EditorRoot, Path=CanWriteMode}"
+                                    Height="32"
+                                    Padding="12,0" />
+                        </WrapPanel>
+                    </StackPanel>
+                </Border>
+                </Grid>
             </Grid>
         </Border>
                 </Grid>

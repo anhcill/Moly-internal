@@ -120,7 +120,25 @@ public sealed partial class FinanceLedgerService
                 return Result<FinanceTransactionDto>.Failure("ReferenceId không hợp lệ.");
         }
 
-        var existing = await FindIdempotentTransactionAsync(
+        // A cash account is not a unique payment reference. Mobile retries carry a stable operation id.
+        if (request.ClientTransactionId is Guid operation)
+        {
+            if (operation == Guid.Empty || request.ReferenceId != null)
+                return Result<FinanceTransactionDto>.Failure("Mã phiếu không hợp lệ.");
+            var prior = await _db.FinanceTransactions.Include(t => t.Category)
+                .FirstOrDefaultAsync(t => t.CompanyId == companyId && t.Id == operation, ct);
+            if (prior != null)
+            {
+                if (prior.BusinessUnitId != businessUnitId || prior.CreatedBy != _currentUser?.Username
+                    || prior.CategoryId != request.CategoryId || prior.ReferenceType != referenceType
+                    || prior.ReferenceId != referenceId || prior.Amount != request.Amount
+                    || prior.TransactionType != transactionType || prior.Description != request.Description.Trim()
+                    || (request.TransactionDate is DateTime date && prior.TransactionDate != NormalizeDate(date)))
+                    return Result<FinanceTransactionDto>.Failure("Mã phiếu đã được dùng cho giao dịch khác.");
+                return Result<FinanceTransactionDto>.Success(await ToTransactionDtoAsync(prior, ct));
+            }
+        }
+        var existing = request.ClientTransactionId.HasValue ? null : await FindIdempotentTransactionAsync(
             companyId.Value, referenceType, referenceId, transactionType, ct);
         if (existing != null)
         {
@@ -135,6 +153,7 @@ public sealed partial class FinanceLedgerService
 
         var transaction = new FinanceTransaction
         {
+            Id = request.ClientTransactionId ?? Guid.NewGuid(),
             CompanyId = companyId.Value,
             BusinessUnitId = businessUnitId,
             CategoryId = request.CategoryId,

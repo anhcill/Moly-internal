@@ -18,7 +18,7 @@ namespace InternalManagement.Infrastructure.Services;
 /// with a single lightweight endpoint. All queries run sequentially on the scoped DbContext with
 /// AsNoTracking() and strict CompanyId/IsDeleted/RBAC permission enforcement.
 /// </summary>
-public sealed class DashboardSummaryService : IDashboardSummaryService
+public sealed partial class DashboardSummaryService : IDashboardSummaryService
 {
     private const string CompanyScope = "company";
     private const string EducationScope = "education";
@@ -28,17 +28,20 @@ public sealed class DashboardSummaryService : IDashboardSummaryService
     private readonly ICurrentUserService _currentUser;
     private readonly IFinanceLedgerService _financeLedgerService;
     private readonly IDeadLetterService _deadLetterService;
+    private readonly TimeProvider _clock;
 
     public DashboardSummaryService(
         IApplicationDbContext db,
         ICurrentUserService currentUser,
         IFinanceLedgerService financeLedgerService,
-        IDeadLetterService deadLetterService)
+        IDeadLetterService deadLetterService,
+        TimeProvider? clock = null)
     {
         _db = db;
         _currentUser = currentUser;
         _financeLedgerService = financeLedgerService;
         _deadLetterService = deadLetterService;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<Result<DashboardSummaryDto>> GetSummaryAsync(

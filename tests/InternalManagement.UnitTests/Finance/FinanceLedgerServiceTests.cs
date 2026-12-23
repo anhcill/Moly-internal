@@ -55,6 +55,13 @@ public sealed class FinanceLedgerServiceTests
         duplicate.Value!.Id.Should().Be(first.Value!.Id);
         (await db.FinanceTransactions.CountAsync()).Should().Be(1);
         (await db.CashAccounts.SingleAsync()).CurrentBalance.Should().Be(1_250_000m);
+
+        var mobile = request with { ClientTransactionId = Guid.NewGuid() };
+        (await service.CreateTransactionAsync(mobile, default)).Value!.Id.Should().Be(mobile.ClientTransactionId!.Value);
+        (await service.CreateTransactionAsync(mobile, default)).Succeeded.Should().BeTrue();
+        (await service.CreateTransactionAsync(mobile with { Amount = 10 }, default)).Succeeded.Should().BeFalse();
+        (await db.CashAccounts.SingleAsync()).CurrentBalance.Should().Be(1_500_000m);
+        (await db.FinanceTransactions.CountAsync()).Should().Be(2);
     }
 
     [Fact]
@@ -341,7 +348,7 @@ public sealed class FinanceLedgerServiceTests
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseInMemoryDatabase($"FinanceLedger_{Guid.NewGuid():N}")
             .Options;
-        return new ApplicationDbContext(options);
+        return new ApplicationDbContext(options, Mock.Of<ICurrentUserService>(u => u.Username == "test"));
     }
 
     private static FinanceLedgerService CreateService(

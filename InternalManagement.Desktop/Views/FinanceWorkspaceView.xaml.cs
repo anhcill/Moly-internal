@@ -146,10 +146,16 @@ public partial class FinanceWorkspaceView : UserControl
 
         IEnumerable<ApiClient.FinanceReceivableItem> items = _report.Receivables;
         var mode = ReceivableStatusFilter?.SelectedIndex ?? 0;
-        if (mode == 1)
+        var today = DateTime.UtcNow.AddHours(7).Date;
+        if (mode is >= 1 and <= 4)
             items = items.Where(r => r.Status != "Cancelled" && r.OutstandingAmount > 0);
-        else if (mode == 2)
-            items = items.Where(r => r.Status != "Cancelled" && r.OutstandingAmount > 0 && r.DueDate.HasValue && r.DueDate.Value < DateTime.UtcNow);
+        items = mode switch
+        {
+            2 => items.Where(r => r.LocalDueDate < today),
+            3 => items.Where(r => r.LocalDueDate >= today && r.LocalDueDate < today.AddDays(7)),
+            4 => items.Where(r => !r.DueDate.HasValue),
+            _ => items
+        };
 
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -229,7 +235,7 @@ public partial class FinanceWorkspaceView : UserControl
         if (summary.OverdueCount > 0)
             parts.Add($"{summary.OverdueCount} học viên quá hạn ({summary.OverdueAmount:N0} đ)");
         if (summary.DueSoonCount > 0)
-            parts.Add($"{summary.DueSoonCount} học viên sắp đến hạn trong 3 ngày ({summary.DueSoonAmount:N0} đ)");
+            parts.Add($"{summary.DueSoonCount} học viên sắp đến hạn trong 7 ngày ({summary.DueSoonAmount:N0} đ)");
 
         if (parts.Count == 0)
         {
@@ -245,7 +251,7 @@ public partial class FinanceWorkspaceView : UserControl
     {
         WorkspaceTabs.SelectedIndex = 3;
         var summary = DebtReminderHelper.Summarize(_report?.Receivables);
-        ReceivableStatusFilter.SelectedIndex = summary.OverdueCount > 0 ? 2 : 1;
+        ReceivableStatusFilter.SelectedIndex = summary.OverdueCount > 0 ? 2 : 3;
         ApplyReceivablesFilter();
     }
 

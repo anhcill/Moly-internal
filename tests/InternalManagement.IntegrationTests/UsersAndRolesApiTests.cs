@@ -1,11 +1,17 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Common.Security;
 using InternalManagement.Application.Features.Auth.DTOs;
 using InternalManagement.Application.Features.Identity.DTOs;
+using InternalManagement.Application.Features.Notifications.DTOs;
 
 namespace InternalManagement.IntegrationTests;
 
@@ -241,5 +247,129 @@ public class UsersAndRolesApiTests : IClassFixture<CustomWebApplicationFactory>
             EmployeeId: null,
             MustChangePassword: false));
         recreateRes.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ForgotPassword_WithDeliverableEmail_ShouldSendCodeNotifyAdminAndAllowSelfReset()
+    {
+        var fakeEmail = new CapturingEmailService();
+        using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ITransactionalEmailService>();
+                services.AddSingleton<ITransactionalEmailService>(fakeEmail);
+            });
+        });
+
+        var admin = factory.CreateClient();
+        var adminLogin = await admin.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest("admin", "Admin@123456"));
+        adminLogin.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adminToken = (await adminLogin.Content.ReadFromJsonAsync<ApiResponse<LoginResponse>>())!.Data!.AccessToken;
+        admin.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+
+        var rolesRes = await admin.GetFromJsonAsync<ApiResponse<IReadOnlyList<RoleItemDto>>>("/api/v1/roles");
+        var hrRole = rolesRes!.Data!.First(r => r.Code == "HrStaff");
+
+        var suffix = Guid.NewGuid().ToString("N")[..6];
+        var username = $"reset_user_{suffix}";
+        var externalEmail = $"reset.{suffix}@gmail.com";
+        var initialPassword = "InitialPass#2026!";
+
+        var createRes = await admin.PostAsJsonAsync("/api/v1/users", new CreateUserRequest(
+            Username: username,
+            Email: externalEmail,
+            FullName: "Nhân sự Quên MK",
+            PhoneNumber: "0909123456",
+            Password: initialPassword,
+            DefaultBusinessUnitId: null,
+            RoleIds: [hrRole.Id],
+            EmployeeId: null,
+            MustChangePassword: false));
+        createRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var createdUser = (await createRes.Content.ReadFromJsonAsync<ApiResponse<CreateUserResponse>>())!.Data!.User;
+
+        // 1. User requests forgot-password anonymously
+        var anon = factory.CreateClient();
+        var forgotRes = await anon.PostAsJsonAsync("/api/v1/auth/forgot-password",
+            new PasswordResetRequestDto(username, "Nhân sự Quên MK", "0909123456", "Quên mật khẩu máy cá nhân"));
+        forgotRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        forgotRes.Headers.Contains("X-Reset-Email-Sent").Should().BeFalse();
+        forgotRes.Headers.Contains("X-Reset-Masked-Email").Should().BeFalse();
+        var unknown = await anon.PostAsJsonAsync("/api/v1/auth/forgot-password",
+            new PasswordResetRequestDto("unknown-" + Guid.NewGuid().ToString("N"), null, null, null));
+        unknown.StatusCode.Should().Be(forgotRes.StatusCode);
+        var knownResult = await forgotRes.Content.ReadFromJsonAsync<ApiResponse<string>>();
+        var unknownResult = await unknown.Content.ReadFromJsonAsync<ApiResponse<string>>();
+        unknownResult!.Message.Should().Be(knownResult!.Message);
+        unknownResult.Data.Should().Be(knownResult.Data);
+
+        // 2. Brevo service received reset code email
+        fakeEmail.Messages.Should().ContainSingle(m => m.ToEmail == externalEmail);
+        var sentEmail = fakeEmail.Messages.Single(m => m.ToEmail == externalEmail);
+        var codeMatch = Regex.Match(sentEmail.TextContent ?? sentEmail.HtmlContent, @"\b([A-Z2-9]{4}-[A-Z2-9]{4})\b");
+        codeMatch.Success.Should().BeTrue("Reset email should contain an XXXX-XXXX verification code.");
+        var resetCode = codeMatch.Groups[1].Value;
+
+        // 3. Admin bell notification & reset queue both reflect the request
+        var notifsRes = await admin.GetFromJsonAsync<ApiResponse<NotificationFeedDto>>("/api/v1/notifications?unreadOnly=true&category=Security");
+        notifsRes!.Data!.Items.Should().Contain(n => n.TargetType == "PasswordResets" && n.TargetId == createdUser.Id.ToString("D"));
+
+        var queueBefore = await admin.GetFromJsonAsync<ApiResponse<IReadOnlyList<PasswordResetRequestItemDto>>>("/api/v1/users/password-reset-requests");
+        queueBefore!.Data.Should().Contain(x => x.MatchedUsername == username && x.Status == "Chờ xử lý" && x.EmailCodeSent);
+
+        // 4. User completes self-service reset using lowercase code without hyphen
+        var newPassword = "BrandNewPass#2026!";
+        var resetRes = await anon.PostAsJsonAsync("/api/v1/auth/reset-password",
+            new CompletePasswordResetRequest(resetCode.Replace("-", "").ToLowerInvariant(), newPassword));
+        resetRes.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // 5. Reusing code fails, old password fails, new password succeeds
+        var reuseRes = await anon.PostAsJsonAsync("/api/v1/auth/reset-password",
+            new CompletePasswordResetRequest(resetCode, "AnotherNewPass#2026!"));
+        reuseRes.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var oldLogin = await anon.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(username, initialPassword));
+        oldLogin.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var newLogin = await anon.PostAsJsonAsync("/api/v1/auth/login", new LoginRequest(username, newPassword));
+        newLogin.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // 6. Queue updates to "Đã tự đặt lại" and security notification auto-marks as read
+        var queueAfter = await admin.GetFromJsonAsync<ApiResponse<IReadOnlyList<PasswordResetRequestItemDto>>>("/api/v1/users/password-reset-requests");
+        queueAfter!.Data.Should().Contain(x => x.MatchedUsername == username && x.Status == "Đã tự đặt lại");
+
+        var unreadAfter = await admin.GetFromJsonAsync<ApiResponse<NotificationFeedDto>>("/api/v1/notifications?unreadOnly=true&category=Security");
+        unreadAfter!.Data!.Items.Should().NotContain(n => n.TargetType == "PasswordResets" && n.TargetId == createdUser.Id.ToString("D"));
+
+        // 7. Admin manual reset with SendEmail=true delivers credentials via email
+        var adminResetRes = await admin.PostAsJsonAsync(
+            $"/api/v1/users/{createdUser.Id}/reset-password",
+            new AdminResetPasswordRequest(NewPassword: null, MustChangePassword: true, SendEmail: true));
+        adminResetRes.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adminResetData = (await adminResetRes.Content.ReadFromJsonAsync<ApiResponse<AdminResetPasswordResponse>>())!.Data!;
+        adminResetData.EmailSent.Should().BeTrue();
+        fakeEmail.Messages.Should().Contain(m =>
+            m.ToEmail == externalEmail
+            && (m.TextContent ?? string.Empty).Contains(adminResetData.TemporaryPassword, StringComparison.Ordinal)
+            && m.HtmlContent.Contains(WebUtility.HtmlEncode(adminResetData.TemporaryPassword), StringComparison.Ordinal));
+    }
+
+    private sealed class CapturingEmailService : ITransactionalEmailService
+    {
+        public bool IsConfigured => true;
+        public List<(string ToEmail, string? ToName, string Subject, string HtmlContent, string? TextContent)> Messages { get; } = [];
+
+        public Task<EmailDeliveryResult> SendHtmlAsync(
+            string toEmail,
+            string? toName,
+            string subject,
+            string htmlContent,
+            string? textContent = null,
+            CancellationToken ct = default)
+        {
+            Messages.Add((toEmail, toName, subject, htmlContent, textContent));
+            return Task.FromResult(new EmailDeliveryResult(true, "FakeBrevo", $"msg-{Messages.Count}"));
+        }
     }
 }

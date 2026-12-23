@@ -8,30 +8,36 @@ using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.Auth.DTOs;
 using InternalManagement.Application.Features.Auth.Services;
 using InternalManagement.Domain.Entities.Identity;
+using InternalManagement.Domain.Entities.Notifications;
 using InternalManagement.Infrastructure.Security;
 
 namespace InternalManagement.Infrastructure.Services;
 
 public partial class AuthService : IAuthService
 {
+    private const string ResetCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
     private readonly Application.Common.Interfaces.IApplicationDbContext _context;
     private readonly IPasswordHasher _passwordHasher;
     private readonly IJwtTokenGenerator _jwtTokenGenerator;
     private readonly ICurrentUserService _currentUserService;
     private readonly IConfiguration _configuration;
+    private readonly ITransactionalEmailService? _emailService;
 
     public AuthService(
         Application.Common.Interfaces.IApplicationDbContext context,
         IPasswordHasher passwordHasher,
         IJwtTokenGenerator jwtTokenGenerator,
         ICurrentUserService currentUserService,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        ITransactionalEmailService? emailService = null)
     {
         _context = context;
         _passwordHasher = passwordHasher;
         _jwtTokenGenerator = jwtTokenGenerator;
         _currentUserService = currentUserService;
         _configuration = configuration;
+        _emailService = emailService;
     }
 
     public async Task<Result<LoginResponse>> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken ct = default, string? userAgent = null)
@@ -433,23 +439,113 @@ public partial class AuthService : IAuthService
         return Convert.ToHexString(hash);
     }
 
-    public async Task<Result> RequestPasswordResetAsync(PasswordResetRequestDto request, string? ipAddress, CancellationToken ct = default)
+    private static string GeneratePasswordResetCode()
+    {
+        Span<byte> bytes = stackalloc byte[8];
+        RandomNumberGenerator.Fill(bytes);
+        Span<char> chars = stackalloc char[9];
+        for (var i = 0; i < 4; i++)
+            chars[i] = ResetCodeAlphabet[bytes[i] % ResetCodeAlphabet.Length];
+        chars[4] = '-';
+        for (var i = 0; i < 4; i++)
+            chars[5 + i] = ResetCodeAlphabet[bytes[4 + i] % ResetCodeAlphabet.Length];
+        return new string(chars);
+    }
+
+    private static string NormalizeResetCode(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var sb = new StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            if (char.IsWhiteSpace(ch) || ch == '-') continue;
+            sb.Append(char.ToUpperInvariant(ch));
+        }
+        return sb.ToString();
+    }
+
+    public async Task<Result<PasswordResetRequestResult>> RequestPasswordResetAsync(PasswordResetRequestDto request, string? ipAddress, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(request.UsernameOrEmail))
         {
-            return Result.Failure("Vui lòng nhập tên đăng nhập hoặc email cần cấp lại mật khẩu.");
+            return Result<PasswordResetRequestResult>.Failure("Vui lòng nhập tên đăng nhập hoặc email cần cấp lại mật khẩu.");
         }
 
-        var query = request.UsernameOrEmail.Trim().ToLowerInvariant();
+        var trimmedInput = request.UsernameOrEmail.Trim();
+        if (trimmedInput.Length > 200)
+        {
+            return Result<PasswordResetRequestResult>.Failure("Tên đăng nhập hoặc email không hợp lệ.");
+        }
+
+        const int expiresInMinutes = 15;
+        var query = trimmedInput.ToLowerInvariant();
         var user = await _context.Users
             .FirstOrDefaultAsync(u => u.Username.ToLower() == query || u.Email.ToLower() == query, ct);
 
         var now = DateTime.UtcNow;
         var defaultCompanyId = user?.CompanyId ?? await _context.Companies.Select(c => c.Id).FirstOrDefaultAsync(ct);
 
+        var emailSent = false;
+        string? maskedEmail = null;
+        string? emailProvider = null;
+        string? emailError = null;
+
+        if (user is not null && user.IsActive)
+        {
+            var previousTokens = await _context.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.UsedAt == null)
+                .ToListAsync(ct);
+            foreach (var oldToken in previousTokens)
+            {
+                oldToken.UsedAt = now;
+            }
+
+            var formattedCode = GeneratePasswordResetCode();
+            var normalizedCode = NormalizeResetCode(formattedCode);
+            var expiresAt = now.AddMinutes(expiresInMinutes);
+
+            _context.PasswordResetTokens.Add(new PasswordResetToken
+            {
+                UserId = user.Id,
+                TokenHash = HashRefreshToken(normalizedCode),
+                ExpiresAt = expiresAt,
+                CreatedAt = now,
+                RequestedByIp = ipAddress
+            });
+
+            // Persist the reset token before dispatching email so the code is immediately valid upon delivery.
+            await _context.SaveChangesAsync(ct);
+
+            if (EmailAddressHelper.IsDeliverableExternalEmail(user.Email))
+            {
+                maskedEmail = EmailAddressHelper.MaskEmail(user.Email);
+                if (_emailService is not null && _emailService.IsConfigured)
+                {
+                    var (subject, html, text) = PasswordResetEmailTemplates.BuildResetCodeEmail(
+                        user.FullName,
+                        user.Username,
+                        formattedCode,
+                        expiresAt,
+                        ipAddress);
+                    var delivery = await _emailService.SendHtmlAsync(user.Email, user.FullName, subject, html, text, ct);
+                    emailSent = delivery.Sent;
+                    emailProvider = delivery.Provider;
+                    emailError = delivery.Error;
+                }
+                else
+                {
+                    emailError = "Chưa cấu hình dịch vụ gửi email Brevo.";
+                }
+            }
+            else
+            {
+                emailError = "Tài khoản dùng email nội bộ, chuyển yêu cầu cho Admin tổng.";
+            }
+        }
+
         var details = JsonSerializer.Serialize(new
         {
-            UsernameOrEmail = request.UsernameOrEmail.Trim(),
+            UsernameOrEmail = trimmedInput,
             MatchedUserId = user?.Id,
             MatchedUsername = user?.Username,
             MatchedEmail = user?.Email,
@@ -457,7 +553,11 @@ public partial class AuthService : IAuthService
             PhoneNumber = request.PhoneNumber?.Trim(),
             Note = request.Note?.Trim(),
             RequestedAtUtc = now,
-            Status = "PendingAdminReview"
+            EmailSent = emailSent,
+            MaskedEmail = maskedEmail,
+            EmailProvider = emailProvider,
+            EmailError = emailError,
+            Status = emailSent ? "EmailCodeSent" : "PendingAdminReview"
         });
 
         var auditLog = new AuditLog
@@ -474,23 +574,91 @@ public partial class AuthService : IAuthService
             CreatedAt = now
         };
 
-        if (user is not null && user.IsActive)
+        _context.AuditLogs.Add(auditLog);
+
+        if (defaultCompanyId != Guid.Empty)
         {
-            var rawResetToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-            _context.PasswordResetTokens.Add(new PasswordResetToken
+            var adminUserIds = await _context.Users
+                .AsNoTracking()
+                .Where(u => u.CompanyId == defaultCompanyId && u.IsActive && !u.IsDeleted
+                    && u.UserRoles.Any(ur =>
+                        ur.Role.Code == "SuperAdmin"
+                        || ur.Role.RolePermissions.Any(rp => rp.Permission.Code == "Permissions.Users.Manage")))
+                .Select(u => u.Id)
+                .Distinct()
+                .ToListAsync(ct);
+
+            var title = user is not null
+                ? $"Yêu cầu đặt lại MK: {user.FullName} (@{user.Username})"
+                : $"Yêu cầu đặt lại MK: {trimmedInput}";
+            if (title.Length > 190) title = title[..190];
+
+            var infoParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(request.FullName))
+                infoParts.Add($"Người gửi: {request.FullName.Trim()}");
+            if (!string.IsNullOrWhiteSpace(request.PhoneNumber))
+                infoParts.Add($"SĐT: {request.PhoneNumber.Trim()}");
+            if (!string.IsNullOrWhiteSpace(request.Note))
+                infoParts.Add($"Ghi chú: {request.Note.Trim()}");
+
+            var deliverySummary = emailSent && !string.IsNullOrWhiteSpace(maskedEmail)
+                ? $"Hệ thống đã gửi mã xác nhận qua email ({maskedEmail}). Admin vẫn có thể hỗ trợ cấp lại mật khẩu trực tiếp nếu cần."
+                : "Chưa gửi được mã qua email — cần Admin kiểm tra và cấp mật khẩu tạm trong mục Tài khoản & Phân quyền.";
+
+            var messageBody = infoParts.Count > 0
+                ? $"{string.Join(" · ", infoParts)}. {deliverySummary}"
+                : deliverySummary;
+            if (messageBody.Length > 950) messageBody = messageBody[..950];
+
+            var targetId = user?.Id.ToString("D") ?? auditLog.Id.ToString("D");
+
+            if (adminUserIds.Count > 0)
             {
-                UserId = user.Id,
-                TokenHash = HashRefreshToken(rawResetToken),
-                ExpiresAt = now.AddMinutes(15),
-                CreatedAt = now,
-                RequestedByIp = ipAddress
-            });
+                foreach (var adminId in adminUserIds)
+                {
+                    _context.AppNotifications.Add(new AppNotification
+                    {
+                        CompanyId = defaultCompanyId,
+                        UserId = adminId,
+                        Category = "Security",
+                        Severity = "Warning",
+                        Title = title,
+                        Message = messageBody,
+                        TargetType = "PasswordResets",
+                        TargetId = targetId,
+                        DedupKey = $"pwd-reset:{auditLog.Id:N}:{adminId:N}",
+                        CreatedAt = now
+                    });
+                }
+            }
+            else
+            {
+                _context.AppNotifications.Add(new AppNotification
+                {
+                    CompanyId = defaultCompanyId,
+                    Category = "Security",
+                    Severity = "Warning",
+                    Title = title,
+                    Message = messageBody,
+                    TargetType = "PasswordResets",
+                    TargetId = targetId,
+                    DedupKey = $"pwd-reset:{auditLog.Id:N}",
+                    CreatedAt = now
+                });
+            }
         }
 
-        _context.AuditLogs.Add(auditLog);
         await _context.SaveChangesAsync(ct);
 
-        return Result.Success();
+        var responseMessage = emailSent && !string.IsNullOrWhiteSpace(maskedEmail)
+            ? $"Đã gửi mã xác nhận đặt lại mật khẩu (hiệu lực {expiresInMinutes} phút) tới email {maskedEmail}. Vui lòng kiểm tra Hộp thư đến hoặc Spam và nhập mã để đặt mật khẩu mới."
+            : "Yêu cầu cấp lại mật khẩu đã được gửi thành công đến Quản trị viên Tổng công ty. Vui lòng liên hệ Admin để nhận mật khẩu mới.";
+
+        return Result<PasswordResetRequestResult>.Success(new PasswordResetRequestResult(
+            EmailSent: emailSent,
+            MaskedEmail: emailSent ? maskedEmail : null,
+            ExpiresInMinutes: expiresInMinutes,
+            Message: responseMessage));
     }
 
     public async Task<Result> CompletePasswordResetAsync(CompletePasswordResetRequest request, string? ipAddress, CancellationToken ct = default)
@@ -502,10 +670,15 @@ public partial class AuthService : IAuthService
         if (passwordPolicyError is not null)
             return Result.Failure(passwordPolicyError);
 
-        var tokenHash = HashRefreshToken(request.Token.Trim());
+        var normalizedToken = NormalizeResetCode(request.Token);
+        if (string.IsNullOrWhiteSpace(normalizedToken))
+            return Result.Failure("Mã đặt lại mật khẩu không hợp lệ.");
+
+        var normalizedHash = HashRefreshToken(normalizedToken);
+        var rawHash = HashRefreshToken(request.Token.Trim());
         var resetToken = await _context.PasswordResetTokens
             .Include(t => t.User)
-            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+            .FirstOrDefaultAsync(t => t.TokenHash == normalizedHash || t.TokenHash == rawHash, ct);
 
         if (resetToken is null || resetToken.IsUsed || resetToken.IsExpired || !resetToken.User.IsActive)
             return Result.Failure("Liên kết hoặc mã đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.");
@@ -519,6 +692,14 @@ public partial class AuthService : IAuthService
         user.LockoutEndAt = null;
         resetToken.UsedAt = now;
 
+        var otherActiveTokens = await _context.PasswordResetTokens
+            .Where(t => t.UserId == user.Id && t.UsedAt == null && t.Id != resetToken.Id)
+            .ToListAsync(ct);
+        foreach (var t in otherActiveTokens)
+        {
+            t.UsedAt = now;
+        }
+
         var activeTokens = await _context.UserRefreshTokens
             .Where(t => t.UserId == user.Id && t.RevokedAt == null)
             .ToListAsync(ct);
@@ -527,6 +708,17 @@ public partial class AuthService : IAuthService
             token.RevokedAt = now;
             token.RevokedByIp = ipAddress ?? "PASSWORD_RESET";
             token.ReplacedByTokenHash = "PASSWORD_RESET";
+        }
+
+        var userIdTarget = user.Id.ToString("D");
+        var pendingNotifs = await _context.AppNotifications
+            .Where(n => n.CompanyId == user.CompanyId && !n.IsRead
+                && n.TargetType == "PasswordResets" && n.TargetId == userIdTarget)
+            .ToListAsync(ct);
+        foreach (var notif in pendingNotifs)
+        {
+            notif.IsRead = true;
+            notif.ReadAt = now;
         }
 
         _context.AuditLogs.Add(new AuditLog
@@ -542,6 +734,24 @@ public partial class AuthService : IAuthService
         });
 
         await _context.SaveChangesAsync(ct);
+
+        if (_emailService is not null && _emailService.IsConfigured && EmailAddressHelper.IsDeliverableExternalEmail(user.Email))
+        {
+            try
+            {
+                var (subject, html, text) = PasswordResetEmailTemplates.BuildPasswordChangedConfirmationEmail(
+                    user.FullName,
+                    user.Username,
+                    now,
+                    ipAddress);
+                await _emailService.SendHtmlAsync(user.Email, user.FullName, subject, html, text, ct);
+            }
+            catch
+            {
+                // Best-effort security confirmation email; do not fail completed reset.
+            }
+        }
+
         return Result.Success();
     }
 }

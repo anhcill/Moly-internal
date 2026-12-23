@@ -43,6 +43,13 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
 
     public async Task EnsureDefaultChartOfAccountsAsync(Guid companyId, CancellationToken ct = default)
     {
+        if (await StageDefaultAccountsAsync(companyId, ct))
+            await _context.SaveChangesAsync(ct);
+    }
+
+    // Auto-posting must not flush other changes before the journal is complete.
+    private async Task<bool> StageDefaultAccountsAsync(Guid companyId, CancellationToken ct)
+    {
         var existingCodes = new HashSet<string>(
             await _context.ChartOfAccounts
                 .AsNoTracking()
@@ -51,6 +58,7 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
                 .ToListAsync(ct),
             StringComparer.OrdinalIgnoreCase);
 
+        existingCodes.UnionWith(_context.ChartOfAccounts.Local.Where(a => a.CompanyId == companyId).Select(a => a.AccountCode));
         var added = false;
         foreach (var (code, name, type) in DefaultTt133Accounts)
         {
@@ -71,8 +79,7 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
             }
         }
 
-        if (added)
-            await _context.SaveChangesAsync(ct);
+        return added;
     }
 
     public async Task<Result<IReadOnlyList<ChartOfAccountDto>>> GetChartOfAccountsAsync(CancellationToken ct = default)
@@ -234,21 +241,40 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         if (lockError is not null)
             return Result<JournalEntryDto>.Failure(lockError);
 
-        var existing = await _context.JournalEntries
-            .Include(j => j.Lines)
-                .ThenInclude(l => l.Account)
-            .FirstOrDefaultAsync(j =>
-                j.CompanyId == tx.CompanyId
-                && j.ReferenceType == "FinanceTransaction"
-                && j.ReferenceId == tx.Id, ct);
-
+        var matches = await _context.JournalEntries
+            .Include(j => j.Lines).ThenInclude(l => l.Account)
+            .Where(j => j.CompanyId == tx.CompanyId && j.ReferenceType == "FinanceTransaction" && j.ReferenceId == tx.Id)
+            .Take(2).ToListAsync(ct);
+        if (matches.Count > 1)
+            return Result<JournalEntryDto>.Failure("Có nhiều bút toán cho cùng giao dịch. Cần đối soát trước khi sửa.");
+        var existing = matches.SingleOrDefault();
         if (existing is not null)
-            return Result<JournalEntryDto>.Success(MapJournal(existing));
+        {
+            var originalLock = await CheckPeriodLockedAsync(tx.CompanyId, existing.EntryDate, ct);
+            if (originalLock is not null)
+                return Result<JournalEntryDto>.Failure(originalLock);
+            if (existing.Status != "Posted" || existing.Lines.Count != 2
+                || existing.Lines.Count(l => l.DebitAmount > 0 && l.CreditAmount == 0) != 1
+                || existing.Lines.Count(l => l.CreditAmount > 0 && l.DebitAmount == 0) != 1)
+                return Result<JournalEntryDto>.Failure("Bút toán không thuộc mẫu tự động. Cần kiểm tra thủ công.");
 
-        await EnsureDefaultChartOfAccountsAsync(tx.CompanyId, ct);
-        var accounts = await _context.ChartOfAccounts
-            .Where(a => a.CompanyId == tx.CompanyId)
-            .ToDictionaryAsync(a => a.AccountCode, StringComparer.OrdinalIgnoreCase, ct);
+            existing.EntryDate = NormalizeUtc(tx.TransactionDate);
+            existing.BusinessUnitId = tx.BusinessUnitId;
+            existing.Description = string.IsNullOrWhiteSpace(tx.Description) ? "Hạch toán tự động từ Sổ quỹ" : tx.Description.Trim();
+            existing.TotalCredit = existing.TotalDebit = tx.Amount;
+            foreach (var line in existing.Lines)
+            {
+                if (line.DebitAmount > 0) line.DebitAmount = tx.Amount;
+                else line.CreditAmount = tx.Amount;
+                line.Description = existing.Description;
+            }
+            return Result<JournalEntryDto>.Success(MapJournal(existing));
+        }
+
+        await StageDefaultAccountsAsync(tx.CompanyId, ct);
+        await _context.ChartOfAccounts.Where(a => a.CompanyId == tx.CompanyId).LoadAsync(ct);
+        var accounts = _context.ChartOfAccounts.Local.Where(a => a.CompanyId == tx.CompanyId)
+            .ToDictionary(a => a.AccountCode, StringComparer.OrdinalIgnoreCase);
 
         string debitCode;
         string creditCode;
@@ -390,12 +416,18 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         if (month is >= 1 and <= 12)
         {
             startUtc = new DateTime(activeYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
-            endUtc = startUtc.AddMonths(1).AddTicks(-1);
+            endUtc = new DateTime(activeYear, month.Value, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1).AddHours(-7);
+            var frozen = await _context.MonthlyClosings.AsNoTracking()
+                .Where(x => x.CompanyId == companyId && x.Year == activeYear && x.Month == month
+                    && x.BusinessUnitId == null && x.IsLocked && x.SnapshotJson != null)
+                .Select(x => x.SnapshotJson).FirstOrDefaultAsync(ct);
+            if (frozen != null)
+                return Result<PnlStatementDto>.Success(System.Text.Json.JsonSerializer.Deserialize<MonthEndDto>(frozen)!.Pnl);
         }
         else
         {
             startUtc = new DateTime(activeYear, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
-            endUtc = new DateTime(activeYear + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7).AddTicks(-1);
+            endUtc = new DateTime(activeYear + 1, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddHours(-7);
         }
 
         var grouped = await _context.JournalLines
@@ -403,7 +435,7 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
             .Where(l => l.JournalEntry.CompanyId == companyId.Value
                 && l.JournalEntry.Status == "Posted"
                 && l.JournalEntry.EntryDate >= startUtc
-                && l.JournalEntry.EntryDate <= endUtc
+                && l.JournalEntry.EntryDate < endUtc
                 && (l.AccountCode.StartsWith("511")
                     || l.AccountCode.StartsWith("632")
                     || l.AccountCode.StartsWith("642")))
@@ -524,15 +556,8 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         var lockError = await CheckPeriodLockedAsync(companyId.Value, paidAtUtc, ct);
         if (lockError is not null) return Result<SupplierPayableDto>.Failure(lockError);
 
-        payable.PaidAmount += payAmount;
-        payable.Status = payable.PaidAmount >= payable.TotalAmount ? "Paid" : "Partial";
-        payable.PaymentReference = string.IsNullOrWhiteSpace(request.PaymentReference) ? payable.PaymentReference : request.PaymentReference.Trim();
-        payable.PaidAt = paidAtUtc;
-        if (!string.IsNullOrWhiteSpace(request.Notes))
-            payable.Notes = string.IsNullOrWhiteSpace(payable.Notes) ? request.Notes.Trim() : $"{payable.Notes} | {request.Notes.Trim()}";
-        payable.UpdatedAt = DateTime.UtcNow;
-        payable.UpdatedBy = _currentUser.Username ?? "System";
-
+        var paymentReference = string.IsNullOrWhiteSpace(request.PaymentReference)
+            ? payable.PaymentReference : request.PaymentReference.Trim();
         var tx = new FinanceTransaction
         {
             CompanyId = companyId.Value,
@@ -543,12 +568,21 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
             ReferenceType = "SupplierPayable",
             ReferenceId = payable.Id,
             Description = $"Thanh toán công nợ NCC {payable.Supplier.Name} ({payable.BillNumber})" +
-                          (!string.IsNullOrWhiteSpace(payable.PaymentReference) ? $" · Ref: {payable.PaymentReference}" : string.Empty),
+                          (!string.IsNullOrWhiteSpace(paymentReference) ? $" · Ref: {paymentReference}" : string.Empty),
             CreatedAt = DateTime.UtcNow,
             CreatedBy = _currentUser.Username ?? "System"
         };
+        var journal = await PostAutoJournalForTransactionAsync(tx, ct);
+        if (!journal.Succeeded) return Result<SupplierPayableDto>.Failure(journal.Errors.First());
         _context.FinanceTransactions.Add(tx);
-        await PostAutoJournalForTransactionAsync(tx, ct);
+        payable.PaidAmount += payAmount;
+        payable.Status = payable.PaidAmount >= payable.TotalAmount ? "Paid" : "Partial";
+        payable.PaymentReference = paymentReference;
+        payable.PaidAt = paidAtUtc;
+        if (!string.IsNullOrWhiteSpace(request.Notes))
+            payable.Notes = string.IsNullOrWhiteSpace(payable.Notes) ? request.Notes.Trim() : $"{payable.Notes} | {request.Notes.Trim()}";
+        payable.UpdatedAt = DateTime.UtcNow;
+        payable.UpdatedBy = _currentUser.Username ?? "System";
 
         await _context.SaveChangesAsync(ct);
         return Result<SupplierPayableDto>.Success(MapPayable(payable, DateTime.UtcNow.AddHours(7).Date));
@@ -614,8 +648,7 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         if (doc is null) return Result<EInvoiceDocumentDto>.Failure("Không tìm thấy hóa đơn điện tử.");
         if (doc.Status != "Draft") return Result<EInvoiceDocumentDto>.Failure("Chỉ hóa đơn ở trạng thái Nháp mới có thể phát hành.");
 
-        var provider = _eInvoiceProviders.FirstOrDefault(p => p.ProviderName.Equals(doc.ProviderName, StringComparison.OrdinalIgnoreCase))
-            ?? _eInvoiceProviders.FirstOrDefault();
+        var provider = _eInvoiceProviders.FirstOrDefault(p => p.ProviderName.Equals(doc.ProviderName, StringComparison.OrdinalIgnoreCase));
         if (provider is null) return Result<EInvoiceDocumentDto>.Failure("Chưa đăng ký nhà cung cấp hóa đơn điện tử.");
 
         var res = await provider.IssueAsync(doc, ct);
@@ -643,8 +676,9 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         if (doc is null) return Result<EInvoiceDocumentDto>.Failure("Không tìm thấy hóa đơn điện tử.");
         if (doc.Status == "Cancelled") return Result<EInvoiceDocumentDto>.Failure("Hóa đơn đã được hủy trước đó.");
 
-        var provider = _eInvoiceProviders.FirstOrDefault(p => p.ProviderName.Equals(doc.ProviderName, StringComparison.OrdinalIgnoreCase))
-            ?? _eInvoiceProviders.FirstOrDefault();
+        var provider = _eInvoiceProviders.FirstOrDefault(p => p.ProviderName.Equals(doc.ProviderName, StringComparison.OrdinalIgnoreCase));
+        if (doc.Status == "Issued" && provider is null)
+            return Result<EInvoiceDocumentDto>.Failure("Chưa đăng ký nhà cung cấp hóa đơn điện tử.");
         if (provider is not null && doc.Status == "Issued")
         {
             var res = await provider.CancelAsync(doc, reason, ct);
@@ -681,6 +715,8 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         var count = await _context.JournalEntries
             .IgnoreQueryFilters()
             .CountAsync(j => j.CompanyId == companyId && j.EntryNumber.StartsWith(prefix), ct);
+        count += _context.JournalEntries.Local.Count(j => j.CompanyId == companyId && j.EntryNumber.StartsWith(prefix)
+            && ((DbContext)_context).Entry(j).State == EntityState.Added);
         return $"{prefix}{(count + 1):0000}";
     }
 
@@ -762,7 +798,8 @@ public sealed class AccountingAndApService : IAccountingService, ISupplierPayabl
         e.VatRate,
         e.VatAmount,
         e.TotalAmount,
-        e.Status,
+        e.Status == "Issued" && e.LookupCode?.StartsWith("MLY", StringComparison.Ordinal) == true
+            && e.ProviderName == "ViettelSInvoice" ? "Simulated" : e.Status,
         e.XmlUrl,
         e.PdfUrl,
         e.IssuedAt,

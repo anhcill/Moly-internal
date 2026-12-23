@@ -6,7 +6,8 @@ namespace InternalManagement.Desktop.Services;
 
 public sealed record AdminResetPasswordDialogResult(
     string? CustomPassword,
-    bool MustChangePassword);
+    bool MustChangePassword,
+    bool SendEmail = false);
 
 public static class AdminResetPasswordDialog
 {
@@ -131,10 +132,25 @@ public static class AdminResetPasswordDialog
             Content = "Bắt buộc người dùng đổi mật khẩu ở lần đăng nhập kế tiếp",
             IsChecked = false,
             FontSize = 12,
-            Margin = new Thickness(0, 2, 0, 8)
+            Margin = new Thickness(0, 2, 0, 6)
         };
         mustChangeCheck.SetResourceReference(CheckBox.ForegroundProperty, "TextDarkBrush");
         root.Children.Add(mustChangeCheck);
+
+        // Optional Brevo email delivery checkbox
+        var hasDeliverableEmail = IsDeliverableExternalEmail(email);
+        var sendEmailCheck = new CheckBox
+        {
+            Content = hasDeliverableEmail
+                ? $"Gửi email mật khẩu mới tự động tới {email} (qua Brevo)"
+                : "Không thể gửi email tự động (tài khoản dùng email nội bộ hoặc chưa có email)",
+            IsChecked = hasDeliverableEmail,
+            IsEnabled = hasDeliverableEmail,
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        sendEmailCheck.SetResourceReference(CheckBox.ForegroundProperty, hasDeliverableEmail ? "TextDarkBrush" : "TextMutedBrush");
+        root.Children.Add(sendEmailCheck);
 
         var errorText = new TextBlock
         {
@@ -191,11 +207,11 @@ public static class AdminResetPasswordDialog
                     confirmPwdInput.Focus();
                     return;
                 }
-                submitted = new AdminResetPasswordDialogResult(pwd, mustChangeCheck.IsChecked == true);
+                submitted = new AdminResetPasswordDialogResult(pwd, mustChangeCheck.IsChecked == true, sendEmailCheck.IsChecked == true);
             }
             else
             {
-                submitted = new AdminResetPasswordDialogResult(null, mustChangeCheck.IsChecked == true);
+                submitted = new AdminResetPasswordDialogResult(null, mustChangeCheck.IsChecked == true, sendEmailCheck.IsChecked == true);
             }
 
             dialog.DialogResult = true;
@@ -216,5 +232,20 @@ public static class AdminResetPasswordDialog
         var accepted = dialog.ShowDialog() == true && submitted is not null;
         result = submitted;
         return accepted;
+    }
+
+    private static bool IsDeliverableExternalEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return false;
+        var trimmed = email.Trim();
+        var at = trimmed.IndexOf('@');
+        if (at <= 0 || at != trimmed.LastIndexOf('@') || at == trimmed.Length - 1) return false;
+        var domain = trimmed[(at + 1)..].ToLowerInvariant();
+        var dot = domain.LastIndexOf('.');
+        if (dot <= 0 || dot >= domain.Length - 2) return false;
+        return !domain.EndsWith(".internal", StringComparison.Ordinal)
+            && !domain.EndsWith(".local", StringComparison.Ordinal)
+            && !domain.EndsWith(".localhost", StringComparison.Ordinal)
+            && !domain.EndsWith(".test", StringComparison.Ordinal);
     }
 }

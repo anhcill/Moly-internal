@@ -4271,6 +4271,10 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("company_id");
 
+                    b.Property<string>("SnapshotJson")
+                        .HasColumnType("text")
+                        .HasColumnName("snapshot_json");
+
                     b.Property<bool>("IsLocked")
                         .HasColumnType("boolean")
                         .HasColumnName("is_locked");
@@ -5615,6 +5619,14 @@ namespace InternalManagement.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InternalManagement.Domain.Entities.HrPayroll.PayrollPeriod", b =>
                 {
+                    b.Property<Guid?>("DisbursementTransactionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("disbursement_transaction_id");
+
+                    b.Property<DateTime?>("PaidAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paid_at");
+
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")

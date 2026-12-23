@@ -23,6 +23,8 @@ public partial class CompanyFinanceView : UserControl
     private void OnThemeChanged(object? sender, AppTheme _) => Dispatcher.BeginInvoke(DrawChart);
 
     public event RoutedEventHandler? RefreshRequested;
+    public event RoutedEventHandler? MonthEndRequested;
+    private void OpenMonthEnd_Click(object sender, RoutedEventArgs e) => MonthEndRequested?.Invoke(this, e);
 
     public DateTime? FromDate => FinanceFromDatePicker.SelectedDate;
     public DateTime? ToDateInclusive => FinanceToDatePicker.SelectedDate?.Date.AddDays(1).AddTicks(-1);

@@ -712,7 +712,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="⛔" FontSize="13" Foreground="#FCA5A5" Margin="0,0,8,0" VerticalAlignment="Top" />
+                                <TextBlock Grid.Column="0" x:Name="ResultIcon" Text="⛔" FontSize="13" Foreground="#FCA5A5" Margin="0,0,8,0" VerticalAlignment="Top" />
                                 <TextBlock Grid.Column="1" x:Name="ResultText" TextWrapping="Wrap" FontSize="12.5" FontWeight="Medium" Foreground="#FCA5A5" LineHeight="17" VerticalAlignment="Center" />
                             </Grid>
                         </Border>
@@ -728,45 +728,190 @@
             </ScrollViewer>
         </Border>
 
-        <!-- MODAL OVERLAY: FORGOT PASSWORD REQUEST TO SUPER ADMIN (Scrollable!) -->
+        <!-- MODAL OVERLAY: FORGOT PASSWORD & SELF-SERVICE CODE RESET (Scrollable!) -->
         <Border x:Name="ForgotPasswordOverlay" Grid.ColumnSpan="2" Background="#B2000000" Visibility="Collapsed" Panel.ZIndex="60" Padding="16">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" VerticalAlignment="Center">
-                <Border Background="#0D162B" BorderBrush="#1E2F54" BorderThickness="1.2" CornerRadius="20" Padding="32,28" HorizontalAlignment="Center" VerticalAlignment="Center" Width="480" Effect="{DynamicResource FloatingShadow}">
+                <Border Background="#0D162B" BorderBrush="#1E2F54" BorderThickness="1.2" CornerRadius="20" Padding="30,26" HorizontalAlignment="Center" VerticalAlignment="Center" Width="500" Effect="{DynamicResource FloatingShadow}">
                 <StackPanel>
-                    <!-- Header badge & Title -->
-                    <Border Background="#162544" BorderBrush="#2A3F6D" BorderThickness="1" CornerRadius="12" Padding="10,4" HorizontalAlignment="Left" Margin="0,0,0,12">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock FontFamily="Segoe MDL2 Assets, Segoe UI" Text="&#xE8D7;" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" />
-                            <TextBlock Text="YÊU CẦU CẤP LẠI MẬT KHẨU" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
-                        </StackPanel>
+                    <!-- Header row: badge & close button -->
+                    <Grid Margin="0,0,0,12">
+                        <Border Background="#162544" BorderBrush="#2A3F6D" BorderThickness="1" CornerRadius="12" Padding="10,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock FontFamily="Segoe MDL2 Assets, Segoe UI" Text="&#xE8D7;" FontSize="12" Foreground="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                <TextBlock Text="KHÔI PHỤC MẬT KHẨU" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                        <Button HorizontalAlignment="Right"
+                                VerticalAlignment="Center"
+                                Content="×"
+                                Width="30"
+                                Height="30"
+                                FontSize="18"
+                                FontWeight="Bold"
+                                Foreground="#94A3B8"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Cursor="Hand"
+                                ToolTip="Đóng"
+                                Click="CancelForgotPassword_Click" />
+                    </Grid>
+
+                    <!-- 2-Step Segmented Mode Switch -->
+                    <Border Background="#121E38" BorderBrush="#1E2F54" BorderThickness="1" CornerRadius="10" Padding="4" Margin="0,0,0,16">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0"
+                                    x:Name="ForgotTabRequestButton"
+                                    Content="1. Gửi mã / Báo Admin"
+                                    Height="34"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Style="{StaticResource PrimaryGradientButton}"
+                                    Margin="0,0,3,0"
+                                    Click="ForgotTabRequest_Click" />
+                            <Button Grid.Column="1"
+                                    x:Name="ForgotTabResetButton"
+                                    Content="2. Nhập mã đặt lại MK"
+                                    Height="34"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Style="{StaticResource DarkOutlineButton}"
+                                    Margin="3,0,0,0"
+                                    Click="ForgotTabReset_Click" />
+                        </Grid>
                     </Border>
-                    <TextBlock Text="Gửi yêu cầu đến Admin tổng" FontSize="20" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6" />
-                    <TextBlock Text="Hệ thống sẽ chuyển yêu cầu trực tiếp đến Quản trị viên Tổng công ty để xác minh danh tính và cấp lại thông tin đăng nhập cho bạn."
-                               FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,18" />
 
-                    <!-- Input: Username or Email -->
-                    <TextBlock Text="TÊN ĐĂNG NHẬP HOẶC EMAIL CÔNG VỤ *" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
-                    <TextBox x:Name="ForgotUsernameOrEmailBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Nhập username hoặc email tài khoản cần cấp lại" />
+                    <!-- STEP 1: REQUEST RESET CODE VIA EMAIL / NOTIFY ADMIN -->
+                    <StackPanel x:Name="ForgotRequestPanel">
+                        <TextBlock Text="Nhận mã qua Email hoặc báo Admin tổng" FontSize="19" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6" />
+                        <TextBlock Text="Nhập tài khoản hoặc email. Nếu tài khoản có email hợp lệ, hệ thống sẽ gửi ngay mã xác nhận (hiệu lực 15 phút) qua email đồng thời gửi thông báo cho Admin tổng hỗ trợ."
+                                   FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,16" />
 
-                    <!-- Input: Full Name -->
-                    <TextBlock Text="HỌ VÀ TÊN (TÙY CHỌN)" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
-                    <TextBox x:Name="ForgotFullNameBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Nhập họ và tên người sử dụng tài khoản" />
+                        <!-- Input: Username or Email -->
+                        <TextBlock Text="TÊN ĐĂNG NHẬP HOẶC EMAIL CÔNG VỤ *" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <TextBox x:Name="ForgotUsernameOrEmailBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Nhập username hoặc email tài khoản cần cấp lại" />
 
-                    <!-- Input: Phone Number -->
-                    <TextBlock Text="SỐ ĐIỆN THOẠI LIÊN HỆ (TÙY CHỌN)" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
-                    <TextBox x:Name="ForgotPhoneBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Số điện thoại để Admin liên hệ bàn giao mật khẩu" />
+                        <!-- Input: Full Name -->
+                        <TextBlock Text="HỌ VÀ TÊN (TÙY CHỌN)" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <TextBox x:Name="ForgotFullNameBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Nhập họ và tên người sử dụng tài khoản" />
 
-                    <!-- Input: Note / Reason -->
-                    <TextBlock Text="LÝ DO / GHI CHÚ BỔ SUNG" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
-                    <TextBox x:Name="ForgotNoteBox" Height="64" TextWrapping="Wrap" AcceptsReturn="True" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,16" ToolTip="Ghi chú thêm nếu có" />
+                        <!-- Input: Phone Number -->
+                        <TextBlock Text="SỐ ĐIỆN THOẠI LIÊN HỆ (TÙY CHỌN)" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <TextBox x:Name="ForgotPhoneBox" Height="42" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,12" ToolTip="Số điện thoại để Admin liên hệ khi cần hỗ trợ trực tiếp" />
 
-                    <!-- Status Message -->
+                        <!-- Input: Note / Reason -->
+                        <TextBlock Text="LÝ DO / GHI CHÚ BỔ SUNG" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <TextBox x:Name="ForgotNoteBox" Height="58" TextWrapping="Wrap" AcceptsReturn="True" Style="{StaticResource DarkModernTextBox}" Margin="0,0,0,14" ToolTip="Ghi chú thêm nếu có" />
+                    </StackPanel>
+
+                    <!-- STEP 2: ENTER EMAIL CODE & SET NEW PASSWORD -->
+                    <StackPanel x:Name="ForgotResetPanel" Visibility="Collapsed">
+                        <TextBlock Text="Nhập mã xác nhận &amp; mật khẩu mới" FontSize="19" FontWeight="Bold" Foreground="#FFFFFF" Margin="0,0,0,6" />
+                        <TextBlock Text="Kiểm tra Hộp thư đến (hoặc Spam) để lấy mã 8 ký tự dạng XXXX-XXXX, sau đó đặt mật khẩu mới đạt chuẩn bảo mật."
+                                   FontSize="12.5" Foreground="#94A3B8" TextWrapping="Wrap" LineHeight="18" Margin="0,0,0,14" />
+
+                        <!-- Reset Code Input -->
+                        <TextBlock Text="MÃ XÁC NHẬN TỪ EMAIL (VD: ABCD-EFGH) *" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <TextBox x:Name="ForgotResetTokenBox"
+                                 Height="44"
+                                 FontFamily="Consolas"
+                                 FontSize="16"
+                                 FontWeight="Bold"
+                                 CharacterCasing="Upper"
+                                 MaxLength="64"
+                                 Style="{StaticResource DarkModernTextBox}"
+                                 Margin="0,0,0,12"
+                                 ToolTip="Nhập mã 8 ký tự nhận được từ email (có thể nhập có hoặc không có dấu gạch ngang)" />
+
+                        <!-- New Password Input -->
+                        <TextBlock Text="MẬT KHẨU MỚI (TỐI THIỂU 12 KÝ TỰ) *" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <Border Background="#162544" BorderBrush="#2A3F6D" BorderThickness="1.2" CornerRadius="8" Height="42" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="40" />
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox Grid.Column="0"
+                                             x:Name="ForgotNewPasswordBox"
+                                             Style="{StaticResource LoginInputPasswordBoxStyle}"
+                                             FontSize="14"
+                                             Padding="12,0,4,0"
+                                             PasswordChanged="ForgotResetPasswordInput_Changed" />
+                                <TextBox Grid.Column="0"
+                                         x:Name="ForgotVisibleNewPasswordBox"
+                                         Style="{StaticResource LoginInputTextBoxStyle}"
+                                         FontSize="14"
+                                         Padding="12,0,4,0"
+                                         Visibility="Collapsed"
+                                         TextChanged="ForgotResetPasswordInput_Changed" />
+                                <Button Grid.Column="1"
+                                        x:Name="ForgotNewPasswordToggleButton"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        ToolTip="Hiện / Ẩn mật khẩu"
+                                        Click="ForgotNewPasswordToggle_Click">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7B3;" FontSize="14" Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- Confirm Password Input -->
+                        <TextBlock Text="XÁC NHẬN MẬT KHẨU MỚI *" FontSize="11" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,6" />
+                        <Border Background="#162544" BorderBrush="#2A3F6D" BorderThickness="1.2" CornerRadius="8" Height="42" Margin="0,0,0,12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="40" />
+                                </Grid.ColumnDefinitions>
+                                <PasswordBox Grid.Column="0"
+                                             x:Name="ForgotConfirmPasswordBox"
+                                             Style="{StaticResource LoginInputPasswordBoxStyle}"
+                                             FontSize="14"
+                                             Padding="12,0,4,0"
+                                             PasswordChanged="ForgotResetPasswordInput_Changed" />
+                                <TextBox Grid.Column="0"
+                                         x:Name="ForgotVisibleConfirmPasswordBox"
+                                         Style="{StaticResource LoginInputTextBoxStyle}"
+                                         FontSize="14"
+                                         Padding="12,0,4,0"
+                                         Visibility="Collapsed"
+                                         TextChanged="ForgotResetPasswordInput_Changed" />
+                                <Button Grid.Column="1"
+                                        x:Name="ForgotConfirmPasswordToggleButton"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Cursor="Hand"
+                                        ToolTip="Hiện / Ẩn mật khẩu xác nhận"
+                                        Click="ForgotConfirmPasswordToggle_Click">
+                                    <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE7B3;" FontSize="14" Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
+                        </Border>
+
+                        <!-- Live Dark Password Policy Checklist -->
+                        <Border Background="#111C35" BorderBrush="#1E2F54" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,0,0,14">
+                            <UniformGrid Columns="2">
+                                <TextBlock x:Name="ForgotPwdRuleLength" Text="○ Tối thiểu 12 ký tự (0/12)" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,6,1.5" />
+                                <TextBlock x:Name="ForgotPwdRuleUpper" Text="○ Có chữ HOA (A–Z)" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,0,1.5" />
+                                <TextBlock x:Name="ForgotPwdRuleLower" Text="○ Có chữ thường (a–z)" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,6,1.5" />
+                                <TextBlock x:Name="ForgotPwdRuleDigit" Text="○ Có chữ số (0–9)" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,0,1.5" />
+                                <TextBlock x:Name="ForgotPwdRuleSpecial" Text="○ Có ký tự đặc biệt (@#$%...)" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,6,1.5" />
+                                <TextBlock x:Name="ForgotPwdRuleMatch" Text="○ Khớp ô xác nhận" FontSize="11" Foreground="#94A3B8" Margin="0,1.5,0,1.5" />
+                            </UniformGrid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Shared Status Message -->
                     <Border x:Name="ForgotStatusBanner" Visibility="Collapsed" CornerRadius="8" Padding="12,8" Margin="0,0,0,14" Background="#2D1515" BorderBrush="#7F1D1D" BorderThickness="1">
-                        <TextBlock x:Name="ForgotStatusText" TextWrapping="Wrap" FontSize="12.5" FontWeight="Medium" Foreground="#FCA5A5" />
+                        <TextBlock x:Name="ForgotStatusText" TextWrapping="Wrap" FontSize="12.5" FontWeight="Medium" Foreground="#FCA5A5" LineHeight="18" />
                     </Border>
 
-                    <!-- Action Buttons -->
-                    <Grid>
+                    <!-- Step 1 Action Buttons -->
+                    <Grid x:Name="ForgotRequestActions">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="1.5*" />
@@ -780,10 +925,31 @@
                                 Click="CancelForgotPassword_Click" />
                         <Button Grid.Column="1"
                                 x:Name="SubmitForgotPasswordButton"
-                                Content="Gửi đến Admin tổng"
+                                Content="Gửi mã &amp; Báo Admin"
                                 Height="42"
                                 Style="{StaticResource PrimaryGradientButton}"
                                 Click="SubmitForgotPassword_Click" />
+                    </Grid>
+
+                    <!-- Step 2 Action Buttons -->
+                    <Grid x:Name="ForgotResetActions" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="1.5*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0"
+                                x:Name="BackToForgotRequestButton"
+                                Content="← Gửi lại mã"
+                                Height="42"
+                                Style="{StaticResource DarkOutlineButton}"
+                                Margin="0,0,10,0"
+                                Click="ForgotTabRequest_Click" />
+                        <Button Grid.Column="1"
+                                x:Name="ConfirmResetPasswordButton"
+                                Content="Đặt lại mật khẩu"
+                                Height="42"
+                                Style="{StaticResource PrimaryGradientButton}"
+                                Click="ConfirmResetPassword_Click" />
                     </Grid>
                 </StackPanel>
                 </Border>

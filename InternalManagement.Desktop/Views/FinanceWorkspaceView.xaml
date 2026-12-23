@@ -295,12 +295,12 @@
                     <!-- Clear Formula Explainer Strip -->
                     <Border Grid.Row="1" Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,0,8">
                         <TextBlock FontSize="11" Foreground="{DynamicResource SurfaceInfoTextBrush}" TextWrapping="Wrap"
-                                   Text="Còn chuyển = Tổng lương đã dạy (công buổi + thưởng − khấu trừ) − Đã trả/Cấn ứng. Nhấp đúp giáo viên hoặc bấm 'Mở Bảng lương Full' để chỉnh từng buổi, đơn giá, cộng/trừ, bật/khóa xem lương Course, in phiếu lương A4 &amp; xuất Excel." />
+                                   Text="Chọn giáo viên để đối chiếu lương theo tháng. Nhấp đúp để sửa bảng lương. Số còn chuyển đã trừ tiền đã trả và ứng đã cấn." />
                     </Border>
 
                     <!-- Action Bar (Clean & Consolidated — full payroll editing lives in Mở Bảng lương Full) -->
-                    <DockPanel Grid.Row="2" Margin="0,0,0,8" LastChildFill="False">
-                        <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <WrapPanel Grid.Row="2" Margin="0,0,0,8">
+                        <WrapPanel VerticalAlignment="Center" Margin="0,0,10,6">
                             <Grid Width="210" Height="32" Margin="0,0,8,0">
                                 <TextBox x:Name="TeacherSearchBox" Style="{StaticResource ModernTextBox}" Height="32" Padding="28,0,8,0" FontSize="12" VerticalContentAlignment="Center" TextChanged="TeacherSearchBox_TextChanged" />
                                 <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#94A3B8" FontSize="11" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
@@ -309,26 +309,52 @@
                             <Border x:Name="SelectedTeacherFilterChip" Visibility="Collapsed" CornerRadius="6" Padding="8,4" VerticalAlignment="Center"
                                     Background="{DynamicResource CardAltBgBrush}" BorderBrush="{DynamicResource BorderMediumBrush}" BorderThickness="1">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SelectedTeacherFilterText" Text="Đang lọc: ..." FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBlock x:Name="SelectedTeacherFilterText" Text="Đang lọc: ..." FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,6,6" />
                                     <Button Content="✕ Tất cả GV" Click="ClearSelectedTeacherFilter_Click" Style="{StaticResource OutlineButton}" Height="22" Padding="6,0" FontSize="10.5" />
                                 </StackPanel>
                             </Border>
                         </WrapPanel>
-                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="Mở Bảng lương Full" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="14,0" Margin="0,0,6,0" ToolTip="Mở cửa sổ bảng lương toàn màn hình: thêm/sửa/xóa buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, chuyển lương, gửi Gmail, in A4 &amp; xuất Excel" />
-                            <Button Content="✉ Gửi Gmail" Click="SendTeacherPayrollGmail_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Gửi phiếu lương chi tiết + file Excel (.xlsx) qua Gmail cho giảng viên đang chọn" />
-                            <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,0" ToolTip="Chuyển lương nhanh (trả đủ / 1 phần, upload bill Cloudinary &amp; đồng bộ Course)" />
-                            <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Ghi nhận ứng trước cho bất kỳ giáo viên/nhân sự nào (kể cả khóa mới chưa khai giảng) — hệ thống tự động cấn trừ khi phát sinh buổi dạy" />
-                            <Button Content="Hoàn ứng" Click="ReturnAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
-                            <Button Content="↻ Đồng bộ LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" ToolTip="Hệ thống tự động đồng bộ LMS mỗi 3 phút — bấm nếu cần làm mới ngay lập tức" />
-                        </WrapPanel>
-                    </DockPanel>
+                            <Button Content="Đối chiếu tháng" Click="ReviewTeacher_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Kiểm tra buổi dạy, tiền được hưởng và chứng từ từng lần trả" />
+                            <Button Content="+ Tạo bảng lương" Click="CreateTeacherPayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,6" ToolTip="Tạo bảng lương thủ công cho giáo viên từ hệ thống (kể cả chưa có dữ liệu dạy LMS) — hỗ trợ sinh nhanh nhiều buổi theo lịch tuần" />
+                            <Button Content="Sửa bảng lương" Click="OpenFullTeacherPayroll_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="13,0" Margin="0,0,6,6" ToolTip="Mở cửa sổ bảng lương toàn màn hình: sinh nhiều buổi, thêm/sửa/xóa buổi, đơn giá lớp/GV, cộng/trừ, thưởng/khấu trừ, chuyển lương, gửi Gmail, in A4 &amp; xuất Excel" />
+                            <Button Content="Gửi Gmail" Click="SendTeacherPayrollGmail_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Gửi phiếu lương chi tiết + file Excel (.xlsx) qua Gmail cho giảng viên đang chọn" />
+                            <Button Content="Chuyển lương" Click="PayTeacher_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="12,0" Margin="0,0,6,6" ToolTip="Chuyển lương nhanh (trả đủ / 1 phần, upload bill Cloudinary &amp; đồng bộ Course)" />
+                            <Button Content="Ứng tiền" Click="IssueAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Ghi nhận ứng trước cho bất kỳ giáo viên/nhân sự nào (kể cả khóa mới chưa khai giảng) — hệ thống tự động cấn trừ khi phát sinh buổi dạy" />
+                            <Button Content="Hoàn ứng" Click="ReturnAdvance_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" />
+                            <Button Content="Xóa bảng lương" Click="DeleteTeacherPayroll_Click" Tag="FinanceWrite" Style="{StaticResource DangerOutlineButton}" Height="32" Padding="10,0" Margin="0,0,6,6" ToolTip="Xóa bảng lương thủ công hoặc các buổi dạy thủ công chưa thanh toán của giáo viên đang chọn" />
+                            <Button Content="Đồng bộ LMS" Click="SyncMolyCoursePayroll_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" ToolTip="Hệ thống tự động đồng bộ LMS mỗi 3 phút — bấm nếu cần làm mới ngay lập tức" />
+                    </WrapPanel>
 
                     <!-- TOP TABLE: TEACHER PAYROLL SUMMARY -->
                     <Border Grid.Row="3" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <DataGrid x:Name="TeacherCostsGrid" ColumnHeaderStyle="{StaticResource WrappedGridHeaderStyle}" MinHeight="150" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" RowHeight="40" ScrollViewer.HorizontalScrollBarVisibility="Auto" SelectionChanged="TeacherCostsGrid_SelectionChanged" MouseDoubleClick="TeacherCostsGrid_MouseDoubleClick">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="GIÁO VIÊN" Binding="{Binding TeacherName}" Width="1.45*" MinWidth="150" ElementStyle="{StaticResource DataGridBoldTextCellStyle}" />
+                                <DataGridTemplateColumn Header="GIÁO VIÊN" Width="1.55*" MinWidth="170" SortMemberPath="TeacherName">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0">
+                                                <TextBlock Text="{Binding TeacherName}" FontWeight="SemiBold" Foreground="{DynamicResource TextDarkBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <Border CornerRadius="5" Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center"
+                                                        Background="{DynamicResource SurfaceInfoBgBrush}" BorderBrush="{DynamicResource SurfaceInfoBorderBrush}" BorderThickness="1">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsManualOnly}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding HasManualSessions}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <TextBlock Text="{Binding SourceTagDisplay}" FontSize="9.5" FontWeight="SemiBold" Foreground="{DynamicResource SurfaceInfoTextBrush}" />
+                                                </Border>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="BUỔI / GIỜ DẠY" Binding="{Binding SessionsSummaryDisplay}" Width="125" ElementStyle="{StaticResource DataGridCenterTextCellStyle}" />
                                 <DataGridTextColumn Header="LƯƠNG KỲ XEM" Binding="{Binding PeriodSummaryDisplay}" Width="140" ElementStyle="{StaticResource DataGridRightBoldTextCellStyle}" />
                                 <DataGridTextColumn Header="TỔNG ĐÃ DẠY" Binding="{Binding EarnedAmount, StringFormat='{}{0:N0} đ'}" Width="130" ElementStyle="{StaticResource DataGridRightBoldTextCellStyle}" />
@@ -518,8 +544,8 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False">
-                        <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <WrapPanel Grid.Row="0" Margin="0,0,0,10">
+                        <WrapPanel VerticalAlignment="Center" Margin="0,0,10,6">
                             <Grid Width="200" Height="32" Margin="0,0,8,0">
                                 <TextBox x:Name="ReceivableSearchBox" Style="{StaticResource ModernTextBox}" Height="32" Padding="28,0,8,0" FontSize="12" VerticalContentAlignment="Center" TextChanged="ReceivableFilter_Changed" />
                                 <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE721;" Foreground="#94A3B8" FontSize="11" Margin="9,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" />
@@ -529,17 +555,18 @@
                                 <ComboBoxItem Content="Tất cả" IsSelected="True" />
                                 <ComboBoxItem Content="Còn nợ" />
                                 <ComboBoxItem Content="Quá hạn" />
+                                <ComboBoxItem Content="Trong 7 ngày" />
+                                <ComboBoxItem Content="Chưa có hạn" />
                             </ComboBox>
                         </WrapPanel>
-                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="Thu tiền" Click="ReceiveStudentDebt_Click" Tag="FinanceWrite" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="13,0" Margin="0,0,6,0" />
-                            <Button Content="Hẹn thu" Click="ScheduleStudentDebt_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
-                            <Button Content="Copy nhắc Zalo" Click="CopyZaloReminder_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Sao chép tin nhắn nhắc học phí lịch sự để dán gửi Zalo" />
-                            <Button Content="In phiếu thu" Click="PrintStudentReceipt_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" ToolTip="Mở phiếu thu / sao kê học phí chuẩn A4 để in / lưu PDF" />
-                            <Button Content="Hoàn tiền" Click="RefundStudent_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,0" />
+                            <Button Content="Học phí và lớp" Click="ReviewTuition_Click" Style="{StaticResource ModernPrimaryButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Mở hồ sơ, lịch sử thu hoàn, hẹn liên hệ và hiệu quả lớp" />
+                            <Button Content="Thu tiền" Click="ReceiveStudentDebt_Click" Tag="FinanceWrite" Style="{StaticResource SuccessButton}" Height="32" Padding="13,0" Margin="0,0,6,6" />
+                            <Button Content="Hẹn thu" Click="ScheduleStudentDebt_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" />
+                            <Button Content="Sao chép lời nhắc" Click="CopyZaloReminder_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Sao chép tin nhắn nhắc học phí lịch sự để dán gửi Zalo" />
+                            <Button Content="In phiếu thu" Click="PrintStudentReceipt_Click" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" ToolTip="Mở phiếu thu / sao kê học phí chuẩn A4 để in / lưu PDF" />
+                            <Button Content="Hoàn tiền" Click="RefundStudent_Click" Tag="FinanceWrite" Style="{StaticResource OutlineButton}" Height="32" Padding="11,0" Margin="0,0,6,6" />
                             <Button Content="Hủy nợ" Click="CancelStudentDebt_Click" Tag="FinanceWrite" Style="{StaticResource DangerOutlineButton}" Height="32" Padding="11,0" />
-                        </WrapPanel>
-                    </DockPanel>
+                    </WrapPanel>
                     <Border Grid.Row="1" Background="{DynamicResource CardBgBrush}" CornerRadius="12" Padding="8" BorderBrush="{DynamicResource BorderLightBrush}" BorderThickness="1">
                         <DataGrid x:Name="ReceivablesGrid" MinHeight="340" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single" RowHeight="42" ScrollViewer.HorizontalScrollBarVisibility="Auto" MouseDoubleClick="ReceivablesGrid_MouseDoubleClick">
                             <DataGrid.Columns>

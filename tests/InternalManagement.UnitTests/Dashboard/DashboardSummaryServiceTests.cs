@@ -20,6 +20,103 @@ namespace InternalManagement.UnitTests.Dashboard;
 
 public sealed class DashboardSummaryServiceTests
 {
+    private sealed class TestClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 19, 18, 0, 0, TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task Forecast_UsesVietnamCutoff_ApprovedSalary_AndNoDoubleCounting()
+    {
+        await using var db = CreateDb();
+        var company = Guid.NewGuid();
+        var start = new DateTime(2026, 12, 19, 17, 0, 0, DateTimeKind.Utc);
+        var payDate = new DateOnly(2026, 12, 25);
+        var cls = new CscaClass { CompanyId = company, TuitionFee = 8_000_000 };
+        var salary = new PayrollPeriod { CompanyId = company, Status = PayrollStatus.Approved, TotalNetAmount = 25_000_000 };
+        db.AddRange(cls, salary, new CashAccount { CompanyId = company, CurrentBalance = 20_000_000 },
+            new CashAccount { CompanyId = Guid.NewGuid(), CurrentBalance = 777 },
+            new CscaClassStudent { Class = cls, ClassId = cls.Id, DebtDueDate = start.AddDays(1) },
+            new CscaClassStudent { Class = cls, ClassId = cls.Id, PaidAmount = 8_000_000, DebtDueDate = start },
+            new CscaClassStudent { Class = cls, ClassId = cls.Id },
+            new CscaClassStudent { Class = cls, ClassId = cls.Id, DebtDueDate = start.AddTicks(-1) },
+            new PlannedCashMovement { CompanyId = company, PlannedDate = start.AddDays(30), Amount = 1, TransactionType = TransactionType.Income },
+            new PlannedCashMovement { CompanyId = company, PlannedDate = start, Amount = 1, Status = "Settled", TransactionType = TransactionType.Expense });
+        await db.SaveChangesAsync();
+        DashboardSummaryService Service(ICurrentUserService user) => new(db, user,
+            Mock.Of<InternalManagement.Application.Features.Finance.Services.IFinanceLedgerService>(),
+            Mock.Of<InternalManagement.Application.Features.Integration.Interfaces.IDeadLetterService>(), new TestClock());
+        var service = Service(MockUser(company));
+        var original = (await service.ForecastAsync(new())).Value!;
+        original.Unscheduled.Should().HaveCount(3);
+        original.Days.First().Date.Should().Be(new DateOnly(2026, 12, 20));
+        original.Days.Last().Expected.Should().Be(28_000_000);
+        var scenario = (await service.ForecastAsync(new(Threshold: 4_000_000, PayrollDate: payDate))).Value!;
+        scenario.Days.Should().HaveCount(30);
+        scenario.Days.Last().Conservative.Should().Be(-5_000_000);
+        scenario.Days.Last().Expected.Should().Be(3_000_000);
+        scenario.FirstBelow.Should().Be(payDate);
+        scenario.ConservativeBelow.Should().Be(payDate);
+        (await service.ForecastAsync(new(Threshold: 3_000_000, PayrollDate: payDate))).Value!.FirstBelow.Should().BeNull();
+        (await service.ForecastAsync(new("education"))).Value!.Days.First().Expected.Should().BeNull();
+        (await service.ForecastAsync(new("fashion", OpeningBalance: 500))).Value!.Days.Last().Expected.Should().Be(500);
+        (await Service(MockUser(company, null, [])).ForecastAsync(new())).Succeeded.Should().BeFalse();
+        salary.Status = PayrollStatus.Paid;
+        await db.SaveChangesAsync();
+        (await service.ForecastAsync(new(PayrollDate: payDate))).Value!.Days.Last().Expected.Should().Be(28_000_000);
+    }
+
+    [Fact]
+    public async Task Today_UsesVietnamDay_NetPayments_AndScopedPermissions()
+    {
+        await using var db = CreateDb();
+        var company = Guid.NewGuid();
+        var edu = new BusinessUnit { CompanyId = company, Code = "CSCA", Name = "Education", IsActive = true };
+        var fashion = new BusinessUnit { CompanyId = company, Code = "FASHION", Name = "Fashion", IsActive = true };
+        var start = new DateTime(2026, 12, 19, 17, 0, 0, DateTimeKind.Utc);
+        var cls = new CscaClass { CompanyId = company, BusinessUnitId = edu.Id, TuitionFee = 500_000 };
+        var student = new CscaClassStudent { Class = cls, ClassId = cls.Id, StudentName = "A" };
+        db.AddRange(edu, fashion, cls, student,
+            new StudentReceivable { CompanyId = company, StudentId = student.Id, ClassId = cls.Id,
+                DueAmount = 500_000, PaidAmount = 400_000, RefundedAmount = 50_000, DueDate = start.AddMinutes(-1) },
+            new CscaClassStudent { ClassId = cls.Id, Class = cls, DebtDueDate = start, DiscountAmount = 100_000 },
+            new CscaClassStudent { ClassId = cls.Id, Class = cls, DebtDueDate = start.AddDays(7) },
+            new CscaClassStudent { ClassId = cls.Id, Class = cls, PaidAmount = 10_000 },
+            new PayrollPeriod { CompanyId = company, BusinessUnitId = fashion.Id, Status = PayrollStatus.Approved, TotalNetAmount = 800_000 },
+            new PayrollPeriod { CompanyId = company, BusinessUnitId = edu.Id, Status = PayrollStatus.Reviewing },
+            new CashAccount { CompanyId = company, CurrentBalance = 5_000_000 },
+            new SePayBankTransaction { CompanyId = company, TransferAmount = 200_000, TransactionDateUtc = start, MatchedEntityId = Guid.NewGuid() });
+        foreach (var offset in new[] { -1, 0, 61 })
+            db.FinanceTransactions.Add(new FinanceTransaction { CompanyId = company, BusinessUnitId = edu.Id,
+                TransactionType = TransactionType.Income, TransactionDate = start.AddMinutes(offset), Amount = 200_000 });
+        db.FinanceTransactions.AddRange(
+            new FinanceTransaction { CompanyId = company, BusinessUnitId = fashion.Id, TransactionDate = start, Amount = 20_000, TransactionType = TransactionType.Expense },
+            new FinanceTransaction { CompanyId = company, BusinessUnitId = edu.Id, TransactionDate = start, Amount = 30_000, TransactionType = TransactionType.Expense, ReferenceType = "InternalTransfer" },
+            new FinanceTransaction { CompanyId = Guid.NewGuid(), TransactionDate = start, Amount = 1, TransactionType = TransactionType.Income });
+        await db.SaveChangesAsync();
+        DashboardSummaryService Service(ICurrentUserService user) => new(db, user,
+            Mock.Of<InternalManagement.Application.Features.Finance.Services.IFinanceLedgerService>(),
+            Mock.Of<InternalManagement.Application.Features.Integration.Interfaces.IDeadLetterService>(), new TestClock());
+        var service = Service(MockUser(company));
+        var all = (await service.GetTodayAsync("company")).Value!.Groups.ToDictionary(g => g.Key);
+        all["net"].Total.Should().Be(180_000);
+        all["balance"].Total.Should().Be(5_000_000);
+        all["bank"].Rows.Should().BeEmpty();
+        all["overdue"].Total.Should().Be(150_000);
+        all["due"].Total.Should().Be(400_000);
+        all["undated"].Total.Should().Be(490_000);
+        all["salary"].Total.Should().Be(800_000);
+        all["review"].Count.Should().Be(1);
+        var education = (await service.GetTodayAsync("education")).Value!.Groups.ToDictionary(g => g.Key);
+        education.Should().NotContainKey("balance");
+        education["net"].Total.Should().Be(200_000);
+        education["salary"].Rows.Should().BeEmpty();
+        var restricted = Service(MockUser(company, edu.Id, [Permissions.PayrollViewAll]));
+        var groups = (await restricted.GetTodayAsync("fashion")).Value!.Groups;
+        groups.Should().HaveCount(2);
+        groups.SelectMany(g => g.Rows).Should().BeEmpty();
+    }
+
     private static ApplicationDbContext CreateDb()
     {
         var options = new DbContextOptionsBuilder<ApplicationDbContext>()

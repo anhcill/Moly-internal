@@ -125,6 +125,50 @@
                 <TextBlock Style="{StaticResource Hint}" Text="{Binding UpdatedAt}"/>
             </StackPanel>
         </DockPanel>
+        <Border Style="{StaticResource DashboardSectionCard}" Margin="5,0,5,10" Padding="14,12">
+            <StackPanel>
+                <DockPanel Margin="5,0,5,6">
+                    <TextBlock Text="Hôm nay" Style="{StaticResource Heading}" FontSize="18"/>
+                    <Button DockPanel.Dock="Right" Click="Forecast_Click" Style="{StaticResource PrimaryGradientButton}"
+                            IsEnabled="{Binding CanForecast}" Height="34" Content="Dự báo 30 ngày" Margin="12,0,0,0"/>
+                    <TextBlock Text="{Binding TodayStatus}" Style="{StaticResource Hint}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </DockPanel>
+                <ItemsControl ItemsSource="{Binding Today}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Margin="0,3,0,4">
+                                <TextBlock Style="{StaticResource Hint}" FontWeight="SemiBold" Text="{Binding Title}" Margin="5,2"/>
+                                <ItemsControl ItemsSource="{Binding Cards}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource Action}" Margin="4,3" Padding="10,7" Click="Today_Click">
+                                                <Button.ToolTip>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Label}"/>
+                                                        <TextBlock Text="{Binding Value}" FontWeight="Bold"/>
+                                                        <TextBlock Text="{Binding Hint}"/>
+                                                    </StackPanel>
+                                                </Button.ToolTip>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextDarkBrush}" FontWeight="SemiBold" FontSize="12" TextWrapping="Wrap"/>
+                                                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Height="26">
+                                                        <TextBlock Text="{Binding Value}" Foreground="{Binding Accent}" FontSize="19" FontWeight="Bold"/>
+                                                    </Viewbox>
+                                                    <TextBlock Style="{StaticResource Hint}" Text="{Binding Hint}"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
         <ItemsControl ItemsSource="{Binding Kpis}">
             <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid>
                 <UniformGrid.Style>

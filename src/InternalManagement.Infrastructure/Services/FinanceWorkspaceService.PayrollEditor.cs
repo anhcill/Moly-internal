@@ -7,6 +7,225 @@ namespace InternalManagement.Infrastructure.Services;
 
 public sealed partial class FinanceWorkspaceService
 {
+    public async Task<Result<TeacherPayrollFullEditResultDto>> CreateTeacherPayrollAsync(
+        CreateTeacherPayrollRequest request,
+        CancellationToken ct)
+    {
+        if (request.EmployeeId == Guid.Empty)
+            return Result<TeacherPayrollFullEditResultDto>.Failure("Vui lòng chọn giáo viên từ hệ thống.");
+        if (request.TeacherHourlyRate is < 0)
+            return Result<TeacherPayrollFullEditResultDto>.Failure("Đơn giá giờ chuẩn của giáo viên không được âm.");
+        if (request.BonusAmount < 0 || request.DeductionAmount < 0)
+            return Result<TeacherPayrollFullEditResultDto>.Failure("Thưởng và khấu trừ phải lớn hơn hoặc bằng 0.");
+
+        foreach (var added in request.InitialSessions ?? [])
+        {
+            if (added.DurationHours is <= 0 or > 16)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Thời lượng buổi dạy thêm mới phải từ 0,25 – 16 giờ.");
+            if (added.HourlyRate < 0 || added.CustomAmount is < 0)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Đơn giá hoặc tiền cố định buổi thêm mới không được âm.");
+            if (added.EndTimeUtc <= added.StartTimeUtc)
+                return Result<TeacherPayrollFullEditResultDto>.Failure("Giờ kết thúc buổi dạy thêm mới phải sau giờ bắt đầu.");
+        }
+
+        var company = await CompanyAsync(ct);
+        if (company is null)
+            return Result<TeacherPayrollFullEditResultDto>.Failure("Không xác định được công ty hiện tại.");
+
+        var employee = await db.Employees
+            .FirstOrDefaultAsync(x => x.CompanyId == company.Value && x.Id == request.EmployeeId && !x.IsDeleted, ct);
+        if (employee is null)
+            return Result<TeacherPayrollFullEditResultDto>.Failure("Không tìm thấy hồ sơ giáo viên/nhân sự trong công ty hiện tại.");
+
+        var now = DateTime.UtcNow;
+        var actor = currentUser?.Username ?? "System";
+        var effectiveRate = request.TeacherHourlyRate ?? employee.PartTimeUnitRate ?? 0m;
+        if (request.TeacherHourlyRate.HasValue)
+        {
+            employee.PartTimeUnitRate = request.TeacherHourlyRate.Value;
+            employee.UpdatedAt = now;
+            employee.UpdatedBy = actor;
+        }
+
+        // Upsert the manual payroll sheet marker so even a 0-session payroll persists cleanly in Finance Workspace
+        // and survives LMS syncs (SourceKey starts with "manual:").
+        var sheetKey = BuildManualSheetKey(employee.Id);
+        var sheetMarker = await db.CscaTeacherCostSnapshots
+            .FirstOrDefaultAsync(x => x.CompanyId == company.Value && x.SourceSystem == "CSCA_COURSE" && x.SourceKey == sheetKey, ct);
+        if (sheetMarker is null)
+        {
+            sheetMarker = new Domain.Entities.HrPayroll.CscaTeacherCostSnapshot
+            {
+                Id = Guid.NewGuid(),
+                CompanyId = company.Value,
+                BusinessUnitId = currentUser?.BusinessUnitId ?? employee.BusinessUnitId,
+                EmployeeId = employee.Id,
+                SourceSystem = "CSCA_COURSE",
+                SourceKey = sheetKey,
+                TeacherSourceId = employee.Id.ToString("D"),
+                TeacherLmsId = 0,
+                TeacherName = employee.FullName,
+                ClassSourceId = "manual-sheet",
+                ClassLmsId = 0,
+                ClassTitle = "Bảng lương thủ công",
+                TeachingRole = "lead",
+                SessionSourceId = sheetKey,
+                SessionLmsId = 0,
+                SessionTitle = "Khởi tạo bảng lương thủ công",
+                StartTime = now,
+                EndTime = now,
+                Status = "cancelled",
+                IsCompleted = false,
+                IsPayable = false,
+                DurationHours = 0m,
+                EffectiveHourlyRate = Math.Max(0m, effectiveRate),
+                AccruedAmount = 0m,
+                ProjectedAmount = 0m,
+                BonusAmount = request.BonusAmount,
+                DeductionAmount = request.DeductionAmount,
+                PaymentStatus = "pending",
+                SettlementNotes = string.IsNullOrWhiteSpace(request.SettlementNotes) ? null : request.SettlementNotes.Trim(),
+                SalaryVisibleToTeacher = request.SalaryVisibleToTeacher,
+                SourceCalculatedAt = now,
+                SourceUpdatedAt = now,
+                SyncedAt = now,
+                IsCurrent = true,
+                LocalSettlementVersion = 1
+            };
+            db.CscaTeacherCostSnapshots.Add(sheetMarker);
+        }
+        else
+        {
+            var wasActive = sheetMarker.IsCurrent;
+            sheetMarker.IsCurrent = true;
+            sheetMarker.EmployeeId = employee.Id;
+            sheetMarker.TeacherName = employee.FullName;
+            sheetMarker.BusinessUnitId ??= currentUser?.BusinessUnitId ?? employee.BusinessUnitId;
+            sheetMarker.EffectiveHourlyRate = Math.Max(0m, effectiveRate);
+            if (!wasActive || request.BonusAmount > 0m)
+                sheetMarker.BonusAmount = request.BonusAmount;
+            if (!wasActive || request.DeductionAmount > 0m)
+                sheetMarker.DeductionAmount = request.DeductionAmount;
+            if (!wasActive || !string.IsNullOrWhiteSpace(request.SettlementNotes))
+                sheetMarker.SettlementNotes = string.IsNullOrWhiteSpace(request.SettlementNotes) ? null : request.SettlementNotes.Trim();
+            if (request.SalaryVisibleToTeacher.HasValue)
+                sheetMarker.SalaryVisibleToTeacher = request.SalaryVisibleToTeacher.Value;
+            sheetMarker.SourceUpdatedAt = now;
+            sheetMarker.SyncedAt = now;
+            sheetMarker.LocalSettlementVersion++;
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        // Reuse the full-edit pipeline to validate & persist any initial sessions and compute totals cleanly.
+        var editRequest = new UpdateTeacherPayrollFullRequest(
+            TeacherHourlyRate: request.TeacherHourlyRate,
+            SalaryVisibleToTeacher: request.SalaryVisibleToTeacher,
+            BonusAmount: request.BonusAmount > 0m ? request.BonusAmount : null,
+            DeductionAmount: request.DeductionAmount > 0m ? request.DeductionAmount : null,
+            SettlementNotes: request.SettlementNotes,
+            AddedSessions: request.InitialSessions);
+
+        return await UpdateTeacherPayrollFullAsync(employee.Id, editRequest, ct);
+    }
+
+    public async Task<Result<DeleteTeacherPayrollResultDto>> DeleteTeacherPayrollAsync(
+        Guid employeeId,
+        bool manualOnly,
+        CancellationToken ct)
+    {
+        var company = await CompanyAsync(ct);
+        if (company is null)
+            return Result<DeleteTeacherPayrollResultDto>.Failure("Không xác định được công ty hiện tại.");
+
+        var employee = await db.Employees.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.CompanyId == company.Value && x.Id == employeeId && !x.IsDeleted, ct);
+        if (employee is null)
+            return Result<DeleteTeacherPayrollResultDto>.Failure("Không tìm thấy giáo viên trong phạm vi công ty hiện tại.");
+
+        var snapshotQuery = db.CscaTeacherCostSnapshots
+            .Where(x => x.CompanyId == company.Value && x.SourceSystem == "CSCA_COURSE" && x.IsCurrent && x.EmployeeId == employeeId);
+        if (currentUser?.BusinessUnitId is { } unitId)
+            snapshotQuery = snapshotQuery.Where(x => x.BusinessUnitId == unitId || x.BusinessUnitId == null);
+
+        var snapshots = await snapshotQuery.ToListAsync(ct);
+        var sheetMarkers = snapshots.Where(IsManualSheetMarker).ToList();
+        var manualSessions = snapshots.Where(x => IsManualSessionSnapshot(x) && !IsCancelledSession(x.Status)).ToList();
+        var lmsSessions = snapshots.Where(x => !IsManualKey(x.SourceKey) && !IsCancelledSession(x.Status)).ToList();
+
+        var hasPayments = await Scope(db.TeacherPayments.AsNoTracking(), company.Value)
+            .AnyAsync(x => x.EmployeeId == employeeId, ct);
+        var hasAdvances = await Scope(db.TeacherAdvances.AsNoTracking(), company.Value)
+            .AnyAsync(x => x.EmployeeId == employeeId && x.Status != "Cancelled", ct);
+
+        if (!manualOnly)
+        {
+            if (hasPayments || hasAdvances)
+                return Result<DeleteTeacherPayrollResultDto>.Failure(
+                    "Giáo viên đã có lịch sử chuyển lương hoặc tạm ứng nên không thể xóa toàn bộ bảng lương để bảo toàn sổ quỹ. Bạn vẫn có thể xóa từng buổi chưa thanh toán trong Bảng lương Full.");
+            if (lmsSessions.Count > 0)
+                return Result<DeleteTeacherPayrollResultDto>.Failure(
+                    $"Giáo viên này có {lmsSessions.Count} buổi đồng bộ từ CSCA Course LMS nên không thể xóa toàn bộ bảng lương. Bạn có thể chọn 'Chỉ xóa buổi thủ công' hoặc chỉnh trực tiếp trong Bảng lương Full.");
+        }
+
+        var manualSessionIds = manualSessions.Select(x => x.Id).ToList();
+        var allocatedSnapshotIds = manualSessionIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await Scope(db.TeacherPaymentAllocations.AsNoTracking(), company.Value)
+                .Where(a => manualSessionIds.Contains(a.TeacherCostSnapshotId) && a.Amount > 0m)
+                .Select(a => a.TeacherCostSnapshotId)
+                .Distinct()
+                .ToListAsync(ct)).ToHashSet();
+
+        var removableManual = manualSessions
+            .Where(x => !IsSourcePaid(x.PaymentStatus, x.PaidAt) && !allocatedSnapshotIds.Contains(x.Id))
+            .ToList();
+
+        if (removableManual.Count == 0 && sheetMarkers.Count == 0)
+            return Result<DeleteTeacherPayrollResultDto>.Failure(
+                "Không có buổi thủ công chưa thanh toán hoặc bảng lương thủ công nào để xóa.");
+
+        var now = DateTime.UtcNow;
+        foreach (var snap in removableManual)
+        {
+            snap.IsCurrent = false;
+            snap.Status = "cancelled";
+            snap.IsPayable = false;
+            snap.IsCompleted = false;
+            snap.AccruedAmount = 0m;
+            snap.ProjectedAmount = 0m;
+            snap.SessionOverrideNote = "Đã xóa bảng lương thủ công";
+            snap.SourceUpdatedAt = now;
+            snap.LocalSettlementVersion++;
+        }
+
+        var remainingPaidManual = manualSessions.Count - removableManual.Count;
+        var shouldRemoveSheet = sheetMarkers.Count > 0 && (!manualOnly || (lmsSessions.Count == 0 && remainingPaidManual == 0 && !hasPayments && !hasAdvances));
+        if (shouldRemoveSheet)
+        {
+            foreach (var marker in sheetMarkers)
+            {
+                marker.IsCurrent = false;
+                marker.Status = "cancelled";
+                marker.SourceUpdatedAt = now;
+                marker.LocalSettlementVersion++;
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        var msg = shouldRemoveSheet
+            ? $"Đã xóa bảng lương thủ công của {employee.FullName} ({removableManual.Count} buổi thủ công)."
+            : $"Đã xóa {removableManual.Count} buổi dạy thủ công chưa thanh toán của {employee.FullName}.";
+
+        return Result<DeleteTeacherPayrollResultDto>.Success(new DeleteTeacherPayrollResultDto(
+            employee.Id,
+            employee.FullName,
+            removableManual.Count,
+            shouldRemoveSheet,
+            msg));
+    }
+
     public async Task<Result<TeacherPayrollFullEditResultDto>> UpdateTeacherPayrollFullAsync(
         Guid employeeId,
         UpdateTeacherPayrollFullRequest request,
@@ -32,9 +251,11 @@ public sealed partial class FinanceWorkspaceService
             snapshotQuery = snapshotQuery.Where(x => x.BusinessUnitId == unitId || x.BusinessUnitId == null);
 
         var snapshots = await snapshotQuery.ToListAsync(ct);
+        var sheetMarker = snapshots.FirstOrDefault(IsManualSheetMarker);
         var activeSnapshots = snapshots
-            .Where(x => !IsCancelledSession(x.Status))
+            .Where(x => !IsCancelledSession(x.Status) && !IsManualSheetMarker(x))
             .ToList();
+        var hadLmsSnapshots = snapshots.Any(x => !IsManualKey(x.SourceKey) && !IsCancelledSession(x.Status));
 
         var now = DateTime.UtcNow;
         var actor = currentUser?.Username ?? "System";
@@ -78,7 +299,9 @@ public sealed partial class FinanceWorkspaceService
                 return Result<TeacherPayrollFullEditResultDto>.Failure("Giờ kết thúc buổi dạy thêm mới phải sau giờ bắt đầu.");
 
             var sampleSnap = activeSnapshots.FirstOrDefault(x => added.ClassLmsId > 0 && x.ClassLmsId == added.ClassLmsId)
-                ?? activeSnapshots.FirstOrDefault();
+                ?? activeSnapshots.FirstOrDefault(x => x.TeacherLmsId > 0)
+                ?? activeSnapshots.FirstOrDefault()
+                ?? sheetMarker;
             var manualId = Guid.NewGuid();
             var startUtc = DateTime.SpecifyKind(added.StartTimeUtc, DateTimeKind.Utc);
             var endUtc = DateTime.SpecifyKind(added.EndTimeUtc, DateTimeKind.Utc);
@@ -94,9 +317,9 @@ public sealed partial class FinanceWorkspaceService
                 TeacherLmsId = sampleSnap?.TeacherLmsId ?? 0,
                 TeacherName = employee.FullName,
                 TeacherUsername = sampleSnap?.TeacherUsername,
-                CourseSourceId = sampleSnap?.CourseSourceId,
-                CourseTitle = string.IsNullOrWhiteSpace(added.CourseTitle) ? sampleSnap?.CourseTitle : added.CourseTitle.Trim(),
-                ClassSourceId = sampleSnap?.ClassSourceId ?? (added.ClassLmsId > 0 ? $"lms:{added.ClassLmsId}" : "manual-class"),
+                CourseSourceId = added.ClassLmsId > 0 ? sampleSnap?.CourseSourceId : null,
+                CourseTitle = string.IsNullOrWhiteSpace(added.CourseTitle) ? (added.ClassLmsId > 0 ? sampleSnap?.CourseTitle : null) : added.CourseTitle.Trim(),
+                ClassSourceId = added.ClassLmsId > 0 ? (sampleSnap?.ClassSourceId ?? $"lms:{added.ClassLmsId}") : "manual-class",
                 ClassLmsId = added.ClassLmsId,
                 ClassTitle = string.IsNullOrWhiteSpace(added.ClassTitle) ? "Buổi bổ sung / Ngoài lịch" : added.ClassTitle.Trim(),
                 TeachingRole = string.IsNullOrWhiteSpace(added.TeachingRole) ? "lead" : added.TeachingRole.Trim(),
@@ -105,12 +328,12 @@ public sealed partial class FinanceWorkspaceService
                 SessionTitle = string.IsNullOrWhiteSpace(added.SessionTitle) ? "Buổi dạy bổ sung" : added.SessionTitle.Trim(),
                 StartTime = startUtc,
                 EndTime = endUtc,
-                Status = "completed",
+                Status = added.IsPayable ? "completed" : "scheduled",
                 IsCompleted = added.IsPayable,
                 DurationHours = Math.Round(added.DurationHours, 2),
                 EffectiveHourlyRate = Math.Max(0m, added.HourlyRate),
                 CustomAmount = added.CustomAmount.HasValue ? Math.Round(added.CustomAmount.Value, 0) : null,
-                IsPayable = added.IsPayable,
+                IsPayable = true,
                 SessionOverrideNote = string.IsNullOrWhiteSpace(added.Note) ? "Thêm thủ công trên bảng lương" : added.Note.Trim(),
                 PaymentStatus = "pending",
                 SourceCalculatedAt = now,
@@ -212,9 +435,27 @@ public sealed partial class FinanceWorkspaceService
                     if (sEdit.IsPayable.HasValue)
                         snap.IsPayable = sEdit.IsPayable.Value;
                     if (!snap.IsPayable)
+                    {
                         snap.IsCompleted = false;
+                        if (IsManualSessionSnapshot(snap))
+                            snap.Status = "scheduled";
+                    }
                     else if (sEdit.IsCompletedOverride.HasValue)
+                    {
                         snap.IsCompleted = sEdit.IsCompletedOverride.Value;
+                        if (IsManualSessionSnapshot(snap))
+                            snap.Status = snap.IsCompleted ? "completed" : "scheduled";
+                    }
+
+                    if (IsManualSessionSnapshot(snap))
+                    {
+                        if (!string.IsNullOrWhiteSpace(sEdit.ClassTitle))
+                            snap.ClassTitle = sEdit.ClassTitle.Trim();
+                        if (!string.IsNullOrWhiteSpace(sEdit.SessionTitle))
+                            snap.SessionTitle = sEdit.SessionTitle.Trim();
+                        if (!string.IsNullOrWhiteSpace(sEdit.TeachingRole))
+                            snap.TeachingRole = sEdit.TeachingRole.Trim();
+                    }
 
                     snap.SessionOverrideNote = string.IsNullOrWhiteSpace(sEdit.Note) ? null : sEdit.Note.Trim();
                     RecalculateSnapshotAmounts(snap);
@@ -252,6 +493,7 @@ public sealed partial class FinanceWorkspaceService
 
         // Compute new overall totals and apply settlement adjustments across snapshots.
         var latestSnap = activeSnapshots
+            .Concat(sheetMarker is not null ? new[] { sheetMarker } : Array.Empty<Domain.Entities.HrPayroll.CscaTeacherCostSnapshot>())
             .OrderByDescending(x => x.SourceUpdatedAt ?? x.SourceCalculatedAt)
             .FirstOrDefault();
         var effectiveBonus = request.BonusAmount ?? latestSnap?.BonusAmount ?? 0m;
@@ -315,14 +557,32 @@ public sealed partial class FinanceWorkspaceService
             snap.LocalSettlementVersion++;
         }
 
+        if (sheetMarker is not null)
+        {
+            if (request.TeacherHourlyRate.HasValue)
+                sheetMarker.EffectiveHourlyRate = Math.Max(0m, request.TeacherHourlyRate.Value);
+            sheetMarker.BonusAmount = effectiveBonus;
+            sheetMarker.DeductionAmount = effectiveDeduction;
+            sheetMarker.SettlementNotes = string.IsNullOrWhiteSpace(effectiveNotes) ? null : effectiveNotes;
+            if (request.SalaryVisibleToTeacher.HasValue)
+                sheetMarker.SalaryVisibleToTeacher = request.SalaryVisibleToTeacher.Value;
+            sheetMarker.PaymentStatus = effectiveStatus;
+            sheetMarker.SourceUpdatedAt = now;
+            sheetMarker.LocalSettlementVersion++;
+        }
+
         await db.SaveChangesAsync(ct);
 
         var syncedToLms = false;
         string? lmsSyncWarning = null;
-        var teacherLmsId = latestSnap?.TeacherLmsId is > 0 ? latestSnap.TeacherLmsId : (long?)null;
-        var teacherSourceId = latestSnap?.TeacherSourceId ?? employee.Id.ToString("D");
+        var teacherLmsId = activeSnapshots.Where(x => x.TeacherLmsId > 0).Select(x => (long?)x.TeacherLmsId).FirstOrDefault()
+            ?? (latestSnap?.TeacherLmsId is > 0 ? latestSnap.TeacherLmsId : (long?)null);
+        var teacherSourceId = activeSnapshots.FirstOrDefault(x => !IsManualKey(x.SourceKey))?.TeacherSourceId
+            ?? latestSnap?.TeacherSourceId
+            ?? employee.Id.ToString("D");
+        var isLmsLinkedTeacher = hadLmsSnapshots || teacherLmsId.HasValue || lmsSessionOverrides.Count > 0;
 
-        if (lmsClient is not null && (teacherLmsId.HasValue || !string.IsNullOrWhiteSpace(teacherSourceId)))
+        if (lmsClient is not null && isLmsLinkedTeacher)
         {
             try
             {
@@ -368,7 +628,7 @@ public sealed partial class FinanceWorkspaceService
                 lmsSyncWarning = $"Đã lưu bảng lương trên Internal, nhưng chưa đồng bộ được sang CSCA Course: {ex.Message}";
             }
         }
-        else if (lmsClient is null)
+        else if (lmsClient is null && isLmsLinkedTeacher)
         {
             lmsSyncWarning = "Đã lưu trên Internal (API chưa cấu hình kết nối CSCA Course LMS).";
         }

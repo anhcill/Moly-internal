@@ -10,6 +10,15 @@ public sealed class DashboardViewModel : ObservableViewModel
     public const string FashionScope = "fashion";
 
     private readonly ApiClient _apiClient;
+    public bool CanForecast => _apiClient.CurrentSession?.User.Permissions?.Contains(
+        "Permissions.FinanceReports.View", StringComparer.OrdinalIgnoreCase) == true;
+    public Task<ApiClient.CashForecast> ForecastAsync(decimal threshold, decimal? opening, DateOnly? payday, CancellationToken ct)
+        => _apiClient.GetForecastAsync(Scope, threshold, opening, payday, ct);
+    private IReadOnlyList<TodaySection> _today = [];
+    private string _todayStatus = "Đang tải…";
+    private readonly Dictionary<string, DateTime> _lastTodayUpdate = [];
+    public IReadOnlyList<TodaySection> Today { get => _today; private set => Set(ref _today, value); }
+    public string TodayStatus { get => _todayStatus; private set => Set(ref _todayStatus, value); }
     private string _coursesCount = "—";
     private string _questionsCount = "—";
     private string _customersCount = "—";
@@ -83,6 +92,9 @@ public sealed class DashboardViewModel : ObservableViewModel
     {
         var generation = ++_generation;
         Scope = NormalizeScope(scope);
+        OnPropertyChanged(nameof(CanForecast));
+        Today = [];
+        TodayStatus = "Đang cập nhật…";
         ApplyScopeCopy();
         UpdatedAt = "Đang cập nhật báo cáo...";
 
@@ -100,9 +112,27 @@ public sealed class DashboardViewModel : ObservableViewModel
         var includeFashion = Scope is CompanyScope or FashionScope;
 
         // Fast path: single aggregated SQL summary request (replaces 14+ heavy paginated endpoints)
-        var summary = await SafeAsync(() => _apiClient.GetDashboardSummaryAsync(Scope, _selectedYear, ct));
+        var requestedScope = Scope;
+        var todayTask = SafeAsync(() => _apiClient.GetTodayAsync(requestedScope, ct));
+        var summary = await SafeAsync(() => _apiClient.GetDashboardSummaryAsync(requestedScope, _selectedYear, ct));
+        var today = await todayTask;
         ct.ThrowIfCancellationRequested();
         if (generation != _generation) return;
+
+        if (today is not null && !_apiClient.RequiresAuthentication)
+        {
+            var local = today.GeneratedAtUtc.AddHours(7);
+            _lastTodayUpdate[Scope] = local;
+            Today = TodayCard.BuildSections(today);
+            TodayStatus = Today.Count == 0 ? "Không có mục phù hợp với quyền hiện tại."
+                : $"{local:dd/MM/yyyy · HH:mm}  ·  Giờ Việt Nam";
+        }
+        else
+        {
+            TodayStatus = _lastTodayUpdate.TryGetValue(Scope, out var last)
+                ? $"Chưa tải được · Cập nhật gần nhất {last:HH:mm dd/MM/yyyy}"
+                : "Chưa tải được dữ liệu hôm nay. Bấm Làm mới để thử lại.";
+        }
 
         if (summary is not null)
         {
@@ -114,6 +144,12 @@ public sealed class DashboardViewModel : ObservableViewModel
 
         // Graceful fallback for older servers or legacy unit test stubs
         await RefreshLegacyAsync(generation, businessSegment, includeEducation, includeFashion, ct);
+    }
+
+    public void RefreshReminders(ApiClient.TodaySnapshot snapshot)
+    {
+        if (ReferenceEquals(Today.FirstOrDefault()?.Cards.FirstOrDefault()?.Snapshot, snapshot))
+            Today = TodayCard.BuildSections(snapshot);
     }
 
     private void ApplyAggregatedSummary(

@@ -2,6 +2,10 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using InternalManagement.Infrastructure.Integration;
+using InternalManagement.Infrastructure.Integration.Mappers;
+using InternalManagement.Domain.Entities.Identity;
+using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
 using InternalManagement.Infrastructure.Persistence;
 using InternalManagement.Infrastructure.Services;
 
@@ -44,7 +48,7 @@ public class DeadLetterServiceTests
     }
 
     [Fact]
-    public async Task Retry_ShouldIncrementRetryCountAndResolve()
+    public async Task Retry_MissingMapper_ShouldRemainUnresolved()
     {
         // Arrange
         using var db = CreateInMemoryDb();
@@ -62,12 +66,44 @@ public class DeadLetterServiceTests
         var success = await service.RetryAsync(deadLetter.Id, CancellationToken.None);
 
         // Assert
-        success.Should().BeTrue();
+        success.Should().BeFalse();
 
         var updated = await db.IntegrationDeadLetters.FirstAsync();
         updated.RetryCount.Should().Be(1);
-        updated.Resolved.Should().BeTrue();
-        updated.ResolvedAt.Should().NotBeNull();
+        updated.Resolved.Should().BeFalse();
+        updated.ResolvedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Retry_ReplaysCourseOnce_AndKeepsInvalidPayloadOpen()
+    {
+        using var db = CreateInMemoryDb();
+        var company = new Company { Code = "MOLI", Name = "Test" };
+        db.Companies.Add(company);
+        db.BusinessUnits.Add(new BusinessUnit { CompanyId = company.Id, Code = "EDTECH", Name = "Test" });
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("company_id", company.Id.ToString())], "Test"))
+        };
+        var currentUser = new CurrentUserService(new HttpContextAccessor { HttpContext = http });
+        var mapper = new CourseMapper(db, NullLogger<CourseMapper>.Instance);
+        var service = new DeadLetterService(db, currentUser, NullLogger<DeadLetterService>.Instance,
+            new EntityMapperFactory([mapper]));
+        await service.AddAsync("WEBSITE_EDTECH", "Courses", "c1",
+            """{"id":"c1","title":"Course","slug":"course","modules":[]}""", "ERROR", "test", default);
+        var item = await db.IntegrationDeadLetters.SingleAsync();
+        (await service.RetryAsync(item.Id, default)).Should().BeTrue();
+        (await service.RetryAsync(item.Id, default)).Should().BeTrue();
+        (await db.Courses.SingleAsync()).CourseSourceId.Should().Be("c1");
+        var saved = await db.IntegrationDeadLetters.SingleAsync();
+        saved.RetryCount.Should().Be(1);
+        saved.ResolvedAt.Should().NotBeNull();
+
+        await service.AddAsync("WEBSITE_EDTECH", "Courses", "c2", "{}", "ERROR", "test", default);
+        var invalid = await db.IntegrationDeadLetters.SingleAsync(x => !x.Resolved);
+        (await service.RetryAsync(invalid.Id, default)).Should().BeFalse();
+        (await db.IntegrationDeadLetters.SingleAsync(x => x.Id == invalid.Id)).Resolved.Should().BeFalse();
+        (await db.Courses.CountAsync()).Should().Be(1);
     }
 
     [Fact]

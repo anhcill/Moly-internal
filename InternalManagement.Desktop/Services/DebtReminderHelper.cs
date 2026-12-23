@@ -10,7 +10,7 @@ public sealed record DebtAlertSummary(
 
 public static class DebtReminderHelper
 {
-    private const int DueSoonWindowDays = 3;
+    private const int DueSoonWindowDays = 7;
 
     public static DebtAlertSummary Summarize(
         IEnumerable<ApiClient.FinanceReceivableItem>? receivables,
@@ -21,7 +21,7 @@ public static class DebtReminderHelper
             return new DebtAlertSummary(0, 0m, 0, 0m);
         }
 
-        var now = utcNow ?? DateTime.UtcNow;
+        var now = (utcNow ?? DateTime.UtcNow).AddHours(7).Date.AddHours(-7);
         var dueSoonCutoff = now.AddDays(DueSoonWindowDays);
 
         var overdueCount = 0;
@@ -45,7 +45,7 @@ public static class DebtReminderHelper
                 overdueCount++;
                 overdueAmount += item.OutstandingAmount;
             }
-            else if (dueDate <= dueSoonCutoff)
+            else if (dueDate < dueSoonCutoff)
             {
                 dueSoonCount++;
                 dueSoonAmount += item.OutstandingAmount;
@@ -61,7 +61,7 @@ public static class DebtReminderHelper
     {
         ArgumentNullException.ThrowIfNull(row);
 
-        var now = utcNow ?? DateTime.UtcNow;
+        var now = (utcNow ?? DateTime.UtcNow).AddHours(7).Date.AddHours(-7);
         var studentName = string.IsNullOrWhiteSpace(row.StudentName) ? "bạn" : row.StudentName.Trim();
         var classSegment = string.IsNullOrWhiteSpace(row.ClassName)
             ? "khóa học tại MOLY"

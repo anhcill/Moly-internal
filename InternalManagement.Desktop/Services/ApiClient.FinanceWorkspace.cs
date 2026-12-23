@@ -155,6 +155,20 @@ public sealed partial class ApiClient
         return envelope?.Data;
     }
 
+    public async Task<TeacherPayrollFullEditResultItem?> CreateTeacherPayrollAsync(
+        CreateTeacherPayrollPayload payload,
+        CancellationToken ct = default)
+    {
+        using var response = await SendFinanceWorkspaceAsync(
+            HttpMethod.Post,
+            "api/v1/finance/workspace/teacher-payroll",
+            payload,
+            ct);
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<TeacherPayrollFullEditResultItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
     public async Task<TeacherPayrollFullEditResultItem?> UpdateTeacherPayrollFullAsync(
         Guid employeeId,
         UpdateTeacherPayrollFullPayload payload,
@@ -167,6 +181,22 @@ public sealed partial class ApiClient
             ct);
         await EnsureFinanceWorkspaceSuccessAsync(response, ct);
         var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<TeacherPayrollFullEditResultItem>>(_jsonOptions, ct);
+        return envelope?.Data;
+    }
+
+    public async Task<DeleteTeacherPayrollResultItem?> DeleteTeacherPayrollAsync(
+        Guid employeeId,
+        bool manualOnly = false,
+        CancellationToken ct = default)
+    {
+        var query = manualOnly ? "?manualOnly=true" : string.Empty;
+        using var response = await SendFinanceWorkspaceAsync(
+            HttpMethod.Delete,
+            $"api/v1/finance/workspace/teacher-payroll/{employeeId:D}{query}",
+            null,
+            ct);
+        await EnsureFinanceWorkspaceSuccessAsync(response, ct);
+        var envelope = await response.Content.ReadFromJsonAsync<ApiEnvelope<DeleteTeacherPayrollResultItem>>(_jsonOptions, ct);
         return envelope?.Data;
     }
 

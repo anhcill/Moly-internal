@@ -14,15 +14,17 @@ public sealed class BankReconciliationService : IBankReconciliationService
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
     private readonly IAccountingService _accountingService;
+    private readonly FinanceWorkspaceService _workspace;
 
     public BankReconciliationService(
         IApplicationDbContext context,
         ICurrentUserService currentUser,
-        IAccountingService accountingService)
+        IAccountingService accountingService, FinanceWorkspaceService workspace)
     {
         _context = context;
         _currentUser = currentUser;
         _accountingService = accountingService;
+        _workspace = workspace;
     }
 
     public async Task<Result<BankReconciliationOverviewDto>> GetReconciliationOverviewAsync(int limit = 100, CancellationToken ct = default)
@@ -127,9 +129,13 @@ public sealed class BankReconciliationService : IBankReconciliationService
         if (!companyId.HasValue)
             return Result<BankReconciliationApplyResultDto>.Failure("Không xác định được doanh nghiệp hiện tại.");
 
-        var tx = await _context.SePayBankTransactions.FirstOrDefaultAsync(t => t.Id == bankTransactionId, ct);
+        var tx = await _context.SePayBankTransactions.FirstOrDefaultAsync(t => t.Id == bankTransactionId && (t.CompanyId == null || t.CompanyId == companyId.Value), ct);
         if (tx is null)
             return Result<BankReconciliationApplyResultDto>.Failure("Không tìm thấy giao dịch sao kê ngân hàng.");
+
+        if (tx.MatchedEntityId.HasValue || await _context.FinanceTransactions.AnyAsync(t =>
+            t.CompanyId == companyId.Value && t.ReferenceType == "BankReconciliation" && t.ReferenceId == tx.Id, ct))
+            return Result<BankReconciliationApplyResultDto>.Failure("Giao dịch đã được đối soát.");
 
         var targetType = request.TargetEntityType?.Trim() ?? "FinanceTransaction";
         Guid targetId;
@@ -143,12 +149,9 @@ public sealed class BankReconciliationService : IBankReconciliationService
             if (student is null)
                 return Result<BankReconciliationApplyResultDto>.Failure("Không tìm thấy học viên CSCA để gạch nợ.");
 
-            var payable = Math.Max(0m, student.Class.TuitionFee - student.DiscountAmount);
-            student.PaidAmount += tx.TransferAmount;
-            student.PaymentStatus = student.PaidAmount >= payable ? PaymentStatus.Paid : PaymentStatus.Partial;
-            student.UpdatedAt = DateTime.UtcNow;
-            student.UpdatedBy = _currentUser.Username ?? "bank-recon";
-
+            if (student.Class.IsTrial || !string.Equals(tx.TransferType, "in", StringComparison.OrdinalIgnoreCase)
+                || tx.TransferAmount <= 0)
+                return Result<BankReconciliationApplyResultDto>.Failure("Khoản thu không phù hợp với dư nợ của học viên.");
             var finTx = new FinanceTransaction
             {
                 CompanyId = companyId.Value,
@@ -162,8 +165,10 @@ public sealed class BankReconciliationService : IBankReconciliationService
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = _currentUser.Username ?? "bank-recon"
             };
+            var error = await _workspace.StageBankReceiptAsync(student.Id, finTx, _accountingService, ct);
+            if (error is not null)
+                return Result<BankReconciliationApplyResultDto>.Failure(error);
             _context.FinanceTransactions.Add(finTx);
-            await _accountingService.PostAutoJournalForTransactionAsync(finTx, ct);
 
             targetId = student.Id;
             message = $"Đã gạch nợ {tx.TransferAmount:N0} đ cho học viên {student.StudentName} & hạch toán sổ quỹ.";
@@ -191,8 +196,9 @@ public sealed class BankReconciliationService : IBankReconciliationService
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = _currentUser.Username ?? "bank-recon"
             };
+            var journal = await _accountingService.PostAutoJournalForTransactionAsync(finTx, ct);
+            if (!journal.Succeeded) return Result<BankReconciliationApplyResultDto>.Failure(journal.Errors.First());
             _context.FinanceTransactions.Add(finTx);
-            await _accountingService.PostAutoJournalForTransactionAsync(finTx, ct);
 
             targetType = "FinanceTransaction";
             targetId = finTx.Id;

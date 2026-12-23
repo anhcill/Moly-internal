@@ -66,6 +66,10 @@ public sealed class AccountingController : BaseApiController
     [HasPermission(Permissions.FinanceTransactionsManage)]
     public async Task<IActionResult> CreateJournal([FromBody] CreateJournalEntryRequest request, CancellationToken ct)
     {
+        var reference = request.ReferenceType?.Trim();
+        if (reference?.StartsWith("Adjust:", StringComparison.OrdinalIgnoreCase) == true ||
+            string.Equals(reference, "MonthPayroll", StringComparison.OrdinalIgnoreCase))
+            return BadRequest(ApiResponse<JournalEntryDto>.Fail("Hãy tạo bút toán này trong màn hình đóng kỳ."));
         var result = await _accountingService.CreateManualJournalEntryAsync(request, ct);
         return result.Succeeded
             ? Ok(ApiResponse<JournalEntryDto>.Ok(result.Value!, "Đã ghi bút toán kế toán cân bằng."))

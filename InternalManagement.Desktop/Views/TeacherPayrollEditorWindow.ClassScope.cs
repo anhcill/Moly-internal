@@ -8,9 +8,14 @@ namespace InternalManagement.Desktop.Views;
 
 public partial class TeacherPayrollEditorWindow
 {
-    private long? _activeClassLmsId;
+    private string? _activeClassScopeKey;
     private readonly HashSet<long> _checkedClassLmsIds = [];
     private List<EditableTeacherClassOption> _classOptions = [];
+
+    private EditableTeacherClassOption? ActiveClassOption =>
+        !string.IsNullOrWhiteSpace(_activeClassScopeKey)
+            ? _classOptions.FirstOrDefault(x => string.Equals(x.ScopeKey, _activeClassScopeKey, StringComparison.Ordinal))
+            : null;
 
     private void RebuildClassScopeCards()
     {
@@ -18,10 +23,10 @@ public partial class TeacherPayrollEditorWindow
         ClassScopeCardsPanel.Children.Clear();
 
         var activeRows = _allSessionRows.Where(x => !x.IsDeleted).ToList();
-        var unpaidClassOptions = _classOptions.Where(opt => !IsClassFullyPaidOut(opt.ClassLmsId)).ToList();
-        if (_activeClassLmsId.HasValue && unpaidClassOptions.All(x => x.ClassLmsId != _activeClassLmsId.Value))
+        var unpaidClassOptions = _classOptions.Where(opt => !IsClassFullyPaidOut(opt.ScopeKey)).ToList();
+        if (!string.IsNullOrWhiteSpace(_activeClassScopeKey) && unpaidClassOptions.All(x => !string.Equals(x.ScopeKey, _activeClassScopeKey, StringComparison.Ordinal)))
         {
-            _activeClassLmsId = null;
+            _activeClassScopeKey = null;
         }
 
         var totalEarned = activeRows.Where(x => x.CountForPay).Sum(x => x.EffectiveEarnedAmount);
@@ -33,8 +38,8 @@ public partial class TeacherPayrollEditorWindow
 
         foreach (var opt in unpaidClassOptions)
         {
-            var rows = activeRows.Where(x => x.ClassLmsId == opt.ClassLmsId && !x.IsPaidOut).ToList();
-            var allClassRows = activeRows.Where(x => x.ClassLmsId == opt.ClassLmsId).ToList();
+            var rows = activeRows.Where(x => string.Equals(x.ClassScopeKey, opt.ScopeKey, StringComparison.Ordinal) && !x.IsPaidOut).ToList();
+            var allClassRows = activeRows.Where(x => string.Equals(x.ClassScopeKey, opt.ScopeKey, StringComparison.Ordinal)).ToList();
             var completedCount = rows.Count(x => x.CountForPay);
             var hours = rows.Where(x => x.CountForPay).Sum(x => x.ParsedDurationHours);
             var earned = allClassRows.Where(x => x.CountForPay).Sum(x => x.EffectiveEarnedAmount);
@@ -51,7 +56,7 @@ public partial class TeacherPayrollEditorWindow
 
     private Border BuildAllClassesCard(int classCount, decimal totalEarned, decimal totalUnpaid)
     {
-        var isActive = !_activeClassLmsId.HasValue;
+        var isActive = string.IsNullOrWhiteSpace(_activeClassScopeKey);
         var unpaidRows = _allSessionRows.Where(x => !x.IsDeleted && !x.IsPaidOut).ToList();
         var card = new Border
         {
@@ -111,8 +116,8 @@ public partial class TeacherPayrollEditorWindow
         decimal settled,
         decimal unpaid)
     {
-        var isActive = _activeClassLmsId == opt.ClassLmsId;
-        var isChecked = _checkedClassLmsIds.Contains(opt.ClassLmsId);
+        var isActive = string.Equals(_activeClassScopeKey, opt.ScopeKey, StringComparison.Ordinal);
+        var isChecked = !opt.IsManualClass && _checkedClassLmsIds.Contains(opt.ClassLmsId);
 
         var card = new Border
         {
@@ -145,7 +150,8 @@ public partial class TeacherPayrollEditorWindow
         var cb = new CheckBox
         {
             IsChecked = isChecked,
-            IsEnabled = _canWrite && (unpaid > 0m || isChecked),
+            IsEnabled = _canWrite && !opt.IsManualClass && (unpaid > 0m || isChecked),
+            Visibility = opt.IsManualClass ? Visibility.Collapsed : Visibility.Visible,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 6, 0),
             ToolTip = "Tích chọn khóa/lớp này vào đợt thanh toán gộp"
@@ -238,7 +244,7 @@ public partial class TeacherPayrollEditorWindow
         {
             if (e.OriginalSource is DependencyObject dep && IsInsideCheckBox(dep))
                 return;
-            SetActiveClassScope(opt.ClassLmsId, syncRateCombo: true);
+            SetActiveClassScope(opt.ScopeKey, syncRateCombo: true);
         };
         return card;
     }
@@ -254,12 +260,12 @@ public partial class TeacherPayrollEditorWindow
         return false;
     }
 
-    private void SetActiveClassScope(long? classLmsId, bool syncRateCombo)
+    private void SetActiveClassScope(string? classScopeKey, bool syncRateCombo)
     {
-        _activeClassLmsId = classLmsId;
-        if (syncRateCombo && classLmsId.HasValue)
+        _activeClassScopeKey = classScopeKey;
+        if (syncRateCombo && !string.IsNullOrWhiteSpace(classScopeKey))
         {
-            var match = _classOptions.FirstOrDefault(x => x.ClassLmsId == classLmsId.Value);
+            var match = _classOptions.FirstOrDefault(x => string.Equals(x.ScopeKey, classScopeKey, StringComparison.Ordinal));
             if (match is not null && !ReferenceEquals(ClassRateCombo.SelectedItem, match))
             {
                 var prevLoading = _loadingTeacher;
@@ -267,7 +273,7 @@ public partial class TeacherPayrollEditorWindow
                 try
                 {
                     ClassRateCombo.SelectedItem = match;
-                    var rate = _editedClassRates.TryGetValue(match.ClassLmsId, out var edited) && edited.HasValue
+                    var rate = match.ClassLmsId > 0 && _editedClassRates.TryGetValue(match.ClassLmsId, out var edited) && edited.HasValue
                         ? edited.Value
                         : match.CurrentRate;
                     ClassRateOverrideBox.Text = FormatMoney(rate);
@@ -288,10 +294,9 @@ public partial class TeacherPayrollEditorWindow
     private void UpdateActiveScopeBadge()
     {
         if (ActiveClassScopeBadgeText is null) return;
-        if (_activeClassLmsId.HasValue)
+        if (ActiveClassOption is { } opt)
         {
-            var opt = _classOptions.FirstOrDefault(x => x.ClassLmsId == _activeClassLmsId.Value);
-            ActiveClassScopeBadgeText.Text = $"Đang xem: {opt?.ClassTitle ?? $"Lớp #{_activeClassLmsId.Value}"}";
+            ActiveClassScopeBadgeText.Text = $"Đang xem: {opt.ClassTitle}";
         }
         else
         {
@@ -302,7 +307,7 @@ public partial class TeacherPayrollEditorWindow
     private void UpdateBatchSelectionActions()
     {
         var activeNonDeleted = _allSessionRows.Where(x => !x.IsDeleted).ToList();
-        var checkedList = _classOptions.Where(c => _checkedClassLmsIds.Contains(c.ClassLmsId)).ToList();
+        var checkedList = _classOptions.Where(c => !c.IsManualClass && _checkedClassLmsIds.Contains(c.ClassLmsId)).ToList();
         var checkedUnpaid = checkedList.Sum(c =>
             activeNonDeleted.Where(r => r.ClassLmsId == c.ClassLmsId && r.CountForPay).Sum(r => r.EffectiveUnpaidAmount));
 
@@ -317,14 +322,14 @@ public partial class TeacherPayrollEditorWindow
         if (SelectAllUnpaidClassesButton is not null)
         {
             var unpaidClassesCount = _classOptions.Count(c =>
-                activeNonDeleted.Where(r => r.ClassLmsId == c.ClassLmsId && r.CountForPay).Sum(r => r.EffectiveUnpaidAmount) > 0m);
+                !c.IsManualClass && activeNonDeleted.Where(r => r.ClassLmsId == c.ClassLmsId && r.CountForPay).Sum(r => r.EffectiveUnpaidAmount) > 0m);
             SelectAllUnpaidClassesButton.Visibility = _canWrite && unpaidClassesCount > 1 ? Visibility.Visible : Visibility.Collapsed;
         }
         if (PayTeacherButton is not null)
         {
             PayTeacherButton.Content = hasChecked
                 ? $"Chuyển lương ({checkedList.Count} lớp)"
-                : _activeClassLmsId.HasValue
+                : ActiveClassOption is { IsManualClass: false }
                     ? "Chuyển lương lớp này"
                     : "Chuyển lương";
         }
@@ -333,7 +338,7 @@ public partial class TeacherPayrollEditorWindow
     private void SelectAllUnpaidClasses_Click(object sender, RoutedEventArgs e)
     {
         _checkedClassLmsIds.Clear();
-        foreach (var opt in _classOptions)
+        foreach (var opt in _classOptions.Where(x => !x.IsManualClass))
         {
             var unpaid = _allSessionRows
                 .Where(r => r.ClassLmsId == opt.ClassLmsId && r.CountForPay)

@@ -84,7 +84,7 @@ public sealed partial class CustomerMapper : IEntityMapper
             existing.UpdatedBy = "sync";
             await _db.SaveChangesAsync(ct);
 
-            _logger.LogInformation("Customer updated: {SourceId} → {Name}", dto.Id, dto.FullName);
+            _logger.LogInformation("Customer updated");
             return new EntityMapResult(MapResultStatus.Written, dto.Id);
         }
 
@@ -105,7 +105,7 @@ public sealed partial class CustomerMapper : IEntityMapper
         _db.EdTechCustomers.Add(customer);
         await _db.SaveChangesAsync(ct);
 
-        _logger.LogInformation("Customer created: {SourceId} → {Name}", dto.Id, dto.FullName);
+        _logger.LogInformation("Customer created");
         return new EntityMapResult(MapResultStatus.Written, dto.Id);
     }
 

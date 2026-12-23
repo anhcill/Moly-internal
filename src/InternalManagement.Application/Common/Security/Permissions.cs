@@ -56,6 +56,7 @@ public static class Permissions
     public const string FinanceTransactionsView = "Permissions.FinanceTransactions.View";
     public const string FinanceTransactionsManage = "Permissions.FinanceTransactions.Manage";
     public const string FinanceReportsView = "Permissions.FinanceReports.View";
+    public const string FinanceMonthClose = "Permissions.FinanceMonth.Close";
 
     // Internal data & customer directories
     public const string InternalCustomersView = "Permissions.InternalCustomers.View";
@@ -64,6 +65,7 @@ public static class Permissions
     public const string InternalResourcesManage = "Permissions.InternalResources.Manage";
 
     // System & Sync
+    public const string SyncSensitiveData = "Permissions.SyncSensitiveData.Read";
     public const string SystemSyncView = "Permissions.SystemSync.View";
     public const string SystemSyncTrigger = "Permissions.SystemSync.Trigger";
     public const string DeadLettersManage = "Permissions.DeadLetters.Manage";
@@ -75,8 +77,8 @@ public static class Permissions
         CscaClassesView, CscaClassesManage, CscaStudentsManage, InterviewCustomersView, InterviewCustomersManage,
         EmployeesView, EmployeesManage, AttendanceImport, PayrollViewAll, PayrollCalculate, PayrollApprove, PayrollPublish, PayrollViewPersonal,
         ProductsView, ProductsManage, InventoryView, InventoryReceipt, InventoryAdjust, MaterialsView, MaterialsManage, ManufacturingView, ManufacturingManage, OrdersView, OrdersManage, ReturnsManage, PricingSimulator, ChannelFeePolicyManage,
-        FinanceTransactionsView, FinanceTransactionsManage, FinanceReportsView,
+        FinanceTransactionsView, FinanceTransactionsManage, FinanceReportsView, FinanceMonthClose,
         InternalCustomersView, InternalCustomersManage, InternalResourcesView, InternalResourcesManage,
-        SystemSyncView, SystemSyncTrigger, DeadLettersManage
+        SyncSensitiveData, SystemSyncView, SystemSyncTrigger, DeadLettersManage
     };
 }

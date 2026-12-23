@@ -43,6 +43,7 @@ public partial class MainWindow
         {
             "Finance" => NavFinance,
             "Sync" => NavSync,
+            "PasswordResets" or "Users" or "Security" => NavUsersRoles,
             "Classes" => NavCourseClasses,
             "Debt" => NavCourseFinance,
             "Products" => NavFashionProducts,
@@ -59,7 +60,8 @@ public partial class MainWindow
             return;
         }
         if (target == "Sync") InvalidateLoadedView("sync");
-        if (target is not ("Finance" or "Sync"))
+        if (target is "PasswordResets" or "Users" or "Security") InvalidateLoadedView("users-roles");
+        if (target is not ("Finance" or "Sync" or "PasswordResets" or "Users" or "Security"))
         {
             var useFashion = target is "Products" or "Orders" or "Stock" ||
                              (target is "People" or "Attendance" or "Payroll" && fashion);
@@ -76,5 +78,9 @@ public partial class MainWindow
         if (item.IsChecked == true) Nav_Checked(item, new RoutedEventArgs());
         else item.IsChecked = true;
         if (item.GroupName != NavDashboard.GroupName) NavDashboard.IsChecked = false;
+        if (target is "PasswordResets" or "Security")
+        {
+            ViewUsersRolesContainer.SelectPasswordResetsTab();
+        }
     }
 }

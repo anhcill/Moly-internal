@@ -1,3 +1,5 @@
+using InternalManagement.Application.Features.CscaInterview.DTOs;
+using InternalManagement.Application.Features.CscaInterview.Services;
 using System.Globalization;
 using System.Text;
 using DocumentFormat.OpenXml;
@@ -21,8 +23,11 @@ public sealed class BulkImportService : IBulkImportService
     private readonly IApplicationDbContext _context;
     private readonly ICurrentUserService _currentUser;
 
-    public BulkImportService(IApplicationDbContext context, ICurrentUserService currentUser)
+    private readonly ICscaService _csca;
+
+    public BulkImportService(IApplicationDbContext context, ICurrentUserService currentUser, ICscaService csca)
     {
+        _csca = csca;
         _context = context;
         _currentUser = currentUser;
     }
@@ -269,13 +274,20 @@ public sealed class BulkImportService : IBulkImportService
             .Where(c => c.CompanyId == companyId && !c.IsDeleted)
             .ToDictionaryAsync(c => c.Code, StringComparer.OrdinalIgnoreCase, ct);
 
-        var existingKeys = new HashSet<string>(
-            await _context.CscaClassStudents.AsNoTracking()
-                .Include(s => s.Class)
-                .Where(s => s.Class.CompanyId == companyId)
-                .Select(s => $"{s.ClassId}:{(s.Email ?? s.PhoneNumber ?? s.StudentName).ToLower()}")
-                .ToListAsync(ct),
-            StringComparer.OrdinalIgnoreCase);
+        static IEnumerable<string> Keys(Guid id, string name, string? email, string? phone)
+        {
+            var mail = CscaService.NormalizeStudentEmail(email);
+            var number = CscaService.NormalizeStudentPhone(phone);
+            if (mail is not null) yield return $"{id}:mail:{mail}";
+            if (number is not null) yield return $"{id}:phone:{number}";
+            if (mail is null && number is null) yield return $"{id}:name:{name.Trim()}";
+        }
+
+        var contacts = await _context.CscaClassStudents.AsNoTracking()
+            .Where(s => s.Class.CompanyId == companyId && !s.Class.IsDeleted)
+            .Select(s => new { s.ClassId, s.StudentName, s.Email, s.PhoneNumber }).ToListAsync(ct);
+        var existingKeys = contacts.SelectMany(s => Keys(s.ClassId, s.StudentName, s.Email, s.PhoneNumber))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var validRows = 0;
         var errorRowNums = new HashSet<int>();
@@ -322,58 +334,55 @@ public sealed class BulkImportService : IBulkImportService
                 rowValid = false;
             }
 
-            if (!rowValid)
+            if (!rowValid || cscaClass is null)
             {
                 errorRowNums.Add(rowNum);
                 continue;
             }
 
-            validRows++;
-            if (samples.Count < 10)
+            var payable = cscaClass.IsTrial ? 0m : Math.Max(0m, cscaClass.TuitionFee - discount);
+            var status = paid >= payable ? PaymentStatus.Paid : paid > 0 ? PaymentStatus.Partial : PaymentStatus.Pending;
+            var error = CscaService.ValidateEnrollmentPayment(cscaClass, paid, discount, status);
+            if (error is not null)
             {
-                samples.Add(new Dictionary<string, string>
-                {
-                    ["ClassCode"] = classCode,
-                    ["StudentName"] = studentName,
-                    ["PaidAmount"] = paid.ToString("N0", CultureInfo.InvariantCulture)
-                });
+                errors.Add(new(rowNum, discount > cscaClass.TuitionFee ? "DiscountAmount" : "PaidAmount", error,
+                    discount > cscaClass.TuitionFee ? discountStr : paidStr));
+                errorRowNums.Add(rowNum);
+                continue;
             }
 
-            var dedupKey = $"{cscaClass!.Id}:{(string.IsNullOrWhiteSpace(email) ? (string.IsNullOrWhiteSpace(phone) ? studentName : phone) : email).ToLowerInvariant()}";
-            if (!existingKeys.Add(dedupKey))
+            var keys = Keys(cscaClass.Id, studentName, email, phone).ToArray();
+            if (keys.Any(existingKeys.Contains))
             {
+                validRows++;
                 skipped++;
                 continue;
             }
 
             if (!dryRun)
             {
-                var payable = Math.Max(0m, cscaClass.TuitionFee - discount);
-                var payStatus = payable == 0m || paid >= payable
-                    ? PaymentStatus.Paid
-                    : (paid > 0m ? PaymentStatus.Partial : PaymentStatus.Pending);
-
-                _context.CscaClassStudents.Add(new CscaClassStudent
+                var result = await _csca.EnrollStudentAsync(cscaClass.Id, new EnrollStudentRequest(
+                    studentName, email, phone, paid, status,
+                    string.IsNullOrWhiteSpace(notes) ? "Nhập hàng loạt từ Excel" : notes,
+                    DiscountAmount: discount), ct);
+                if (!result.Succeeded)
                 {
-                    ClassId = cscaClass.Id,
-                    StudentCode = $"HV{DateTime.UtcNow:yyMM}{Random.Shared.Next(1000, 9999)}",
-                    StudentName = studentName,
-                    Email = string.IsNullOrWhiteSpace(email) ? null : email,
-                    PhoneNumber = string.IsNullOrWhiteSpace(phone) ? null : phone,
-                    DiscountAmount = discount,
-                    PaidAmount = paid,
-                    PaymentStatus = payStatus,
-                    Notes = string.IsNullOrWhiteSpace(notes) ? "Nhập hàng loạt từ Excel" : notes,
-                    JoinedAt = DateTime.UtcNow,
-                    CreatedAt = DateTime.UtcNow,
-                    CreatedBy = _currentUser.Username ?? "bulk-import"
-                });
+                    errors.Add(new(rowNum, "StudentName", result.Errors.First(), studentName));
+                    errorRowNums.Add(rowNum);
+                    continue;
+                }
                 imported++;
             }
+            existingKeys.UnionWith(keys);
+            validRows++;
+            if (samples.Count < 10)
+                samples.Add(new Dictionary<string, string>
+                {
+                    ["ClassCode"] = classCode,
+                    ["StudentName"] = studentName,
+                    ["PaidAmount"] = paid.ToString("N0", CultureInfo.InvariantCulture)
+                });
         }
-
-        if (!dryRun && imported > 0)
-            await _context.SaveChangesAsync(ct);
 
         return Result<BulkImportPreviewResultDto>.Success(new BulkImportPreviewResultDto(
             "csca-students", dryRun, validRows + errorRowNums.Count, validRows, errorRowNums.Count, imported, skipped, errors, samples));

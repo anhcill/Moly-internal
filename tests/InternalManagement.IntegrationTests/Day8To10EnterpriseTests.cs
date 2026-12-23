@@ -7,6 +7,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using InternalManagement.Application.Common.Models;
 using InternalManagement.Application.Features.Auth.DTOs;
+using InternalManagement.Application.Features.CscaInterview.DTOs;
+using InternalManagement.Application.Features.Dashboard.DTOs;
 using InternalManagement.Application.Features.Fashion.DTOs;
 using InternalManagement.Application.Features.Finance.DTOs;
 using InternalManagement.Application.Features.Integration.DTOs;
@@ -33,6 +35,130 @@ public class Day8To10EnterpriseTests : IClassFixture<CustomWebApplicationFactory
         var payload = await res.Content.ReadFromJsonAsync<ApiResponse<LoginResponse>>();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", payload!.Data!.AccessToken);
         return client;
+    }
+
+    [Fact]
+    public async Task MonthEnd_ShouldRequireCompanyPermissionsAndRejectStaleClosure()
+    {
+        const string url = "/api/v1/finance/month-end/2021/2";
+        using var anonymous = _factory.CreateClient();
+        (await anonymous.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        using var coordinator = await LoginAsync("coordinator", "Coordinator@123456");
+        (await coordinator.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await coordinator.PostAsJsonAsync(url + "/close", new CloseMonthRequest("old")))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using var admin = await LoginAsync("admin", "Admin@123456");
+        const string operations = "/api/v1/system/sync/operations";
+        (await coordinator.GetAsync(operations)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using var report = await admin.GetAsync(operations);
+        report.EnsureSuccessStatusCode();
+        report.Headers.CacheControl!.NoStore.Should().BeTrue();
+        using var preview = await admin.GetAsync(url);
+        preview.EnsureSuccessStatusCode();
+        preview.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var view = (await preview.Content.ReadFromJsonAsync<ApiResponse<MonthEndDto>>())!.Data!;
+        view.CanClose.Should().BeTrue();
+        (await admin.PostAsJsonAsync(url + "/close", new CloseMonthRequest("old")))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+        using var close = await admin.PostAsJsonAsync(url + "/close", new CloseMonthRequest(view.Revision));
+        close.EnsureSuccessStatusCode();
+        var result = (await close.Content.ReadFromJsonAsync<ApiResponse<MonthEndDto>>())!.Data!;
+        result.Locked.Should().BeTrue();
+        result.CanAdjust.Should().BeTrue();
+        var adjustment = new MonthAdjustmentRequest(Guid.NewGuid(), new(2021, 3, 1), "642", "112", 300, "Test");
+        (await admin.PostAsJsonAsync(url + "/adjustments", adjustment)).EnsureSuccessStatusCode();
+        var after = (await admin.GetFromJsonAsync<ApiResponse<MonthEndDto>>(url))!.Data!;
+        after.Adjustments.Should().HaveCount(1);
+        after.Pnl.Should().Be(view.Pnl);
+    }
+
+    [Fact]
+    public async Task DashboardToday_EnforcesPermissions_AndUsesOnlyAuthorizedRows()
+    {
+        using var admin = await LoginAsync("admin", "Admin@123456");
+        using var response = await admin.GetAsync("/api/v1/dashboard/today?scope=company");
+        response.EnsureSuccessStatusCode();
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var result = (await response.Content.ReadFromJsonAsync<ApiResponse<DashboardTodayDto>>())!.Data!;
+        result.Scope.Should().Be("company");
+        result.Groups.Should().Contain(g => g.Key == "balance");
+        result.Groups.Should().Contain(g => g.Key == "bank");
+        result.Groups.Should().Contain(g => g.Key == "review");
+        foreach (var group in result.Groups)
+        {
+            group.Count.Should().Be(group.Rows.Count);
+            group.Total.Should().Be(group.Rows.Sum(row => row.Amount ?? 0));
+        }
+        using var forecast = await admin.PostAsJsonAsync("/api/v1/dashboard/forecast", new CashForecastRequest());
+        forecast.EnsureSuccessStatusCode();
+        forecast.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var projection = (await forecast.Content.ReadFromJsonAsync<ApiResponse<CashForecastDto>>())!.Data!;
+        projection.Days.Should().HaveCount(30);
+        projection.Scope.Should().Be("company");
+
+        var fashion = await admin.GetFromJsonAsync<ApiResponse<DashboardTodayDto>>("/api/v1/dashboard/today?scope=fashion");
+        fashion!.Data!.Groups.Should().NotContain(g => g.Key == "balance" || g.Key == "overdue" || g.Key == "lessons");
+        using var coordinator = await LoginAsync("coordinator", "Coordinator@123456");
+        var restricted = await coordinator.GetFromJsonAsync<ApiResponse<DashboardTodayDto>>("/api/v1/dashboard/today");
+        restricted!.Data!.Groups.Should().NotContain(g => g.Key == "balance" || g.Key == "salary" || g.Key == "bank");
+        using var anonymous = _factory.CreateClient();
+        (await anonymous.GetAsync("/api/v1/dashboard/today")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task ImportStudents_ValidatesBeforeWriting_UsesEnrollment_AndSkipsDuplicates()
+    {
+        using var admin = await LoginAsync("admin", "Admin@123456");
+        var code = $"IMP-{Guid.NewGuid():N}"[..12];
+        var create = await admin.PostAsJsonAsync("/api/v1/csca/classes", new CreateCscaClassRequest(
+            code, "Lớp kiểm thử", "Đợt thử", "T3-T5", 500_000m, DateTime.UtcNow, DateTime.UtcNow.AddMonths(2)));
+        create.EnsureSuccessStatusCode();
+        var cls = (await create.Content.ReadFromJsonAsync<ApiResponse<CscaClassDto>>())!.Data!;
+        var csv = $"""
+            ClassCode,StudentName,Email,Phone,PaidAmount,DiscountAmount,Notes
+            {cls.Code},Student A,{code}@example.org,0912 345 678,300000,100000,ok
+            {cls.Code},Student B,b@example.org,0912345678,300000,100000,duplicate
+            {cls.Code},Student C,c@example.org,,400001,100000,overpaid
+            {cls.Code},Student D,d@example.org,,0,500001,discount
+            """;
+        async Task<BulkImportPreviewResultDto> Upload(bool preview)
+        {
+            using var form = new MultipartFormDataContent();
+            form.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(csv)), "file", "students.csv");
+            using var response = await admin.PostAsync($"/api/v1/bulk-import/csca-students?dryRun={preview}", form);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<ApiResponse<BulkImportPreviewResultDto>>())!.Data!;
+        }
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        db.BypassTenantFilter = true;
+        var students = db.CscaClassStudents.AsNoTracking().Where(s => s.ClassId == cls.Id);
+        var preview = await Upload(true);
+        preview.ErrorRows.Should().Be(2);
+        preview.SkippedDuplicateCount.Should().Be(1);
+        (await students.CountAsync()).Should().Be(0);
+        (await Upload(false)).ImportedCount.Should().Be(1);
+        (await Upload(false)).ImportedCount.Should().Be(0);
+        var student = await students.SingleAsync();
+        student.PaidAmount.Should().Be(300_000m);
+        student.PartyId.Should().NotBeNull();
+        student.BusinessDocumentId.Should().NotBeNull();
+        // Education creates classes in CSCA. The finance workspace follows the selected business unit.
+        var educationUnit = await db.CscaClasses.Where(c => c.Id == cls.Id).Select(c => c.BusinessUnitId).SingleAsync();
+        admin.DefaultRequestHeaders.Add("X-Business-Unit-ID", educationUnit.ToString());
+        using var reviewResponse = await admin.GetAsync("/api/v1/finance/workspace/tuition-review");
+        reviewResponse.EnsureSuccessStatusCode();
+        var review = (await reviewResponse.Content.ReadFromJsonAsync<ApiResponse<TuitionReviewDto>>())!.Data!;
+        var entry = review.Enrollments.Single(e => e.Balance.StudentId == student.Id);
+        entry.ProfileId.Should().Be(student.PartyId.GetValueOrDefault());
+        entry.ListedFee.Should().Be(500_000m);
+        entry.Discount.Should().Be(100_000m);
+        entry.Balance.PaidAmount.Should().Be(300_000m);
+        entry.Balance.OutstandingAmount.Should().Be(100_000m);
+        entry.Entries.Single().Amount.Should().Be(300_000m);
+        using var coordinator = await LoginAsync("coordinator", "Coordinator@123456");
+        (await coordinator.GetAsync("/api/v1/bulk-import/templates/bank-statement"))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

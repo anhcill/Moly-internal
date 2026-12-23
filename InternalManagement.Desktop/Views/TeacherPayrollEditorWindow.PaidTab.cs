@@ -8,11 +8,11 @@ namespace InternalManagement.Desktop.Views;
 
 public partial class TeacherPayrollEditorWindow
 {
-    private long? _activePaidClassLmsId;
+    private string? _activePaidClassScopeKey;
 
-    private bool IsClassFullyPaidOut(long classLmsId)
+    private bool IsClassFullyPaidOut(string classScopeKey)
     {
-        var rows = _allSessionRows.Where(x => !x.IsDeleted && x.ClassLmsId == classLmsId).ToList();
+        var rows = _allSessionRows.Where(x => !x.IsDeleted && string.Equals(x.ClassScopeKey, classScopeKey, StringComparison.Ordinal)).ToList();
         if (rows.Count == 0) return false;
         var hasPaid = rows.Any(x => x.IsPaidOut);
         var hasUnpaidOrRemaining = rows.Any(x => !x.IsPaidOut);
@@ -40,7 +40,7 @@ public partial class TeacherPayrollEditorWindow
 
         if (UnpaidTabHeaderText is not null)
         {
-            var unpaidClassCount = _classOptions.Count(c => !IsClassFullyPaidOut(c.ClassLmsId));
+            var unpaidClassCount = _classOptions.Count(c => !IsClassFullyPaidOut(c.ScopeKey));
             UnpaidTabHeaderText.Text = $"Chưa thanh toán ({unpaidRows.Count} buổi · {unpaidClassCount} lớp)";
         }
 
@@ -56,9 +56,9 @@ public partial class TeacherPayrollEditorWindow
                 : Visibility.Collapsed;
         }
 
-        if (_activePaidClassLmsId.HasValue && paidRows.All(x => x.ClassLmsId != _activePaidClassLmsId.Value))
+        if (!string.IsNullOrWhiteSpace(_activePaidClassScopeKey) && paidRows.All(x => !string.Equals(x.ClassScopeKey, _activePaidClassScopeKey, StringComparison.Ordinal)))
         {
-            _activePaidClassLmsId = null;
+            _activePaidClassScopeKey = null;
         }
 
         RebuildPaidClassScopeChips(paidRows);
@@ -83,7 +83,7 @@ public partial class TeacherPayrollEditorWindow
         if (PaidClassScopeCardsPanel is null) return;
         PaidClassScopeCardsPanel.Children.Clear();
 
-        var allSelected = !_activePaidClassLmsId.HasValue;
+        var allSelected = string.IsNullOrWhiteSpace(_activePaidClassScopeKey);
         PaidClassScopeCardsPanel.Children.Add(BuildPaidFilterChip(
             title: $"Tất cả đã trả ({paidRows.Count} buổi)",
             subtitle: $"{FormatMoney(paidRows.Sum(x => x.EffectiveSettledAmount))} đ",
@@ -91,29 +91,29 @@ public partial class TeacherPayrollEditorWindow
             isFullyPaidClass: false,
             onClick: () =>
             {
-                _activePaidClassLmsId = null;
+                _activePaidClassScopeKey = null;
                 RefreshPaidTab();
             }));
 
         var groups = paidRows
-            .GroupBy(x => x.ClassLmsId)
+            .GroupBy(x => x.ClassScopeKey)
             .OrderBy(g => g.First().ClassTitle)
             .ToList();
 
         foreach (var group in groups)
         {
-            var classId = group.Key;
+            var scopeKey = group.Key;
             var title = group.First().ClassTitle;
-            var fullyPaid = IsClassFullyPaidOut(classId);
+            var fullyPaid = IsClassFullyPaidOut(scopeKey);
             var sumSettled = group.Sum(x => x.EffectiveSettledAmount);
             PaidClassScopeCardsPanel.Children.Add(BuildPaidFilterChip(
                 title: fullyPaid ? $"{title} · ✓ Đủ" : $"{title} ({group.Count()} buổi đã trả)",
                 subtitle: $"{FormatMoney(sumSettled)} đ",
-                isActive: _activePaidClassLmsId == classId,
+                isActive: string.Equals(_activePaidClassScopeKey, scopeKey, StringComparison.Ordinal),
                 isFullyPaidClass: fullyPaid,
                 onClick: () =>
                 {
-                    _activePaidClassLmsId = classId;
+                    _activePaidClassScopeKey = scopeKey;
                     RefreshPaidTab();
                 }));
         }
@@ -173,8 +173,8 @@ public partial class TeacherPayrollEditorWindow
         var rows = sourceRows ?? _allSessionRows.Where(x => !x.IsDeleted && x.IsPaidOut).ToList();
         IEnumerable<EditableTeacherSessionRow> query = rows;
 
-        if (_activePaidClassLmsId.HasValue)
-            query = query.Where(x => x.ClassLmsId == _activePaidClassLmsId.Value);
+        if (!string.IsNullOrWhiteSpace(_activePaidClassScopeKey))
+            query = query.Where(x => string.Equals(x.ClassScopeKey, _activePaidClassScopeKey, StringComparison.Ordinal));
 
         var q = PaidSearchBox?.Text?.Trim() ?? string.Empty;
         if (PaidSearchPlaceholder is not null)
