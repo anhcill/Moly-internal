@@ -66,6 +66,35 @@ public sealed class DashboardSummaryServiceTests
         (await service.ForecastAsync(new(PayrollDate: payDate))).Value!.Days.Last().Expected.Should().Be(28_000_000);
     }
 
+    [Theory]
+    [InlineData("company")]
+    [InlineData("education")]
+    public async Task Today_SkipsUndatedLessonsAndKeepsValidVietnamTime(string scope)
+    {
+        await using var db = CreateDb();
+        var company = Guid.NewGuid();
+        var unit = new BusinessUnit { CompanyId = company, Code = "CSCA", Name = "CSCA" };
+        var cls = new CscaClass { CompanyId = company, BusinessUnitId = unit.Id, Name = "Test", Code = "C1" };
+        CscaLessonSession Lesson(DateOnly date, TimeSpan start) => new()
+        {
+            Class = cls, ClassId = cls.Id, LessonDate = date, StartTime = start, EndTime = start.Add(TimeSpan.FromMinutes(30))
+        };
+        var day = new DateOnly(2026, 12, 20);
+        var valid = Lesson(day, TimeSpan.Zero);
+        db.AddRange(unit, cls, new CscaClassStudent { Class = cls, ClassId = cls.Id },
+            Lesson(default, TimeSpan.Zero), Lesson(day.AddDays(-1), TimeSpan.FromDays(-1)),
+            Lesson(day.AddDays(-1), TimeSpan.FromHours(24)), Lesson(day, TimeSpan.FromHours(8)), valid);
+        await db.SaveChangesAsync();
+
+        var service = new DashboardSummaryService(db, MockUser(company), null!, null!, new TestClock());
+        var result = await service.GetTodayAsync(scope);
+
+        var row = result.Value!.Groups.Single(g => g.Key == "lessons").Rows.Should().ContainSingle().Subject;
+        row.Id.Should().Be(valid.Id);
+        row.AtUtc.Should().Be(new DateTime(2026, 12, 19, 17, 0, 0, DateTimeKind.Utc));
+        row.AtUtc!.Value.Kind.Should().Be(DateTimeKind.Utc);
+    }
+
     [Fact]
     public async Task Today_UsesVietnamDay_NetPayments_AndScopedPermissions()
     {

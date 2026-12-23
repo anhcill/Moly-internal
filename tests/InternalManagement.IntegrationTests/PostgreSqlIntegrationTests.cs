@@ -7,6 +7,7 @@ using InternalManagement.Application.Common.Interfaces;
 using InternalManagement.Application.Features.Fashion.DTOs;
 using InternalManagement.Application.Features.Finance.Services;
 using InternalManagement.Domain.Entities.Fashion;
+using InternalManagement.Domain.Entities.CscaInterview;
 using InternalManagement.Domain.Entities.Finance;
 using InternalManagement.Domain.Entities.Identity;
 using InternalManagement.Domain.Enums;
@@ -34,6 +35,38 @@ public sealed class PostgreSqlIntegrationTests
         public IReadOnlyList<string> Permissions => [];
         public bool HasPermission(string permission) => true;
         public DateTime UtcNow => new(2025, 4, 1, 0, 0, 0, DateTimeKind.Utc);
+    }
+
+    [Fact]
+    public async Task Today_IgnoresPostgresNegativeInfinityAndPreservesMidnightLesson()
+    {
+        if (!_fixture.Enabled) return;
+        await using var db = _fixture.CreateDbContext();
+        await db.Database.MigrateAsync();
+        var company = new Company { Code = $"TD-{Guid.NewGuid():N}"[..12], Name = "Today" };
+        db.Companies.Add(company);
+        var unit = new BusinessUnit { CompanyId = company.Id, Code = "CSCA", Name = "Education" };
+        var course = new InternalManagement.Domain.Entities.EdTech.Course
+        {
+            CompanyId = company.Id, BusinessUnitId = unit.Id, CourseSourceId = Guid.NewGuid().ToString("N"), Title = "Course"
+        };
+        var cls = new CscaClass { CompanyId = company.Id, BusinessUnitId = unit.Id, CourseId = course.Id,
+            Code = "C-" + company.Code, Name = "Test", Batch = "A" };
+        var valid = new CscaLessonSession { ClassId = cls.Id, LessonDate = new DateOnly(2024, 12, 23),
+            StartTime = TimeSpan.Zero, EndTime = TimeSpan.FromHours(1) };
+        db.AddRange(unit, course, cls, new CscaClassStudent { ClassId = cls.Id, StudentName = "Test" }, valid,
+            new CscaLessonSession { ClassId = cls.Id, LessonDate = DateOnly.MinValue, StartTime = TimeSpan.Zero,
+                EndTime = TimeSpan.FromHours(1) });
+        await db.SaveChangesAsync();
+        var owner = new ClosingOwner(company.Id);
+        var service = new DashboardSummaryService(db, owner, null!, null!);
+        foreach (var scope in new[] { "company", "education" })
+        {
+            var result = await service.GetTodayAsync(scope);
+            var row = result.Value!.Groups.Single(g => g.Key == "lessons").Rows.Should().ContainSingle().Subject;
+            row.Id.Should().Be(valid.Id);
+            row.AtUtc.Should().Be(new DateTime(2024, 12, 22, 17, 0, 0, DateTimeKind.Utc));
+        }
     }
 
     [Fact]

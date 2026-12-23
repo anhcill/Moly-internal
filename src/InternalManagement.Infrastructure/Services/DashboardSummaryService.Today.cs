@@ -123,7 +123,12 @@ public sealed partial class DashboardSummaryService
             var local = now.AddHours(7);
             var date = DateOnly.FromDateTime(local);
             var time = local.TimeOfDay;
+            // Npgsql maps legacy -infinity dates to DateOnly.MinValue. A missing date
+            // cannot establish that a lesson has ended or be converted from UTC+7.
+            var firstDatedDay = DateOnly.MinValue.AddDays(1);
+            var dayLength = TimeSpan.FromDays(1);
             var lessons = _db.CscaLessonSessions.AsNoTracking().Where(s => s.Class.CompanyId == company
+                && s.LessonDate >= firstDatedDay && s.StartTime >= TimeSpan.Zero && s.StartTime < dayLength
                 && !s.Class.IsDeleted && s.Class.Status != "Cancelled" && s.Class.ClassType != "RECORDING"
                 && s.Status != "Cancelled" && s.CancelledAt == null
                 && (s.LessonDate < date || (s.LessonDate == date && s.EndTime <= time))
@@ -135,7 +140,7 @@ public sealed partial class DashboardSummaryService
                 .Select(s => new { s.Id, s.Class.Name, s.Class.Code, s.LessonDate, s.StartTime }).ToListAsync(ct);
             Add("lessons", "tasks", "Buổi thiếu điểm danh", "Classes", false, missing.Select(s =>
                 new DashboardTodayRowDto(s.Id, s.Name, s.Code,
-                    DateTime.SpecifyKind(s.LessonDate.ToDateTime(TimeOnly.MinValue).Add(s.StartTime).AddHours(-7), DateTimeKind.Utc))));
+                    s.LessonDate.ToDateTime(TimeOnly.FromTimeSpan(s.StartTime), DateTimeKind.Utc).AddHours(-7))));
         }
 
         // Legacy dead letters are global to the MOLI connector, never expose them to another company.
