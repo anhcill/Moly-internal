@@ -31,7 +31,11 @@ public sealed partial class ApiClient
         public IReadOnlyList<FinanceTeacherPayoutHistoryItem> TeacherPaymentHistories { get; init; } = [];
 
         public decimal PeriodTotalInflow => Months.Sum(x => x.TotalInflow);
+        public decimal PeriodActualInflow => Months.Sum(x => x.ActualInflow);
+        public decimal PeriodForecastInflow => Months.Sum(x => x.ForecastInflow);
         public decimal PeriodTotalOutflow => Months.Sum(x => x.TotalOutflow);
+        public decimal PeriodActualOutflow => Months.Sum(x => x.ActualOutflow);
+        public decimal PeriodForecastOutflow => Months.Sum(x => x.ForecastOutflow);
         public decimal PeriodNetProfit => PeriodTotalInflow - PeriodTotalOutflow;
         public decimal PeriodProfitMarginPercent => PeriodTotalInflow > 0
             ? Math.Round(PeriodNetProfit / PeriodTotalInflow * 100m, 1)

@@ -77,19 +77,24 @@ public partial class FinanceWorkspaceView : UserControl
         ReportWarningsText.Text = warnings;
         ReportWarningsText.Visibility = string.IsNullOrWhiteSpace(warnings) ? Visibility.Collapsed : Visibility.Visible;
 
-        // Executive KPIs
-        PeriodInflowMetric.Text = $"{report.PeriodTotalInflow:N0} đ";
-        CurrentCashMetric.Text = $"Quỹ sổ: {report.CurrentCash:N0} đ";
+        // Executive KPIs (tách bạch Đã chi thực tế vs Chi dự kiến sắp trả)
+        PeriodInflowMetric.Text = $"{report.PeriodActualInflow:N0} đ";
+        CurrentCashMetric.Text = report.PeriodForecastInflow > 0m
+            ? $"Quỹ thực: {report.CurrentCash:N0} đ · Dự thu: +{report.PeriodForecastInflow:N0} đ"
+            : $"Quỹ thực hiện có: {report.CurrentCash:N0} đ";
 
-        PeriodOutflowMetric.Text = $"{report.PeriodTotalOutflow:N0} đ";
-        ForecastClosingMetric.Text = $"Cuối kỳ: {report.ForecastClosingCash:N0} đ";
+        PeriodActualOutflowMetric.Text = $"{report.PeriodActualOutflow:N0} đ";
+        ActualOutflowHintMetric.Text = "Tiền thực đã xuất sổ quỹ";
+
+        PeriodForecastOutflowMetric.Text = $"{report.PeriodForecastOutflow:N0} đ";
+        TotalCombinedOutflowMetric.Text = $"Tổng chi cả kỳ: {report.PeriodTotalOutflow:N0} đ";
 
         var net = report.PeriodNetProfit;
         NetProfitMetric.Text = net >= 0 ? $"+{net:N0} đ" : $"{net:N0} đ";
         NetProfitMetric.Foreground = net >= 0
             ? (Brush)new SolidColorBrush(Color.FromRgb(16, 185, 129))
             : (Brush)new SolidColorBrush(Color.FromRgb(239, 68, 68));
-        ProfitMarginMetric.Text = $"Biên lãi: {report.PeriodProfitMarginPercent:0.#}%";
+        ProfitMarginMetric.Text = $"Biên lãi: {report.PeriodProfitMarginPercent:0.#}% · Cuối kỳ: {report.ForecastClosingCash:N0} đ";
 
         StudentDebtMetric.Text = $"{report.StudentDebt:N0} đ";
         var debtAlert = DebtReminderHelper.Summarize(report.Receivables);
